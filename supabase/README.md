@@ -471,11 +471,11 @@ Step 3: what a company pays. MineMuster is $300 a month per company, the whole c
 
 Stripe tells the server through a webhook: the edge function `functions/stripe-webhook` checks that a request really is from Stripe and hands the event to `apply_stripe_event` with the server key (see [The webhook](#the-webhook)). The office dashboard asks `company_billing` where its company stands, and opens its supervisor pages by that answer.
 
-The Stripe account is shared with another business, whose products and events reach the same webhook. Only MineMuster's events change anything:
+MineMuster has a Stripe account of its own. Even so, only MineMuster's events change anything, so another product added to the account changes nothing:
 
 - A **checkout** is MineMuster's when the checkout session carries the metadata `app` = `minemuster` (Stripe copies a payment link's metadata onto every session it makes) and its `client_reference_id` is the id of a company on this server. The dashboard puts the company's id there when it builds the trial link. That is what ties a subscription to a company.
 - A **subscription event** is MineMuster's when the subscription carries the metadata `app` = `minemuster` (the payment link sets it on the subscriptions it makes), or when it is a subscription a MineMuster checkout already brought in.
-- Anything else is recorded as seen (its id, type and why it changed nothing) and changes nothing. Nothing else about another business is kept.
+- Anything else is recorded as seen (its id, type and why it changed nothing) and changes nothing. Nothing else about it is kept.
 - So is every event from Stripe's **test mode** (`livemode` not `true`), whatever it is: a checkout paid with a test card never opens a real company. Test the integration against another Supabase project.
 
 ### billing_subscriptions
@@ -528,7 +528,7 @@ Its answer is `{applied: true, type, subscription_id, ...}` when it changed a su
 | `stale` | Older than the event the subscription is at. Stripe does not promise to send events in order. |
 | `ended` | The subscription has ended in Stripe (`canceled`, `incomplete_expired`), which never starts again; only another ending is taken. |
 
-It raises (`22023`) only for something that is not a Stripe event at all (not an object, or no id or type), and never for another business's event, so the webhook answers Stripe 200 and Stripe stops sending it. Times arrive as Unix seconds; one that is not a number between 1970 and the year 3000 is taken as none. Each event runs in one transaction, so a failure leaves nothing half done and Stripe's retry starts clean. Two deliveries of one event at once take turns, and the second finds the first; two events for one subscription at once take turns on its row, and the newer one stands (`billing_races.db.mjs`).
+It raises (`22023`) only for something that is not a Stripe event at all (not an object, or no id or type), and never for an event that is not MineMuster's, so the webhook answers Stripe 200 and Stripe stops sending it. Times arrive as Unix seconds; one that is not a number between 1970 and the year 3000 is taken as none. Each event runs in one transaction, so a failure leaves nothing half done and Stripe's retry starts clean. Two deliveries of one event at once take turns, and the second finds the first; two events for one subscription at once take turns on its row, and the newer one stands (`billing_races.db.mjs`).
 
 ### Where a company stands
 

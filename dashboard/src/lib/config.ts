@@ -14,19 +14,19 @@ export const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || 'sb
  * dashboard, never a call it makes, so the page's connect-src stays as it is.
  * After checkout, Stripe sends the person back to /billing?started=<session>.
  */
-export const TRIAL_LINK = 'https://buy.stripe.com/cNidRa6zDa3H5RD03g3ks03';
-export const BILLING_PORTAL = 'https://billing.stripe.com/p/login/bJe3cw6zD4JnbbX5nA3ks00';
+export const TRIAL_LINK = 'https://buy.stripe.com/7sYcN54pO7BpbiE7BPcEw00';
+export const BILLING_PORTAL = 'https://billing.stripe.com/p/login/7sYcN54pO7BpbiE7BPcEw00';
 
 /**
  * A company has one free trial: the server counts no second one
  * (company_billing). One that has had it starts again on this payment link
  * instead, for the same $300 monthly price with no trial, so the card is
  * charged at checkout. Its metadata, and its subscriptions', is app=minemuster,
- * as on the trial link. Empty until that link is made in Stripe: until then
- * the Billing page tells such a company to write to us instead of offering a
- * checkout, so nobody is sent to a trial that will not open the dashboard.
+ * as on the trial link. Left empty, the Billing page tells such a company to
+ * write to us instead of offering a checkout, so nobody is sent to a trial
+ * that will not open the dashboard.
  */
-export const RESTART_LINK = '';
+export const RESTART_LINK = 'https://buy.stripe.com/28E3cv8G4cVJ4Ug3lzcEw01';
 
 /** Where people write to MineMuster: the contact form on the website. */
 export const CONTACT_PAGE = 'https://minemuster.com/contact';
