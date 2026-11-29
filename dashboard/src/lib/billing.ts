@@ -1,4 +1,4 @@
-import { BILLING_PORTAL, EARLY_ACCESS, RESTART_LINK, TRIAL_LINK } from './config';
+import { BILLING_PORTAL, CREW_APP, RESTART_LINK, TRIAL_LINK } from './config';
 import { dataProblem } from './errors';
 
 /**
@@ -221,7 +221,7 @@ export function checkoutDone(b: Billing): { title: string; body: string } {
   const trial = b.access === 'trial' && (b.status === 'trialing' || !b.hadTrial);
   return {
     title: trial ? `Your ${TRIAL_DAYS}-day free trial has started` : 'Your subscription has started',
-    body: `Every page of the dashboard is open. Put the crew on the Roster page. ${EARLY_ACCESS}`,
+    body: `Every page of the dashboard is open. Put the crew on the Roster page. ${CREW_APP}`,
   };
 }
 

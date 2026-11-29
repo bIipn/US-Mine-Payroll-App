@@ -3,7 +3,7 @@ import { keepsTime } from '@app/domain/company';
 import { fmtDateTime, fmtTime, ymd } from '@app/util/format';
 
 import { useCompany } from '../lib/company';
-import { EARLY_ACCESS } from '../lib/config';
+import { APP_STORE, CONTACT_PAGE } from '../lib/config';
 import { withStop } from '../lib/joinStatus';
 import { redTagSource } from '../lib/overview';
 import { KIND_WORDS, type Doubt } from '../lib/provenance';
@@ -58,7 +58,7 @@ export function OverviewPage() {
 
       {!shaped.lastArrived ? (
         <Notice tone="info" title="No records have arrived from the phones yet">
-          They come in once the crew’s phones are connected. Put the crew on the <A href="/roster">roster</A> and give them the company code. Each person then opens the MineMuster app, taps Sign up on its first screen, and types the company code, their name as it is on the roster, and a passcode they choose. Their checklists, exams, requests{keepsTime(shaped.company) ? ' and hours' : ''} arrive here whenever the phone has signal. {EARLY_ACCESS}
+          They come in once the crew’s phones are connected. Put the crew on the <A href="/roster">roster</A> and give them the company code. Each person then opens the MineMuster app, taps Sign up on its first screen, and types the company code, their name as it is on the roster, and a passcode they choose. Their checklists, exams, requests{keepsTime(shaped.company) ? ' and hours' : ''} arrive here whenever the phone has signal. On iPhone, they get MineMuster from the <a href={APP_STORE} target="_blank" rel="noopener noreferrer">App Store</a>. The Android app is coming to Google Play: until it is there, <a href={CONTACT_PAGE} target="_blank" rel="noopener noreferrer">write to us</a> and we set up Android phones with you.
         </Notice>
       ) : null}
 

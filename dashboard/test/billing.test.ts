@@ -22,7 +22,7 @@ import {
   type Billing,
   type BillingView,
 } from '../src/lib/billing';
-import { BILLING_PORTAL, EARLY_ACCESS, RESTART_LINK, TRIAL_LINK } from '../src/lib/config';
+import { APP_STORE, BILLING_PORTAL, CREW_APP, RESTART_LINK, TRIAL_LINK } from '../src/lib/config';
 import { asksForReset, asksForTrial, freshIntent, INTENT_FOR_MS } from '../src/lib/intent';
 
 const COMPANY = '7f1c2a9e-3b4d-4c5e-8f60-112233445566';
@@ -272,10 +272,13 @@ describe('after checkout', () => {
     expect(checkoutDone(billing('trial', { hadTrial: true })).title).toBe('Your subscription has started');
     expect(checkoutDone(billing('active', { status: 'active', hadTrial: true })).title).toBe('Your subscription has started');
     expect(checkoutDone(billing('trial')).body).toBe(
-      'Every page of the dashboard is open. Put the crew on the Roster page. During early access we set up the crew’s app with you: write to us at minemuster.com/contact.',
+      'Every page of the dashboard is open. Put the crew on the Roster page. On iPhone, the crew get MineMuster from the App Store. The Android app is coming to Google Play: until it is there, write to us at minemuster.com/contact and we set up Android phones with you.',
     );
     expect(checkoutDone(billing('trial')).body).not.toMatch(/join code/);
-    expect(EARLY_ACCESS).toMatch(/early access/);
+    // The crew's iPhone app is in the App Store; the Android app is not in Google Play yet.
+    expect(CREW_APP).toMatch(/App Store/);
+    expect(CREW_APP).toMatch(/coming to Google Play/);
+    expect(APP_STORE).toBe('https://apps.apple.com/us/app/minemuster/id6838009130');
   });
 
   it('says what is starting while it waits for Stripe', () => {

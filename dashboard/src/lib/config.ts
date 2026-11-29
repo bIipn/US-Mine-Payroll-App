@@ -31,9 +31,13 @@ export const RESTART_LINK = 'https://buy.stripe.com/28E3cv8G4cVJ4Ug3lzcEw01';
 /** Where people write to MineMuster: the contact form on the website. */
 export const CONTACT_PAGE = 'https://minemuster.com/contact';
 
+/** The crew app's page in the App Store. */
+export const APP_STORE = 'https://apps.apple.com/us/app/minemuster/id6838009130';
+
 /**
- * The crew's iPhone and Android apps are not in the App Store or Google Play
- * yet: a company's crew app is set up with the company during early access.
- * Said wherever the dashboard sends a supervisor to put the crew on.
+ * Where the crew get the app: the iPhone app is in the App Store, and the
+ * Android app is not in Google Play yet, so Android phones are set up with
+ * the company. Said wherever the dashboard sends a supervisor to put the crew
+ * on.
  */
-export const EARLY_ACCESS = 'During early access we set up the crew’s app with you: write to us at minemuster.com/contact.';
+export const CREW_APP = 'On iPhone, the crew get MineMuster from the App Store. The Android app is coming to Google Play: until it is there, write to us at minemuster.com/contact and we set up Android phones with you.';
