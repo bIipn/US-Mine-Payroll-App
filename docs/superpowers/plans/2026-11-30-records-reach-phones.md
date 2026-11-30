@@ -147,7 +147,7 @@ export function badOrderOpen(inspection: Inspection, mrfs: readonly Mrf[]): bool
 export type TimedKind = 'shift' | 'denied' | 'leave' | 'inspection' | 'opLog' | 'exam' | 'mrf';
 export const KEEP_DAYS = { supervisor: 70, crew: 7 } as const;
 export const KEEP_BYTES = { phone: 8_388_608, web: 1_572_864 } as const;
-export function keepFrom(now: number, role: Role | 'none' | null): number;          // startOfDay(now) - days; 'supervisor' 70, else 7
+export function keepFrom(now: number, role: Role | 'none' | null): number;          // startOfDay(addDays(startOfDay(now), -days)): calendar days back; 'supervisor' 70, else 7
 export function recordTime(kind: TimedKind, record: object): number | null;          // spec section 2's table
 export function stillOpen(kind: TimedKind, record: object, mrfs: readonly Mrf[]): boolean; // inspection: badOrderOpen
 export function ownRecord(kind: TimedKind, record: object, me: string): boolean;     // employeeId === me; mrf: requestedBy === me
@@ -157,7 +157,7 @@ export interface KeepPatch { shifts: Shift[]; denied: DeniedPunch[]; leave: Leav
 export function trimReceived(state: KeepState, ctx: KeepContext): KeepPatch;         // lists unchanged (same objects) when trimmed is 0
 ```
 
-- Links are kept both ways, to a fixed point: a kept checklist or exam keeps the request its `mrfId` (or a line's `mrfId`) names; a kept request keeps the checklist or exam its `inspectionId` or `examId` names.
+- Links are kept both ways, to a fixed point: a kept checklist or exam keeps the request its `mrfId` (or a line's `mrfId`) names; a kept request keeps the checklist or exam its `inspectionId` or `examId` names; a kept use keeps the checklist its `inspectionId` names, and a kept checklist keeps the uses made under it.
 - `keep.json`: `{ now, cases: { name, kind, record, with?: { kind, id, record, mine? }[], mine, supervisorKeeps, crewKeeps }[] }`.
   - `with` lists the records the server holds too (the request a checklist names, say). Task 5 pushes them first.
   - `mine` means both senses at once: the record's person is the reader's person, and the reader's account sent it first.
