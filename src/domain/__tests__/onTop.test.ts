@@ -3,7 +3,7 @@ import { AREA_CONDITIONS, withFix, withMrf } from '../areaExam';
 import type { TimedKind } from '../keep';
 import { onTop, type OnTopContext } from '../onTop';
 import { problemWith } from '../recordShape';
-import { LUNCH_MS, lunchEndAt, punchAt, startedLunch } from '../time';
+import { CA_RULES, LUNCH_MS, lunchEndAt, punchAt, startedLunch } from '../time';
 import type {
   AreaExam,
   DeniedPunch,
@@ -346,6 +346,19 @@ describe('a shift', () => {
         `Your clock-out at ${fmtTime(at(44, 17, 2))} on ${fmtDate(at(44, 17, 2))} was not taken: a supervisor had already set your clock-out to ${fmtTime(at(44, 17, 30))}. Ask your supervisor if it is wrong.`,
       ],
     });
+
+    // A clock-out in the same minute as theirs is not said: the sentence would show one time twice. A minute
+    // apart, it is said.
+    const sixAm = clockedIn('sh6', SAM, at(46, 6));
+    const setAtFive = corrected(sixAm, { clockOut: at(46, 17) }, ANA, at(47, 7))!;
+    const fortySecondsOn = 40_000;
+    expect(onTop('shift', setAtFive, clockedOut(sixAm, at(46, 17) + fortySecondsOn), reader(SAM, false))).toEqual({ record: setAtFive, words: [] });
+    expect(onTop('shift', setAtFive, clockedOut(sixAm, at(46, 17, 1)), reader(SAM, false))).toEqual({
+      record: setAtFive,
+      words: [
+        `Your clock-out at ${fmtTime(at(46, 17, 1))} on ${fmtDate(at(46, 17, 1))} was not taken: a supervisor had already set your clock-out to ${fmtTime(at(46, 17))}. Ask your supervisor if it is wrong.`,
+      ],
+    });
   });
 
   it('an open shift takes my clock-out, meal note, a lunch that overlaps none of theirs, a new break and the end of their open break, appended', () => {
@@ -439,8 +452,22 @@ describe('a checklist, a use and an exam', () => {
       record: byAvery,
       words: [`Your end of use of L-7 at ${fmtTime(at(26, 16, 20))} was not taken: its use had already been ended at ${fmtTime(at(26, 16, 10))}, at ${fmtMeter(8123.4)} hours.`],
     });
-    // The same end says nothing.
+    // The same end says nothing, nor one in the same minute with the same reading: the sentence would show one time
+    // twice. With another reading the hours differ, and it is said; so it is a minute apart.
     expect(onTop('opLog', byAvery, byAvery, reader(BO, false))).toEqual({ record: byAvery, words: [] });
+    const thirtySecondsOn = at(26, 16, 10) + 30_000;
+    const sameMinute = endedHere(base, thirtySecondsOn, { endMeter: 8123.4, parkedSafely: true });
+    expect(onTop('opLog', byAvery, sameMinute, reader(BO, false))).toEqual({ record: byAvery, words: [] });
+    const otherReading = endedHere(base, thirtySecondsOn, { endMeter: 8124, parkedSafely: true });
+    expect(onTop('opLog', byAvery, otherReading, reader(BO, false))).toEqual({
+      record: byAvery,
+      words: [`Your end of use of L-7 at ${fmtTime(thirtySecondsOn)} was not taken: its use had already been ended at ${fmtTime(at(26, 16, 10))}, at ${fmtMeter(8123.4)} hours.`],
+    });
+    const minuteOn = endedHere(base, at(26, 16, 11), { endMeter: 8123.4, parkedSafely: true });
+    expect(onTop('opLog', byAvery, minuteOn, reader(BO, false))).toEqual({
+      record: byAvery,
+      words: [`Your end of use of L-7 at ${fmtTime(at(26, 16, 11))} was not taken: its use had already been ended at ${fmtTime(at(26, 16, 10))}, at ${fmtMeter(8123.4)} hours.`],
+    });
     // A use not ended takes my end, all of it; or the time and the hours another operator's checklist read.
     expect(onTop('opLog', base, bos, reader(BO, false))).toEqual({ record: bos, words: [] });
     expect(onTop('opLog', base, byAvery, reader(AVERY, false))).toEqual({ record: byAvery, words: [] });
@@ -636,8 +663,8 @@ const seen = new Map<string, number>();
 const saw = (what: string) => seen.set(what, (seen.get(what) ?? 0) + 1);
 
 /**
- * A shift as the app makes it: the person's punches while it is open and under 16 hours old, from their own
- * phone; then, once it is closed or 16 hours old, a supervisor's corrections.
+ * A shift as the app makes it: the person's punches while it is open and no older than
+ * CA_RULES.missingOutAfterMs, from their own phone; then, once it is closed or older, a supervisor's corrections.
  */
 function shiftVersions(d: Dice, seed: number): Made<Shift>[] {
   const person = d.pick(CREW);
@@ -649,7 +676,7 @@ function shiftVersions(d: Dice, seed: number): Made<Shift>[] {
     // Now and then the next tap comes just as a lunch ends: a lunch started then is one of its own.
     const asLunchEnds = !!last && lunchEndAt(last) > time && d.chance(0.4);
     time = asLunchEnds ? lunchEndAt(last) : time + d.int(1, 180) * MIN;
-    if (time - shift.clockIn.at > 16 * HOUR) break;
+    if (time - shift.clockIn.at > CA_RULES.missingOutAfterMs) break;
     const atLunch = !!last && time < lunchEndAt(last);
     const action = asLunchEnds && d.chance(0.6) ? 'lunch' : d.pick(['lunch', 'break', 'break', 'out'] as const);
     if (action === 'break') shift = toggledBreak(shift, time);
@@ -661,7 +688,7 @@ function shiftVersions(d: Dice, seed: number): Made<Shift>[] {
     made.push({ record: shift, ctx: phoneOf(person) });
   }
   if (!shift.clockOut && d.chance(0.4)) return made;
-  if (!shift.clockOut) time = shift.clockIn.at + 16 * HOUR;
+  if (!shift.clockOut) time = shift.clockIn.at + CA_RULES.missingOutAfterMs;
   for (let corrections = d.int(0, 3); corrections > 0; corrections--) {
     time += d.int(1, 240) * MIN;
     const by = d.pick(SUPERVISORS);
@@ -781,7 +808,10 @@ describe('mine made from theirs', () => {
       ['exam', examVersions, 150],
       ['opLog', useVersions, 100],
     ];
+    // Every phone a version can be merged on: each person's, and one that does not know its person yet.
+    const everyPhone = [...EVERYONE.map(phoneOf), reader(null, false)];
     let pairs = 0;
+    let backwards = 0;
     for (const [kind, versionsOf, count] of generators) {
       for (let seed = 1; seed <= count; seed++) {
         const made = versionsOf(dice(seed * 7919), seed);
@@ -796,11 +826,21 @@ describe('mine made from theirs', () => {
             const got = onTop(kind, theirs, made[j].record, made[j].ctx);
             expect({ kind, seed, i, j, ...got }).toEqual({ kind, seed, i, j, record: made[j].record, words: [] });
             pairs += 1;
+            // And the other way round: the company holds the later version and the phone an earlier one, as at the
+            // first merge after version 11, or where someone else built on the phone's copy. On any phone the
+            // company's stands, and nothing is said.
+            const later = JSON.parse(JSON.stringify(made[j].record)) as object;
+            for (const phone of everyPhone) {
+              const back = onTop(kind, later, made[i].record, phone);
+              expect({ kind, seed, i, j, me: phone.me, ...back }).toEqual({ kind, seed, i, j, me: phone.me, record: later, words: [] });
+              backwards += 1;
+            }
           }
         }
       }
     }
     expect(pairs).toBeGreaterThan(5000);
+    expect(backwards).toBe(pairs * everyPhone.length);
     // The sequences went through what the rules are about.
     for (const what of [
       'a lunch as the last one ends',

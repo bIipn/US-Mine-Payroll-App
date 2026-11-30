@@ -1,6 +1,6 @@
 import { AREA_CONDITIONS, withFix, withMrf } from './areaExam';
 import type { TimedKind } from './keep';
-import { lunchEndAt, MEAL_NOTE_LABEL } from './time';
+import { floorMin, lunchEndAt, MEAL_NOTE_LABEL } from './time';
 import type { AreaExam, ExamCondition, ExamFix, ExamRow, Inspection, Lunch, Mrf, MrfEvent, MrfStatus, OperatingLog, RestBreak, Shift, ShiftEdit } from './types';
 import { fmtDate, fmtMeter, fmtTime } from '../util/format';
 
@@ -69,6 +69,12 @@ export function onTop(kind: TimedKind, theirs: object, mine: object, ctx: OnTopC
 const present = <T extends object>(fields: T): Partial<T> =>
   Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Partial<T>;
 
+/**
+ * Two times in the same minute, as punches count (floorMin): whole minutes since the epoch, so the same in
+ * every time zone. A sentence about two of them would show one time twice.
+ */
+const sameMinute = (a: number, b: number) => floorMin(a) === floorMin(b);
+
 // ---- A shift ------------------------------------------------------------------------------------------------
 
 /** A correction is one entry of `edits`, whoever holds it: its time, who made it and the field it changed. */
@@ -121,7 +127,7 @@ function shiftOnTop(R: Shift, L: Shift, ctx: OnTopContext): OnTop {
     // A closed shift stands. What of mine it lacks is said, but for the end I gave a break it holds open.
     const closedAt = fmtTime(R.clockOut.at);
     const words: string[] = [];
-    if (L.clockOut && L.clockOut.at !== R.clockOut.at && !theyChanged('clockOut', L.clockOut.at)) {
+    if (L.clockOut && !sameMinute(L.clockOut.at, R.clockOut.at) && !theyChanged('clockOut', L.clockOut.at)) {
       words.push(
         `Your clock-out at ${fmtTime(L.clockOut.at)} on ${fmtDate(L.clockOut.at)} was not taken: a supervisor had already set your clock-out to ${closedAt}. Ask your supervisor if it is wrong.`,
       );
@@ -198,7 +204,7 @@ function checklistOnTop(R: Inspection, L: Inspection, ctx: OnTopContext): OnTop 
 /** The first end of a use stands. */
 function useOnTop(R: OperatingLog, L: OperatingLog, ctx: OnTopContext): OnTop {
   if (R.endAt != null) {
-    if (L.endAt == null || (L.endAt === R.endAt && L.endMeter === R.endMeter)) return { record: R, words: [] };
+    if (L.endAt == null || (sameMinute(L.endAt, R.endAt) && L.endMeter === R.endMeter)) return { record: R, words: [] };
     const hours = R.endMeter != null ? `, at ${fmtMeter(R.endMeter)} hours` : '';
     return {
       record: R,
