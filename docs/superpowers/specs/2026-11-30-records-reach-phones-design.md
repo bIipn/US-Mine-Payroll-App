@@ -1,0 +1,208 @@
+# Records reach phones: design
+
+Status: design for the owner's review, written 2026-11-30 against `claude/youthful-fermat-611lnz` at `5b84d93`. It builds on what is live: the office-first slice (task #88: `read_shared_records`, `mergeRows`, standing reads, held refusals, the unit floor) and crew passcode sign-in. Every name, company and place in it is made up. The app writes the typographic apostrophe (’) in its words; this file writes `'`.
+
+## Why
+
+The owner signed out of the iPhone app and back in. Signing out empties the phone once everything on it has reached the company (`forgetPhone`, `signOutBlockers`); signing in, a connected phone reads only the settings, roster, fleet and area sheets (`REFERENCE_KINDS` in `src/domain/sync.ts`, through `read_shared_records`). So their pre shift exams, a maintenance request for a Bad Order, an equipment checklist with its equipment use, and their hours were gone from the app, though the server and the dashboard hold them. For the same reason a supervisor's phone never shows the open Bad Orders, requests or hours other phones sent.
+
+## What must be true
+
+1. A person who signs out and back in, or signs in on a new phone, gets back their own exams, maintenance requests, equipment checklists, equipment use and hours.
+2. A supervisor's phone shows the company's open maintenance requests and open Bad Orders, dangers first, including ones made on other phones, and the crew's hours for payroll.
+3. A crew phone shows what the original design decided crew may see: the fleet, every area's exams and open conditions with dangers first, every checklist, use and request, and their own Clock and My hours with the paid leave entered for them. Not anyone else's hours, and no payroll IDs.
+
+## In one page
+
+- **One read** for builds from this one, `read_company_records(company_id, after, max, since)`: every kind the sign-in may read, in `seq` order after the phone's cursor, less other people's closed records older than the phone's window. Old builds keep `read_shared_records`.
+- **Who reads what** is what row level security already says (`20261117000200`, `20261120000100`). A supervisor reads everything, payroll IDs included, while the company has MineMuster. Crew read the settings, the roster without payroll IDs, the fleet, the sheets, every checklist, use, exam and request, and the shifts and turned-down punches their own account sent. Stage D adds the paid leave about their own person, once roster rows name their person.
+- **Merging.** Each page is merged in one store write (`applyReceived`), one rule per kind. A signed record is never rewritten. What a phone added to a shared record (a clock-out, a date fixed, the work on a request) is put on top of the company's newer version (`onTop`) only where the rules allow, and what is not put on is said.
+- **Keeping.** Other people's closed records for a window (70 days on a supervisor's phone, 7 on a crew phone), the person's own records and anything open always, under a byte budget. The rest is trimmed without telling the server: no deletion is sent.
+- **The server** takes a change to one of the seven kinds only on top of the version it was made from, from supervisors as well as crew (today a supervisor's stale change overwrites); checks the seven kinds' shape; and takes a date fixed, or a request's pointer, on someone else's exam or checklist when a request on the server backs it, so whoever completes a request records the fix, as `completeMrf` does today.
+- **Shift corrections.** A supervisor corrects another person's shift once it is closed or 16 hours old; while it is open only the person's own punches change it. No shift has two writers, and no old build loses a punch to a correction.
+- **Size.** The new receive code is loaded only in builds that connect, behind the folded condition `server.ts` sits behind. The public preview measured 1,978,224 bytes today; the limit is 2,097,152.
+
+## 1. What each phone receives and keeps
+
+| Kind | A supervisor's phone receives | A crew phone receives | Kept on the phone |
+|---|---|---|---|
+| `settings`, `employee`, `equipment`, `areaSheet` | all, with payroll IDs | all, no payroll IDs | always, as today |
+| `shift`, `denied` | everyone's | those their own account sent | the person's own always; others' for the window, and a shift with no clock-out always |
+| `leave` | everyone's | none; from stage D, about their own person | the person's own always; others' for the window |
+| `inspection` | all | all | own always; others' for the window; one with a Bad Order whose request is not completed, always |
+| `opLog` | all | all | own always; others' for the window; one not ended, always |
+| `exam` | all | all | own always; others' for the window; one with a condition not fixed, always |
+| `mrf` | all | all | requested by the person, always; others' for the window; one not completed, always |
+
+**The window.** 70 days on a supervisor's phone: the current and the previous pay period, with whole workweeks, for any of the four pay frequencies (`src/domain/payPeriod.ts`). 7 days on a crew phone. A record that a kept open record names is kept with it: the checklist or exam an open request names, and the request an open condition or Bad Order names.
+
+**Never in or out.** The hourly rate (`payRates`), the accounts with their password hashes, the session and this phone's own settings (`lunchReminders`, `demoLocation`) never leave the phone and are never written by a read. `applyReceived` writes only the eleven record lists, the four shared settings fields, `synced`, `receiving` and `mrfSeq`. A row holding a private field at any depth cannot be read (`holdsPrivate`), and the server refuses such a record from anyone (`push_records` step 4).
+
+**Builds that never receive.** A preview and a build with the sample crew never send (`CAN_SEND` in `src/config.ts`), so they have no transport and read nothing.
+
+## 2. The read
+
+`read_company_records(company_id uuid, after bigint, max integer, since bigint)` is security definer and `stable` with its search path pinned, and refuses as `read_shared_records` does: `PT404` for a caller who is not a member, `PT402` for a supervisor of a company without MineMuster (its crew read as before). It returns `(kind, id, rev, seq, deleted, data)` with `seq > after`, in `seq` order, at most `least(max, 500)` rows (200 when `max` is null), of what the caller may read, with `data - 'payrollId'` on a person for anyone but a supervisor. A row of the seven kinds comes when it is a deletion, or the caller's account sent it first (`created_by`), or it is open, or its time is at or after `since` (milliseconds), or `since` is null. A time that is not a number counts as inside; the phone then passes the row over as unreadable.
+
+| Kind | Its time | Open while |
+|---|---|---|
+| `shift` | `clockIn.at` | it has no `clockOut` |
+| `denied` | `at` | never |
+| `leave` | `day` | never |
+| `inspection` | `submittedAt` | its `result` is not `pass` and the request its `mrfId` names is not completed |
+| `opLog` | `startAt` | it has no `endAt` |
+| `exam` | `submittedAt` | a Bad Order line has no `fixed` |
+| `mrf` | `createdAt`, or `completedAt` when later | it is not completed |
+
+`recordTime` and `stillOpen` in `src/domain/keep.ts` are the same table, and one fixture holds them together. The phone never keeps a record the server would not send it.
+
+**One cursor for every kind.** `push_records` holds the company's counter row until it commits, so what a reader sees is always a prefix in `seq` order: one cursor serves eleven kinds as it serves four. A row the window passed over is closed and old; any later version of it gets a new `seq` and comes in the tail.
+
+**Which read a cursor belongs to.** `receiving.reads` (new) is 1 for a cursor built with `read_shared_records`, 2 with `read_company_records`. Every phone today is at 1; the version 11 step starts it again from 0 under a new epoch. If the server answers `PGRST202` (the migration is not live yet), the phone reads the four kinds as today and keeps `reads` at 1, and starts again from 0 the first time the new function answers. Page sizes, the 60 s budget a round, the 30 s limit a page and the guards on `ReceiveContext` stay as they are.
+
+**A change of reader.** As today, `standingChange` reads again from 0 under a new epoch when the sign-in's role changes, so a crew member made a supervisor gets everyone's records. A phone made crew, or whose sign-in is taken off the roster, also loses other people's time records that are in step with the server (shifts, turned-down punches and leave whose person is not the sign-in's person). Anything not in step stays: it is waiting or held, and listed.
+
+## 3. Keeping
+
+`trimReceived` (`src/domain/keep.ts`) runs after each catch-up. It takes off other people's records that are in step with the server (`revOf(record) === synced[key]`), closed, older than the window and not named by a kept record; never one that waits to be sent, is held, is the person's own or is open. It drops the record's `synced` and `sent` entries with it, since `everyChange` turns a `synced` key with no record into a deletion.
+
+- **Whose phone.** The sign-in's person (`signInPerson`) once the company has said who that is, else the person signed in; with neither (the first catch-up after a sign-in comes before the account opens), nothing is trimmed.
+- **The budget.** If other people's closed records left after the time rule pass 8 MiB (8,388,608 bytes), the oldest go first until they are under it. On the web the budget is 1.5 MiB (1,572,864 bytes), since a browser keeps about 5 MB for a site. `receiving.keptFrom` (new) notes where the phone's records now start, and the screens say so.
+- **Request numbers.** `mrfSeq` moves past every request number it receives that is within 10,000 of its own (as the old design's 4.9 did), so a phone never gives out a number it has seen. Numbers already given out twice stay twice, since every phone started at 1001. The supervisor's queue marks them, with `repeatedNumbers` moved from `dashboard/src/lib/overview.ts` to `src/domain/openItems.ts`.
+- **Turned-down punches.** `logDenied` keeps the last 200 of the person's own. The oldest goes with its `synced` entry, and no deletion is sent. It never cuts a received one. Today the cut goes as a deletion: a crew sign-in's is refused and held, and a supervisor's phone holding everyone's punches would delete them on the server. The version 11 step drops a `synced` entry left for a turned-down punch the phone no longer holds, so no such deletion is still waiting.
+
+## 4. Merging a page
+
+`mergePage(state, rows, ctx)` in `src/domain/merge.ts` (folded) merges the four kinds exactly as `mergeRows` does today: that code moves there unchanged. It merges the seven kinds by this table. `L` is the phone's record, `S` is `synced[key]` and `R` is the row.
+
+| Case | Outcome |
+|---|---|
+| `R` deleted | `L` and `S` off. If `L` was changed here: "{What} was taken off by a supervisor. Your change to it was not sent." |
+| `R` live, no `L`, no `S` | `L` = `R` |
+| `R` live, no `L`, `S` there (leave taken off here) | On a supervisor's phone with `R.rev === S`, the removal still goes. Otherwise `L` = `R`, with "Taking off {what} was not sent: it changed after this phone last had it. It is back; take it off again if it should go." |
+| `R` live, `L` not changed here (`revOf(L) === S`) | `L` = `R` |
+| `R` live, `L` changed here, `R.rev === S` | `L` kept; it is sent |
+| `R` live, `L` changed here or never confirmed, otherwise | `L` = `onTop(kind, R, L, ctx).record`, with its words; `S` = `R.rev`. Sent if it differs from `R` |
+
+`onTop` (`src/domain/onTop.ts`, pure, folded) puts on top of the company's version only what the phone added, by content. Today's store keeps no copy of the version a change was made from, and the old design's `clean` copies are not built. Every kind's own changes only add, or set a field once, so content is enough:
+
+- **Shift.**
+  - If `L` holds an entry in `edits` that `R` does not (a correction made here), `R` stands: "Your correction to {Name}'s shift on {Nov 3} was not sent: the shift changed on another phone first. Look at it again and correct it if it is still needed."
+  - If `R` is closed, `R` stands. A clock-out of `L`'s at another time: "Your clock-out at {5:02 PM} on {Nov 3} was not taken: a supervisor had already set your clock-out to {5:30 PM}. Ask your supervisor if it is wrong." A lunch or break `R` lacks: "Your lunch at {12:05 PM} on {Nov 3} was not taken: the shift had already been closed at {11:58 AM}."
+  - Otherwise `R`, plus `L`'s clock-out and meal note where `R` has none. Plus each lunch of `L`'s that overlaps none of `R`'s and starts after `R`'s last, appended (the server holds `R`'s lunches as a prefix). Plus each break of `L`'s whose start `R` lacks, appended the same way. Plus the end `L` gave a break `R` has open with the same start.
+- **Turned-down punch, paid leave.** They never change, so `R` stands.
+- **Checklist.** `R`, with `L`'s `decision` and `mrfId` where `R` has none. A different decision: "Your choice to {park | operate} {unit} after its checklist on {Nov 3} was not taken: {Operate | Park} had already been chosen."
+- **Equipment use.** If `R` has an end, `R` stands. A different end of `L`'s: "Your end of use of {unit} at {4:20 PM} was not taken: its use had already been ended at {4:10 PM}, at {8,123.4} hours." Otherwise `R` with `L`'s end (`endAt`, `endMeter`, `fuelGal`, `notes`, `parkedSafely`).
+- **Exam.** `R`, with each line's `fixed` and `mrfId` from `L` where `R`'s line has none. The first date stands (`withFix`, `withMrf`): "Your date fixed for {line} at the {area} was not taken: {Nov 3} was already recorded."
+- **Request.**
+  - If `R` is completed, `R` stands. With work of `L`'s that `R` lacks: "Request #{n} was completed by {Name} first. Your {start of work | completion} was not taken: “{remarks}”."
+  - Otherwise `R`, with `history` being `R`'s followed by the entries of `L`'s it lacks, matched on `at`, `by`, `status` and `assignedTo`. The `status` is the further on (open, in progress, completed). The completion fields come from `L` when `L` completed it.
+  - An assignment of `L`'s is put on only on a supervisor's phone, and only where `R` has none. Otherwise: "Request #{n} was assigned to {Name} first. Your assignment to {Name} was not sent."
+  - Work of `L`'s is put on only on a supervisor's phone or for the person `R` is assigned to. Otherwise: "Request #{n} was not taken as {started | completed}: it is assigned to {Name} now. Your remarks are kept here: “{remarks}”."
+
+`onTop(R, L)` is `L` itself whenever `L` only adds to `R`, so a phone's own write that comes back after a lost answer, even after further changes, ends in step with nothing lost, and no list of sent versions is kept. Every case's result is replayed through `push_records` by the database test (`src/domain/__tests__/fixtures/onTop.json`, written by the Jest test).
+
+`ctx` carries the phone's person (`me`), whether they act as a supervisor (`supervisorHere`) and names for the words. The words go to `receiving.notices` (at most 20, kept 30 days, listed on More, as today). After a page, if the signed-in person's open shift changed, the round hands the reminders over again (`syncReminders` in `src/services/reminders.ts`).
+
+**Reading a row.** `readRecord` moves to `merge.ts`, and `readReceived(kind, id, data)` there reads every kind. For the seven it requires the strict shape from `problemWith(kind, data, { strict: true })` (`src/domain/recordShape.ts`, moved from `dashboard/src/lib/validate.ts`), `data.id` equal to the row's id, and no private field. The strict shape requires the fields the app's own writers always write and its screens read unchecked:
+- `shift.lunches` and `shift.breaks`; `inspection.answers`; `opLog.inspectionId`; `leave.enteredBy` and `leave.at`;
+- `exam.rows`, `exam.conditions` and `exam.sheetId`;
+- `mrf.history`, `mrf.items`, `mrf.priority`, `mrf.taggedOut` and `mrf.description`, with `mrf.number` a whole number from 1 to 9,999,999.
+
+A row that does not read goes on the `unreadable` list, is not sent, and is read again at the next start, as today.
+
+## 5. Writing onto shared records
+
+| Record | On the phone (the store) | On the server (`push_records`) |
+|---|---|---|
+| The person's own open shift | their own punches, as today | own account: additions only, as today |
+| Someone else's shift | a supervisor's correction, with a reason, appended to `edits`, once the shift is closed or 16 hours old (`CA_RULES.missingOutAfterMs`). While it is open: "{Name} is still on this shift. Correct it once they have clocked out." | a supervisor's, written only on top of the version it was made from |
+| Exam | `markFixed` by its maker or a supervisor; `createMrf` writes the line's `mrfId`; `completeMrf` writes the date fixed (the first stands), all as today | own: as today. Someone else's: a supervisor's change, or anyone's that only adds a line's `mrfId` naming a request that names the line, or a line's `fixed` equal to the completion (`completedAt`, `completedBy`, `remarks`) of a completed request naming the line |
+| Checklist | `decideAfterDefect` by its maker or a supervisor (today: anyone); `createMrf` writes `mrfId` | own: as today. Someone else's: a supervisor's change, or anyone's adding only `mrfId`, naming a request whose `inspectionId` is the checklist |
+| Equipment use | another operator's open use is ended by checking the unit, as today | as today |
+| Request | assign: a supervisor; work: a supervisor or the assignee; completion with remarks (as today) | as today; from stage D, the work only from the assignee's own sign-in |
+| Paid leave | a supervisor adds and takes off, as today | a supervisor |
+
+`createMrf` also refuses a second request for a line or a checklist that already names one, whether or not that request is on this phone, and when any request on the phone names it. `requestTargetProblem` does the same for a checklist.
+
+**The order of sending.** Step 1 of a round sends new records first: new units and sheets, then the seven kinds in `SYNC_KINDS` order, so a record arrives ahead of what points at it. Then it sends changes to records the server has, requests first. That way a completion is on the server before the date fixed it backs, and before the unit status it lowers (the floor from #88). Deletions go last. Step 4 sends what still waits of step 1, then the rest of the four kinds.
+
+## 6. The server
+
+Each migration is new, re-creates a function only from its latest definition with its security settings and grants, and answers every refusal with a 4xx.
+
+1. `20261130000100_seven_kinds_shapes.sql`: `record_problem(kind text, id text, data jsonb) returns text`, immutable, no API role: the strict shape of the seven kinds, the SQL side of `problemWith(kind, data, { strict: true })`, both held to `src/domain/__tests__/fixtures/records.json`. With it, `supabase/checks/record_shapes.sql`, a read-only select of the live rows it would name, run before applying.
+2. `20261130000200_read_company_records.sql`: the read of section 2, for `authenticated` only, paging through the existing unique index `records_seq (company_id, seq)`.
+3. `20261130000300_seven_kinds_on_top.sql`: `push_records` re-created from `20261120000100` with three changes and nothing else: the seven kinds' shape (`malformed`) whoever sends; `not supervisor and` taken out of the stale rule, so a change made from another version when someone else wrote the server's is `superseded` for supervisors too (the caller's own on top of their own, after a lost answer, is still taken); and `request_backed_change(company_id, kind, id, was, now_is)` (stable, no API role) deciding, before `not_yours`, whether a request backs a member's change to someone else's exam or checklist.
+
+Limits stay: 200 changes a call, 256 KB a record, 500 rows a page, the daily limits. Tests (PGlite): `seven_kinds_shapes.db.mjs`, `read_company_records.db.mjs`, `seven_kinds_on_top.db.mjs`; `security.db.mjs` lists the new functions; a `records.db.mjs` case that holds a supervisor's stale write as taken changes on purpose.
+
+## 7. The phone
+
+- **Saved state.** `STATE_VERSION` goes to 11. `Receiving` gains three fields: `reads` (2), `wholeAt` (when the phone first read every kind to an empty page under this `reads`; null before) and `keptFrom`. The step gives a saved `receiving` `epoch + 1`, cursor 0, `reads` 2, and `wholeAt` and `keptFrom` null. It keeps `caughtUpAt`: the four kinds stay read, so `openOwnAccount`, signing out and a supervisor's edits keep working while the rest comes. `markSending` marks every kind.
+- **The folded receiver.** `src/services/receiver.ts` requires `../domain/merge` behind `process.env.EXPO_PUBLIC_SUPABASE_URL && process.env.EXPO_PUBLIC_SUPABASE_KEY && process.env.EXPO_PUBLIC_DEMO === '0'` and `CAN_SEND`, as `connection.ts` loads `server.ts`. The round passes its functions to the store (`applyReceived(ctx, rows, merge)`, `trimKept(ctx, trim)`), so the store has no static import of them.
+- **The round** (`src/services/sync.ts`) runs as today, except: at start-up the version of every record is worked out in chunks (`warmRevs`) before the first count, since `revOf`'s cache is cold after every start, and meanwhile the records row says "Checking what is sent."; `since` is `keepFrom(now, receiving.role)`; it trims after a catch-up; step 4 sends what still waits of step 1 before the four kinds. In `readPushAnswer`, `superseded`, `copy`, `taken` and `deleted` on any received kind are stale (read, then sent again, at most twice), and `malformed`, `private` and `too_large` are held, as for the four kinds; old builds still count them as sent.
+- **Sign-out and sign-in** are unchanged: `forgetPhone` empties the phone once nothing on it would be lost (received records in step are on the server). Signing in again connects, starts a fresh `receiving` at `reads` 2, reads from 0 within the window, and `openOwnAccount` opens the account once the four kinds are in; the rest follows page by page.
+- **With no signal** nothing waits on a read. Forms keep the copy they opened with, and a punch is never sent behind a read (step 1).
+
+## 8. Screens and words
+
+- **Where others' records appear.** Where the screens already look for them: the Crew board, the request queue, Payroll, Time log, On site, the area list and sheet, the exam form, the equipment list ("who has it", "last checked by") and the Clock screen's requests assigned to the person. My records filters to the person.
+- **Dangers first.** The Crew board's Needs you now lists the open dangers first: any area, from any phone. Then red-tag requests, lunch alerts, missing clock-outs, the other open conditions, and open Bad Orders on checklists, a hazard first. These come from `openBadOrders`, moved to `src/domain/openItems.ts` from `dashboard/src/lib/overview.ts`, so both sides run one rule. The area list, the area's sheet and the exam form keep `openFindings`, which sorts a danger first.
+- **The window.** Payroll, Time log, one person's hours and the safety log say "This phone holds the crew's time from {Sep 21}. Older hours are on the office dashboard." for a span that starts before `keptFrom`. Their files are made only for spans inside it. Until `wholeAt` is set: "Getting the crew's records. Payroll may be missing hours until they come."
+- **Gone.** A detail screen whose record is no longer on the phone says "This record is no longer on this phone. It is on the office dashboard."
+- **Records row.** "Getting your company's records." becomes "The company's records last came at {2:14 PM}." once caught up (`receiveWords`).
+- **Dashboard.** It runs the moved rules (`problemWith`, `openBadOrders`, `repeatedNumbers`) through re-exports, so its pages are unchanged. No page there says that phones do not receive these records.
+
+## 9. Builds, size and speed
+
+- **Folded.** `merge.ts`, `onTop.ts`, `keep.ts` and `recordShape.ts` are reached only through `receiver.ts`, `server.ts` or the dashboard. `mergeRows` and `readRecord` leave `receive.ts`, which every build carries, so the preview loses some code. The every-build additions are `openItems.ts` and a few words.
+- **The preview.** The public preview was built today with the private settings empty: 1,978,224 bytes. Each task that touches every-build code builds it again. A search of the bundle finds none of the merge's words.
+- **Speed.** A made-up company of 40 people over 75 days, measured in Node on the build machine: 6,156 records, 5.56 MB as JSON, 29 ms to `JSON.stringify`, 334 ms to hash every record (stable JSON and SHA-256). A phone is a few times slower, so the versions are worked out in chunks, and the window and budget hold a supervisor's phone near that size. The store is still saved whole on every change.
+
+## 10. Stage D: people linked
+
+The server goes by the account, not the person (`supabase/README.md`, "Whose a record is"). Crew leave, and the check that an assigned request is worked from the assignee's own sign-in, both need a link from a roster row to a person.
+
+- **`roster.employee_id`** (text): the app's employee id, one row per person in a company, written by supervisors (column grants; a trigger checks it names a live `employee` record of the company), filled by the migration where exactly one live person has the row's exact name, and from then on written by the Roster page with the row and the person (`dashboard/src/lib/rosterPeople.ts`).
+- **`roster.person_from`** (timestamptz): from when the row's account reads time about its person. Set to `claimed_at` at a claim, and by the migration for rows already claimed; a supervisor's **Show earlier hours** clears it (all). So someone who signs up under a coworker's name, which passcode sign-up allows until a supervisor notices, reads nothing of that coworker's past.
+- **`read_company_records`** also gives a member the leave, shifts and turned-down punches whose `employeeId` is their row's, that first reached the server at or after `person_from`.
+- **`push_records`** takes a member's work on an assigned request (status, completion, history) only when `assignedTo` is the caller's row's person, and a completion only in their own name. Otherwise it answers `not_yours`. An unlinked mechanic's work is held, and More says to ask the office to link their sign-in on the Roster page.
+- **The phone.** `RECEIVE_READS` goes to 3, for one read from 0 that brings the older leave, plus words for held work.
+
+## 11. Stages and ship order
+
+- **A. Rules and the server.** The shapes, the window and `onTop` as pure code, then migrations 1 to 3 with their tests. Nothing changes for phones yet.
+- **B. Phones receive every kind.** The store's write rules, `receiving` at version 11, the merge, applying and trimming, the transport, the round.
+- **C. Screens, words, documents and the privacy page.**
+- **D. People linked.**
+
+Live, each step waiting for the owner's OK: the read-only shape check against live; migrations 1 to 3; the dashboard; the privacy page; an internal EAS build tried with a made-up company; production builds and store submissions; then migration 4, the dashboard and the stage D build. Migrations go live before the build that calls them; the fallback of section 2 covers a build that arrives first.
+
+## 12. Where this departs from the old design, and why
+
+| Old design | Here | Why |
+|---|---|---|
+| Stage 1: storage in parts, `meta`, `clean` copies, `made`, `removals` | One saved store, kept small by a window and a budget | #88 kept the store whole, and a 70-day window does not need parts; they stay the fallback |
+| `baseSeq`, `now`, `sync_standing`, `pull_records`, `fetch_records`, per-kind passes | `rev` as the base, one read with a window, #88's standing read | #88 showed one content per version name is enough |
+| Rebase from a base copy; a `pending` list of sent versions | `onTop` by content, idempotent | No base copies exist; every kind only adds or sets a field once |
+| Stage 4: fixes and standing derived from requests | The server takes a fix or pointer a request backs; the stored status with #88's floor | Fixes stay on the exam, so the dashboard, PDF and workbook are unchanged |
+| Corrections of open shifts, voiding, `for_another`, `lunchSpans` | Another person's shift is corrected once closed or 16 hours old | One writer per open shift: no lost or doubled punches, old builds safe |
+| Stage 3 in full (`first_seq`, `confirm_roster_person`, `roster_account`) | `employee_id` and `person_from`, stage D | Enough for crew leave and the assignee check |
+| The keep budget's tiers | The time rule, then the oldest first under a byte budget | Simpler; open and own records are never cut |
+| A separate short first pull (stage 8) | `since` on the one read | One function, one cursor |
+| Two phones against the local stack | Jest round tests with fake transports; PGlite tests sharing fixtures | No end-to-end harness is in the tree |
+
+## 13. Risks
+
+1. **Saving a big store.** A supervisor's phone saves several megabytes on every change. Measured, and bounded by the window and the budget. Parts are the fallback.
+2. **Old builds during the rollout.** An old build counts `superseded` and `malformed` as sent. A change an old build makes onto a record someone changed elsewhere is lost on the server. With the shift rule this is rare: a request worked on two phones, or an exam fixed twice.
+3. **The read on a long history.** A crew phone in a big company scans many rows it may not read. It is tested on a made-up year, inside the 8 s statement limit.
+4. **Forged work until stage D.** Any crew account can complete an assigned request through the API, and with it record the matching date fixed on every phone. The app never does this. Stage D closes it.
+5. **The merge.** It must never rewrite what was signed or send what the server refuses. The `onTop` fixture runs through both suites.
+
+## 14. Decisions for the owner
+
+1. **How long phones keep other people's closed records.** Recommended: 70 days on a supervisor's phone and 7 on a crew phone. The person's own records and anything open are kept always. Older records are on the dashboard.
+2. **Corrections of someone else's shift only once it is closed or 16 hours old.** Recommended: yes.
+3. **Crew see the paid leave entered for them, from the day they joined** (stage D, with **Show earlier hours** on the dashboard). Recommended: yes, right after stage C.
