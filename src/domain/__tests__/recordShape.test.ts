@@ -30,7 +30,8 @@ describe('problemWith', () => {
     }
   });
   it('takes a request number only as a whole number from 1 to 9,999,999 when strict', () => {
-    for (const n of [0, 1.5, 10_000_000, 1e15]) expect(problemWith('mrf', { ...REQUEST, number: n }, { strict: true })).toBeDefined();
+    const message = 'a request number that is not a whole number from 1 to 9,999,999';
+    for (const n of [0, 1.5, 10_000_000, 1e15]) expect(problemWith('mrf', { ...REQUEST, number: n }, { strict: true })).toBe(message);
     for (const n of [1, 1001, 9_999_999]) expect(problemWith('mrf', { ...REQUEST, number: n }, { strict: true })).toBeUndefined();
   });
 });
@@ -39,5 +40,9 @@ describe('holdsPrivate', () => {
   it('finds a private field at any depth, in any capitals', () => {
     expect(holdsPrivate({ a: [{ PayRate: 1 }] })).toBe(true);
     expect(holdsPrivate({ note: 'rate' })).toBe(false);
+    expect(holdsPrivate({ a: { passwordHash: 'x' } })).toBe(true);
+    expect(holdsPrivate({ a: { b: { SALT: 'x' } } })).toBe(true);
+    expect(holdsPrivate({ a: { hourlyRate: 12 } })).toBe(true);
+    expect(holdsPrivate({ a: { equipmentId: 'eq_t14', description: 'Mirror' } })).toBe(false);
   });
 });

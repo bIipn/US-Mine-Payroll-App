@@ -2,132 +2,869 @@
   "about": "Records of the seven kinds phones send and, from the plan on, receive (shift, denied, leave, inspection, opLog, exam, mrf), as the app's own writers make them. problemWith (src/domain/recordShape.ts) is held to this list: every good record reads strict and lenient; every bad one is refused when strict with the stated problem; every lenientOnly one lacks a field the app always writes, so strict refuses it and lenient reads it. The database tests build their records from the good cases. The people, units and areas are made up.",
   "good": [
     {
-      "kind": "shift", "id": "sh_ortiz_1",
+      "kind": "shift",
+      "id": "sh_ortiz_1",
       "data": {
-        "id": "sh_ortiz_1", "employeeId": "emp_sam",
-        "clockIn": { "at": 1795000000000, "geo": { "lat": 40.001, "lng": -105.001, "accuracyM": 12, "distanceM": 140, "inside": true, "source": "gps" } },
-        "clockOut": { "at": 1795028800000, "geo": { "lat": 40.001, "lng": -105.001, "accuracyM": 9, "distanceM": 120, "inside": true, "source": "gps" } },
+        "id": "sh_ortiz_1",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1795000000000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 12,
+            "distanceM": 140,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "clockOut": {
+          "at": 1795028800000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 9,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
         "lunches": [
-          { "start": { "at": 1795014000000, "geo": { "lat": 40.001, "lng": -105.001, "accuracyM": 10, "distanceM": 130, "inside": true, "source": "gps" } }, "end": { "at": 1795015800000, "auto": true } }
+          {
+            "start": {
+              "at": 1795014000000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 130,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1795015800000,
+              "auto": true
+            }
+          }
         ],
-        "breaks": [ { "start": 1795007000000, "end": 1795007900000 } ],
+        "breaks": [
+          {
+            "start": 1795007000000,
+            "end": 1795007900000
+          }
+        ],
         "mealNote": "worked_through",
-        "edits": [ { "at": 1795030000000, "byEmployeeId": "emp_riley", "field": "clockOut", "from": 1795028000000, "to": 1795028800000, "reason": "Forgot to clock out; confirmed with the crew lead." } ]
-      }
-    },
-    {
-      "kind": "shift", "id": "sh_quill_1",
-      "data": { "id": "sh_quill_1", "employeeId": "emp_avery", "clockIn": { "at": 1795100000000, "noLocation": "approximate" }, "lunches": [], "breaks": [] }
-    },
-    {
-      "kind": "denied", "id": "dn_bo_1",
-      "data": { "id": "dn_bo_1", "employeeId": "emp_bo", "at": 1795200000000, "action": "clock_in", "reason": "outside", "geo": { "lat": 40.02, "lng": -105.02, "accuracyM": 15, "distanceM": 2400, "inside": false, "source": "gps" } }
-    },
-    {
-      "kind": "leave", "id": "lv_diaz_1",
-      "data": { "id": "lv_diaz_1", "employeeId": "emp_ana", "day": 1795000000000, "type": "pto", "hours": 800, "note": "Booked ahead", "enteredBy": "emp_riley", "at": 1794900000000 }
-    },
-    {
-      "kind": "leave", "id": "lv_park_1",
-      "data": { "id": "lv_park_1", "employeeId": "emp_lee", "day": 1795200000000, "type": "holiday", "hours": 800, "enteredBy": "emp_riley", "at": 1794900000000 }
-    },
-    {
-      "kind": "inspection", "id": "in_ortiz_1",
-      "data": {
-        "id": "in_ortiz_1", "equipmentId": "eq_t14", "category": "haul_truck", "employeeId": "emp_sam", "templateId": "operator-equipment-checklist", "templateVersion": 1,
-        "startedAt": 1795001000000, "submittedAt": 1795001300000, "meter": 1200,
-        "answers": [
-          { "itemId": "line-1", "answer": "ok" },
-          { "itemId": "line-2", "answer": "bo", "note": "Left mirror cracked", "hazard": false },
-          { "itemId": "line-3", "answer": "na" }
-        ],
-        "result": "defect", "fuelGal": 20, "comments": "Mirror cracked.", "mrfId": "mrf_1", "decision": "operate"
-      }
-    },
-    {
-      "kind": "inspection", "id": "in_ortiz_2",
-      "data": {
-        "id": "in_ortiz_2", "equipmentId": "eq_t14", "employeeId": "emp_sam", "templateId": "operator-equipment-checklist", "templateVersion": 1,
-        "startedAt": 1795101000000, "submittedAt": 1795101300000, "meter": 1208, "answers": [ { "itemId": "line-1", "answer": "ok" } ], "result": "pass"
-      }
-    },
-    {
-      "kind": "opLog", "id": "op_ortiz_1",
-      "data": { "id": "op_ortiz_1", "equipmentId": "eq_t14", "employeeId": "emp_sam", "inspectionId": "in_ortiz_1", "startAt": 1795001400000, "startMeter": 1200, "endAt": 1795028000000, "endMeter": 1208, "fuelGal": 35, "notes": "Parked at the north pad.", "parkedSafely": true }
-    },
-    {
-      "kind": "opLog", "id": "op_ortiz_2",
-      "data": { "id": "op_ortiz_2", "equipmentId": "eq_t14", "employeeId": "emp_sam", "inspectionId": "in_ortiz_2", "startAt": 1795101400000, "startMeter": 1208 }
-    },
-    {
-      "kind": "exam", "id": "ex_quinn_1",
-      "data": {
-        "id": "ex_quinn_1", "sheetId": "area-a", "area": "Area A", "employeeId": "emp_riley", "shift": "day", "startedAt": 1795002000000, "submittedAt": 1795002600000,
-        "rows": [
-          { "id": "row-1", "label": "Line one", "guarding": "ok", "electrical": "ok", "access": "ok" },
-          { "id": "row-2", "label": "Line two", "guarding": "bo", "electrical": "ok", "access": "ok", "note": "Guard off the belt.", "danger": true, "fixed": { "at": 1795090000000, "by": "emp_lee", "note": "Guard back on." }, "mrfId": "mrf_1" },
-          { "id": "row-3", "label": "Other (specify)", "guarding": "na", "electrical": "na", "access": "na", "other": true }
-        ],
-        "conditions": [
-          { "id": "cond-1", "answer": "ok" },
-          { "id": "cond-2", "answer": "bo", "note": "Loose cable.", "danger": false }
+        "edits": [
+          {
+            "at": 1795030000000,
+            "byEmployeeId": "emp_riley",
+            "field": "clockOut",
+            "from": 1795028000000,
+            "to": 1795028800000,
+            "reason": "Forgot to clock out; confirmed with the crew lead."
+          }
         ]
       }
     },
     {
-      "kind": "exam", "id": "ex_quinn_2",
+      "kind": "shift",
+      "id": "sh_quill_1",
       "data": {
-        "id": "ex_quinn_2", "sheetId": "area-b", "area": "Area B", "employeeId": "emp_riley", "shift": "night", "startedAt": 1795102000000, "submittedAt": 1795102600000, "single": true,
-        "rows": [ { "id": "row-1", "label": "Line one", "guarding": "ok", "electrical": "ok", "access": "ok" } ],
+        "id": "sh_quill_1",
+        "employeeId": "emp_avery",
+        "clockIn": {
+          "at": 1795100000000,
+          "noLocation": "approximate"
+        },
+        "lunches": [],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "denied",
+      "id": "dn_bo_1",
+      "data": {
+        "id": "dn_bo_1",
+        "employeeId": "emp_bo",
+        "at": 1795200000000,
+        "action": "clock_in",
+        "reason": "outside",
+        "geo": {
+          "lat": 40.02,
+          "lng": -105.02,
+          "accuracyM": 15,
+          "distanceM": 2400,
+          "inside": false,
+          "source": "gps"
+        }
+      }
+    },
+    {
+      "kind": "leave",
+      "id": "lv_diaz_1",
+      "data": {
+        "id": "lv_diaz_1",
+        "employeeId": "emp_ana",
+        "day": 1795000000000,
+        "type": "pto",
+        "hours": 800,
+        "note": "Booked ahead",
+        "enteredBy": "emp_riley",
+        "at": 1794900000000
+      }
+    },
+    {
+      "kind": "leave",
+      "id": "lv_park_1",
+      "data": {
+        "id": "lv_park_1",
+        "employeeId": "emp_lee",
+        "day": 1795200000000,
+        "type": "holiday",
+        "hours": 800,
+        "enteredBy": "emp_riley",
+        "at": 1794900000000
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_ortiz_1",
+      "data": {
+        "id": "in_ortiz_1",
+        "equipmentId": "eq_t14",
+        "category": "haul_truck",
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1795001000000,
+        "submittedAt": 1795001300000,
+        "meter": 1200,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "ok"
+          },
+          {
+            "itemId": "line-2",
+            "answer": "bo",
+            "note": "Left mirror cracked",
+            "hazard": false
+          },
+          {
+            "itemId": "line-3",
+            "answer": "na"
+          }
+        ],
+        "result": "defect",
+        "fuelGal": 20,
+        "comments": "Mirror cracked.",
+        "mrfId": "mrf_1",
+        "decision": "operate"
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_ortiz_2",
+      "data": {
+        "id": "in_ortiz_2",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1795101000000,
+        "submittedAt": 1795101300000,
+        "meter": 1208,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "ok"
+          }
+        ],
+        "result": "pass"
+      }
+    },
+    {
+      "kind": "opLog",
+      "id": "op_ortiz_1",
+      "data": {
+        "id": "op_ortiz_1",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "inspectionId": "in_ortiz_1",
+        "startAt": 1795001400000,
+        "startMeter": 1200,
+        "endAt": 1795028000000,
+        "endMeter": 1208,
+        "fuelGal": 35,
+        "notes": "Parked at the north pad.",
+        "parkedSafely": true
+      }
+    },
+    {
+      "kind": "opLog",
+      "id": "op_ortiz_2",
+      "data": {
+        "id": "op_ortiz_2",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "inspectionId": "in_ortiz_2",
+        "startAt": 1795101400000,
+        "startMeter": 1208
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_quinn_1",
+      "data": {
+        "id": "ex_quinn_1",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1795002000000,
+        "submittedAt": 1795002600000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          },
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "bo",
+            "electrical": "ok",
+            "access": "ok",
+            "note": "Guard off the belt.",
+            "danger": true,
+            "fixed": {
+              "at": 1795090000000,
+              "by": "emp_lee",
+              "note": "Guard back on."
+            },
+            "mrfId": "mrf_1"
+          },
+          {
+            "id": "row-3",
+            "label": "Other (specify)",
+            "guarding": "na",
+            "electrical": "na",
+            "access": "na",
+            "other": true
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          },
+          {
+            "id": "cond-2",
+            "answer": "bo",
+            "note": "Loose cable.",
+            "danger": false
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_quinn_2",
+      "data": {
+        "id": "ex_quinn_2",
+        "sheetId": "area-b",
+        "area": "Area B",
+        "employeeId": "emp_riley",
+        "shift": "night",
+        "startedAt": 1795102000000,
+        "submittedAt": 1795102600000,
+        "single": true,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
         "conditions": []
       }
     },
     {
-      "kind": "mrf", "id": "mrf_1",
+      "kind": "mrf",
+      "id": "mrf_1",
       "data": {
-        "id": "mrf_1", "number": 1001, "requestedBy": "emp_sam", "createdAt": 1795001500000, "location": "North pad", "equipmentId": "eq_t14", "description": "Left mirror cracked.",
-        "priority": "high", "items": [ { "label": "Mirrors", "note": "Cracked", "cfr": "56.14100" } ], "meter": 1200, "taggedOut": false, "inspectionId": "in_ortiz_1",
-        "assignedTo": "emp_lee", "completedAt": 1795120000000, "timeSpent": 150, "completedBy": "emp_lee", "remarks": "Mirror replaced.", "status": "completed",
+        "id": "mrf_1",
+        "number": 1001,
+        "requestedBy": "emp_sam",
+        "createdAt": 1795001500000,
+        "location": "North pad",
+        "equipmentId": "eq_t14",
+        "description": "Left mirror cracked.",
+        "priority": "high",
+        "items": [
+          {
+            "label": "Mirrors",
+            "note": "Cracked",
+            "cfr": "56.14100"
+          }
+        ],
+        "meter": 1200,
+        "taggedOut": false,
+        "inspectionId": "in_ortiz_1",
+        "assignedTo": "emp_lee",
+        "completedAt": 1795120000000,
+        "timeSpent": 150,
+        "completedBy": "emp_lee",
+        "remarks": "Mirror replaced.",
+        "status": "completed",
         "history": [
-          { "at": 1795001500000, "by": "emp_sam", "status": "open" },
-          { "at": 1795050000000, "by": "emp_riley", "status": "open", "assignedTo": "emp_lee" },
-          { "at": 1795120000000, "by": "emp_lee", "status": "completed", "note": "Mirror replaced." }
+          {
+            "at": 1795001500000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1795050000000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1795120000000,
+            "by": "emp_lee",
+            "status": "completed",
+            "note": "Mirror replaced."
+          }
         ]
       }
     },
     {
-      "kind": "mrf", "id": "mrf_2",
+      "kind": "mrf",
+      "id": "mrf_2",
       "data": {
-        "id": "mrf_2", "number": 1002, "requestedBy": "emp_riley", "createdAt": 1795003000000, "description": "Guard off the belt.", "priority": "safety",
-        "items": [], "taggedOut": true, "examId": "ex_quinn_1", "findingKey": "row-2", "status": "open",
-        "history": [ { "at": 1795003000000, "by": "emp_riley", "status": "open" } ]
+        "id": "mrf_2",
+        "number": 1002,
+        "requestedBy": "emp_riley",
+        "createdAt": 1795003000000,
+        "description": "Guard off the belt.",
+        "priority": "safety",
+        "items": [],
+        "taggedOut": true,
+        "examId": "ex_quinn_1",
+        "findingKey": "row-2",
+        "status": "open",
+        "history": [
+          {
+            "at": 1795003000000,
+            "by": "emp_riley",
+            "status": "open"
+          }
+        ]
       }
     }
   ],
   "bad": [
-    { "kind": "shift", "id": "sh_bad_1", "problem": "a lunch or break that is not the shape the app writes", "data": { "id": "sh_bad_1", "employeeId": "emp_sam", "clockIn": { "at": 1795000000000 }, "lunches": null, "breaks": [] } },
-    { "kind": "shift", "id": "sh_bad_2", "problem": "a punch that is not the shape the app writes", "data": { "id": "sh_bad_2", "employeeId": "emp_sam", "clockIn": { "at": 1795000000000 }, "clockOut": null, "lunches": [], "breaks": [] } },
-    { "kind": "denied", "id": "dn_bad_1", "problem": "no punch or reason the app has", "data": { "id": "dn_bad_1", "employeeId": "emp_bo", "at": 1795200000000, "action": "clock_out", "reason": "outside" } },
-    { "kind": "leave", "id": "lv_bad_1", "problem": "no person, day, type or hours", "data": { "id": "lv_bad_1", "employeeId": "emp_ana", "day": 1795000000000, "type": "vacation", "hours": 800, "enteredBy": "emp_riley", "at": 1794900000000 } },
-    { "kind": "leave", "id": "lv_bad_2", "problem": "who entered it, or when, is not the shape the app writes", "data": { "id": "lv_bad_2", "employeeId": "emp_ana", "day": 1795000000000, "type": "pto", "hours": 800, "enteredBy": null, "at": 1794900000000 } },
-    { "kind": "inspection", "id": "in_bad_1", "problem": "no result the app has", "data": { "id": "in_bad_1", "equipmentId": "eq_t14", "employeeId": "emp_sam", "templateId": "operator-equipment-checklist", "templateVersion": 1, "startedAt": 1795101000000, "submittedAt": 1795101300000, "meter": 1208, "answers": [], "result": "failed" } },
-    { "kind": "opLog", "id": "op_bad_1", "problem": "no equipment hours at the start", "data": { "id": "op_bad_1", "equipmentId": "eq_t14", "employeeId": "emp_sam", "inspectionId": "in_ortiz_1", "startAt": 1795001400000 } },
-    { "kind": "exam", "id": "ex_bad_1", "problem": "no shift", "data": { "id": "ex_bad_1", "sheetId": "area-a", "area": "Area A", "employeeId": "emp_riley", "shift": "", "startedAt": 1795002000000, "submittedAt": 1795002600000, "rows": [], "conditions": [] } },
-    { "kind": "mrf", "id": "mrf_bad_1", "problem": "a priority the app does not have", "data": { "id": "mrf_bad_1", "number": 1003, "requestedBy": "emp_sam", "createdAt": 1795001500000, "description": "Mirror.", "priority": "urgent", "items": [], "taggedOut": false, "status": "open", "history": [] } },
-    { "kind": "mrf", "id": "mrf_bad_2", "problem": "a status the app does not have", "data": { "id": "mrf_bad_2", "number": 1004, "requestedBy": "emp_sam", "createdAt": 1795001500000, "description": "Mirror.", "priority": "routine", "items": [], "taggedOut": false, "status": "closed", "history": [] } },
-    { "kind": "mrf", "id": "mrf_bad_3", "problem": "a history that is not the shape the app writes", "data": { "id": "mrf_bad_3", "number": 1005, "requestedBy": "emp_sam", "createdAt": 1795001500000, "description": "Mirror.", "priority": "routine", "items": [], "taggedOut": false, "status": "open", "history": null } }
+    {
+      "kind": "shift",
+      "id": "sh_bad_1",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_1",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1795000000000
+        },
+        "lunches": null,
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_2",
+      "problem": "a punch that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_2",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1795000000000
+        },
+        "clockOut": null,
+        "lunches": [],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "denied",
+      "id": "dn_bad_1",
+      "problem": "no punch or reason the app has",
+      "data": {
+        "id": "dn_bad_1",
+        "employeeId": "emp_bo",
+        "at": 1795200000000,
+        "action": "clock_out",
+        "reason": "outside"
+      }
+    },
+    {
+      "kind": "leave",
+      "id": "lv_bad_1",
+      "problem": "no person, day, type or hours",
+      "data": {
+        "id": "lv_bad_1",
+        "employeeId": "emp_ana",
+        "day": 1795000000000,
+        "type": "vacation",
+        "hours": 800,
+        "enteredBy": "emp_riley",
+        "at": 1794900000000
+      }
+    },
+    {
+      "kind": "leave",
+      "id": "lv_bad_2",
+      "problem": "who entered it, or when, is not the shape the app writes",
+      "data": {
+        "id": "lv_bad_2",
+        "employeeId": "emp_ana",
+        "day": 1795000000000,
+        "type": "pto",
+        "hours": 800,
+        "enteredBy": null,
+        "at": 1794900000000
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_1",
+      "problem": "no result the app has",
+      "data": {
+        "id": "in_bad_1",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1795101000000,
+        "submittedAt": 1795101300000,
+        "meter": 1208,
+        "answers": [],
+        "result": "failed"
+      }
+    },
+    {
+      "kind": "opLog",
+      "id": "op_bad_1",
+      "problem": "no equipment hours at the start",
+      "data": {
+        "id": "op_bad_1",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "inspectionId": "in_ortiz_1",
+        "startAt": 1795001400000
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_1",
+      "problem": "no shift",
+      "data": {
+        "id": "ex_bad_1",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "",
+        "startedAt": 1795002000000,
+        "submittedAt": 1795002600000,
+        "rows": [],
+        "conditions": []
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_1",
+      "problem": "a priority the app does not have",
+      "data": {
+        "id": "mrf_bad_1",
+        "number": 1003,
+        "requestedBy": "emp_sam",
+        "createdAt": 1795001500000,
+        "description": "Mirror.",
+        "priority": "urgent",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": []
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_2",
+      "problem": "a status the app does not have",
+      "data": {
+        "id": "mrf_bad_2",
+        "number": 1004,
+        "requestedBy": "emp_sam",
+        "createdAt": 1795001500000,
+        "description": "Mirror.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "closed",
+        "history": []
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_3",
+      "problem": "a history that is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_3",
+        "number": 1005,
+        "requestedBy": "emp_sam",
+        "createdAt": 1795001500000,
+        "description": "Mirror.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": null
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_badnum_1",
+      "problem": "a request number that is not a whole number from 1 to 9,999,999",
+      "data": {
+        "id": "mrf_badnum_1",
+        "number": 0,
+        "requestedBy": "emp_riley",
+        "createdAt": 1795003000000,
+        "description": "Guard off the belt.",
+        "priority": "safety",
+        "items": [],
+        "taggedOut": true,
+        "examId": "ex_quinn_1",
+        "findingKey": "row-2",
+        "status": "open",
+        "history": [
+          {
+            "at": 1795003000000,
+            "by": "emp_riley",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_badnum_2",
+      "problem": "a request number that is not a whole number from 1 to 9,999,999",
+      "data": {
+        "id": "mrf_badnum_2",
+        "number": 1.5,
+        "requestedBy": "emp_riley",
+        "createdAt": 1795003000000,
+        "description": "Guard off the belt.",
+        "priority": "safety",
+        "items": [],
+        "taggedOut": true,
+        "examId": "ex_quinn_1",
+        "findingKey": "row-2",
+        "status": "open",
+        "history": [
+          {
+            "at": 1795003000000,
+            "by": "emp_riley",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_badnum_3",
+      "problem": "a request number that is not a whole number from 1 to 9,999,999",
+      "data": {
+        "id": "mrf_badnum_3",
+        "number": 10000000,
+        "requestedBy": "emp_riley",
+        "createdAt": 1795003000000,
+        "description": "Guard off the belt.",
+        "priority": "safety",
+        "items": [],
+        "taggedOut": true,
+        "examId": "ex_quinn_1",
+        "findingKey": "row-2",
+        "status": "open",
+        "history": [
+          {
+            "at": 1795003000000,
+            "by": "emp_riley",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_2",
+      "problem": "a sheet that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_2",
+        "sheetId": 7,
+        "area": "Area B",
+        "employeeId": "emp_riley",
+        "shift": "night",
+        "startedAt": 1795102000000,
+        "submittedAt": 1795102600000,
+        "single": true,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": []
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_4",
+      "problem": "a line it was sent for that is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_4",
+        "number": 1002,
+        "requestedBy": "emp_riley",
+        "createdAt": 1795003000000,
+        "description": "Guard off the belt.",
+        "priority": "safety",
+        "items": "none",
+        "taggedOut": true,
+        "examId": "ex_quinn_1",
+        "findingKey": "row-2",
+        "status": "open",
+        "history": [
+          {
+            "at": 1795003000000,
+            "by": "emp_riley",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_5",
+      "problem": "a problem, location or red tag that is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_5",
+        "number": 1002,
+        "requestedBy": "emp_riley",
+        "createdAt": 1795003000000,
+        "description": "Guard off the belt.",
+        "priority": "safety",
+        "items": [],
+        "taggedOut": "yes",
+        "examId": "ex_quinn_1",
+        "findingKey": "row-2",
+        "status": "open",
+        "history": [
+          {
+            "at": 1795003000000,
+            "by": "emp_riley",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "opLog",
+      "id": "op_bad_2",
+      "problem": "an end of use that is not the shape the app writes",
+      "data": {
+        "id": "op_bad_2",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "inspectionId": 12,
+        "startAt": 1795001400000,
+        "startMeter": 1200,
+        "endAt": 1795028000000,
+        "endMeter": 1208,
+        "fuelGal": 35,
+        "notes": "Parked at the north pad.",
+        "parkedSafely": true
+      }
+    },
+    {
+      "kind": "leave",
+      "id": "lv_bad_3",
+      "problem": "who entered it, or when, is not the shape the app writes",
+      "data": {
+        "id": "lv_bad_3",
+        "employeeId": "emp_lee",
+        "day": 1795200000000,
+        "type": "holiday",
+        "hours": 800,
+        "enteredBy": "emp_riley",
+        "at": "yesterday"
+      }
+    }
   ],
   "lenientOnly": [
-    { "kind": "shift", "id": "sh_old_1", "data": { "id": "sh_old_1", "employeeId": "emp_sam", "clockIn": { "at": 1795000000000 }, "breaks": [] } },
-    { "kind": "shift", "id": "sh_old_2", "data": { "id": "sh_old_2", "employeeId": "emp_sam", "clockIn": { "at": 1795000000000 }, "lunches": [] } },
-    { "kind": "leave", "id": "lv_old_1", "data": { "id": "lv_old_1", "employeeId": "emp_ana", "day": 1795000000000, "type": "pto", "hours": 800, "at": 1794900000000 } },
-    { "kind": "leave", "id": "lv_old_2", "data": { "id": "lv_old_2", "employeeId": "emp_ana", "day": 1795000000000, "type": "pto", "hours": 800, "enteredBy": "emp_riley" } },
-    { "kind": "opLog", "id": "op_old_1", "data": { "id": "op_old_1", "equipmentId": "eq_t14", "employeeId": "emp_sam", "startAt": 1795001400000, "startMeter": 1200 } },
-    { "kind": "exam", "id": "ex_old_1", "data": { "id": "ex_old_1", "area": "Area A", "employeeId": "emp_riley", "shift": "day", "startedAt": 1795002000000, "submittedAt": 1795002600000, "rows": [], "conditions": [] } },
-    { "kind": "mrf", "id": "mrf_old_1", "data": { "id": "mrf_old_1", "number": 1006, "requestedBy": "emp_sam", "createdAt": 1795001500000, "description": "Mirror.", "priority": "routine", "items": [], "taggedOut": false, "status": "open" } },
-    { "kind": "mrf", "id": "mrf_old_2", "data": { "id": "mrf_old_2", "number": 1007, "requestedBy": "emp_sam", "createdAt": 1795001500000, "description": "Mirror.", "priority": "routine", "taggedOut": false, "status": "open", "history": [] } },
-    { "kind": "mrf", "id": "mrf_old_3", "data": { "id": "mrf_old_3", "number": 1008, "requestedBy": "emp_sam", "createdAt": 1795001500000, "description": "Mirror.", "items": [], "taggedOut": false, "status": "open", "history": [] } },
-    { "kind": "mrf", "id": "mrf_old_4", "data": { "id": "mrf_old_4", "number": 1009, "requestedBy": "emp_sam", "createdAt": 1795001500000, "description": "Mirror.", "priority": "routine", "items": [], "status": "open", "history": [] } },
-    { "kind": "mrf", "id": "mrf_old_5", "data": { "id": "mrf_old_5", "number": 1010, "requestedBy": "emp_sam", "createdAt": 1795001500000, "priority": "routine", "items": [], "taggedOut": false, "status": "open", "history": [] } }
+    {
+      "kind": "shift",
+      "id": "sh_old_1",
+      "data": {
+        "id": "sh_old_1",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1795000000000
+        },
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_old_2",
+      "data": {
+        "id": "sh_old_2",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1795000000000
+        },
+        "lunches": []
+      }
+    },
+    {
+      "kind": "leave",
+      "id": "lv_old_1",
+      "data": {
+        "id": "lv_old_1",
+        "employeeId": "emp_ana",
+        "day": 1795000000000,
+        "type": "pto",
+        "hours": 800,
+        "at": 1794900000000
+      }
+    },
+    {
+      "kind": "leave",
+      "id": "lv_old_2",
+      "data": {
+        "id": "lv_old_2",
+        "employeeId": "emp_ana",
+        "day": 1795000000000,
+        "type": "pto",
+        "hours": 800,
+        "enteredBy": "emp_riley"
+      }
+    },
+    {
+      "kind": "opLog",
+      "id": "op_old_1",
+      "data": {
+        "id": "op_old_1",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "startAt": 1795001400000,
+        "startMeter": 1200
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_old_1",
+      "data": {
+        "id": "ex_old_1",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1795002000000,
+        "submittedAt": 1795002600000,
+        "rows": [],
+        "conditions": []
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_old_1",
+      "data": {
+        "id": "mrf_old_1",
+        "number": 1006,
+        "requestedBy": "emp_sam",
+        "createdAt": 1795001500000,
+        "description": "Mirror.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open"
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_old_2",
+      "data": {
+        "id": "mrf_old_2",
+        "number": 1007,
+        "requestedBy": "emp_sam",
+        "createdAt": 1795001500000,
+        "description": "Mirror.",
+        "priority": "routine",
+        "taggedOut": false,
+        "status": "open",
+        "history": []
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_old_3",
+      "data": {
+        "id": "mrf_old_3",
+        "number": 1008,
+        "requestedBy": "emp_sam",
+        "createdAt": 1795001500000,
+        "description": "Mirror.",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": []
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_old_4",
+      "data": {
+        "id": "mrf_old_4",
+        "number": 1009,
+        "requestedBy": "emp_sam",
+        "createdAt": 1795001500000,
+        "description": "Mirror.",
+        "priority": "routine",
+        "items": [],
+        "status": "open",
+        "history": []
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_old_5",
+      "data": {
+        "id": "mrf_old_5",
+        "number": 1010,
+        "requestedBy": "emp_sam",
+        "createdAt": 1795001500000,
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": []
+      }
+    }
   ]
 }
