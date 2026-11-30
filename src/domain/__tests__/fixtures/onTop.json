@@ -1,0 +1,4086 @@
+{
+  "about": "What a phone added to a record, put on top of the company’s newer version of it (onTop, src/domain/onTop.ts; docs/superpowers/specs/2026-11-30-records-reach-phones-design.md, section 4), case by case. `theirs` is the company’s version and `mine` the phone’s; `ctx` is the phone’s person (`me`) and whether that person acts as a supervisor on it. `result` is written by hand from the spec: the record the phone keeps and sends, and its words, one sentence for each thing of mine not taken. In the words, {date:<ms>}, {time:<ms>} and {meter:<number>} stand for fmtDate, fmtTime and fmtMeter of that value (src/util/format.ts), so they read as a phone in any time zone shows them; `names` and `units` give the names the words use. `sender` is the account that made mine’s change, as spec section 5 allows it on top of theirs: `maker` the account of the record’s own person, `supervisor` a supervisor’s, `crew` another crew member’s. `with` lists the records the server must hold first: the request that backs a request pointer or a date fixed on someone else’s record, and the request a checklist of the maker’s points at. The database test pushes each result on top of theirs, from the sender’s account, after the with records; where the result is theirs, that push changes nothing. Every record is in the strict shape, ids are unique across the file, and the people, units and areas are made up.",
+  "names": {
+    "emp_sam": "Sam Ortiz",
+    "emp_riley": "Riley J Quinn",
+    "emp_bo": "Bo Lark",
+    "emp_ana": "Ana Diaz",
+    "emp_avery": "Avery Quill",
+    "emp_lee": "Lee Park"
+  },
+  "units": {
+    "eq_t14": "T-14",
+    "eq_l7": "L-7"
+  },
+  "cases": [
+    {
+      "name": "a correction made here does not go onto a version corrected elsewhere, and says so",
+      "kind": "shift",
+      "theirs": {
+        "id": "sh_sam_both_corrected",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1793710800000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "clockOut": {
+          "at": 1793750400000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1793728800000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1793730600000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [],
+        "edits": [
+          {
+            "at": 1793804400000,
+            "byEmployeeId": "emp_riley",
+            "field": "clockOut",
+            "from": 1793748600000,
+            "to": 1793750400000,
+            "reason": "Stayed late."
+          }
+        ]
+      },
+      "mine": {
+        "id": "sh_sam_both_corrected",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1793709900000
+        },
+        "clockOut": {
+          "at": 1793748600000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1793728800000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1793730600000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [],
+        "edits": [
+          {
+            "at": 1793806200000,
+            "byEmployeeId": "emp_ana",
+            "field": "clockIn",
+            "from": 1793710800000,
+            "to": 1793709900000,
+            "reason": "Came in early."
+          }
+        ]
+      },
+      "ctx": {
+        "me": "emp_ana",
+        "supervisor": true
+      },
+      "result": {
+        "record": {
+          "id": "sh_sam_both_corrected",
+          "employeeId": "emp_sam",
+          "clockIn": {
+            "at": 1793710800000,
+            "geo": {
+              "lat": 40.001,
+              "lng": -105.001,
+              "accuracyM": 10,
+              "distanceM": 120,
+              "inside": true,
+              "source": "gps"
+            }
+          },
+          "clockOut": {
+            "at": 1793750400000
+          },
+          "lunches": [
+            {
+              "start": {
+                "at": 1793728800000,
+                "geo": {
+                  "lat": 40.001,
+                  "lng": -105.001,
+                  "accuracyM": 10,
+                  "distanceM": 120,
+                  "inside": true,
+                  "source": "gps"
+                }
+              },
+              "end": {
+                "at": 1793730600000,
+                "auto": true
+              }
+            }
+          ],
+          "breaks": [],
+          "edits": [
+            {
+              "at": 1793804400000,
+              "byEmployeeId": "emp_riley",
+              "field": "clockOut",
+              "from": 1793748600000,
+              "to": 1793750400000,
+              "reason": "Stayed late."
+            }
+          ]
+        },
+        "words": [
+          "Your correction to Sam Ortiz’s shift on {date:1793710800000} was not sent: the shift changed on another phone first. Look at it again and correct it if it is still needed."
+        ]
+      },
+      "sender": "supervisor"
+    },
+    {
+      "name": "a correction made from an older version does not erase a clock-out that reached the company first",
+      "kind": "shift",
+      "theirs": {
+        "id": "sh_sam_late_clock_out",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1793883600000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1793901600000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1793903400000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [],
+        "clockOut": {
+          "at": 1793940000000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        }
+      },
+      "mine": {
+        "id": "sh_sam_late_clock_out",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1793883600000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1793901600000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1793903400000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [],
+        "clockOut": {
+          "at": 1793923200000
+        },
+        "edits": [
+          {
+            "at": 1793973600000,
+            "byEmployeeId": "emp_ana",
+            "field": "clockOut",
+            "to": 1793923200000,
+            "reason": "Forgot to clock out; set to the usual time."
+          }
+        ]
+      },
+      "ctx": {
+        "me": "emp_ana",
+        "supervisor": true
+      },
+      "result": {
+        "record": {
+          "id": "sh_sam_late_clock_out",
+          "employeeId": "emp_sam",
+          "clockIn": {
+            "at": 1793883600000,
+            "geo": {
+              "lat": 40.001,
+              "lng": -105.001,
+              "accuracyM": 10,
+              "distanceM": 120,
+              "inside": true,
+              "source": "gps"
+            }
+          },
+          "lunches": [
+            {
+              "start": {
+                "at": 1793901600000,
+                "geo": {
+                  "lat": 40.001,
+                  "lng": -105.001,
+                  "accuracyM": 10,
+                  "distanceM": 120,
+                  "inside": true,
+                  "source": "gps"
+                }
+              },
+              "end": {
+                "at": 1793903400000,
+                "auto": true
+              }
+            }
+          ],
+          "breaks": [],
+          "clockOut": {
+            "at": 1793940000000,
+            "geo": {
+              "lat": 40.001,
+              "lng": -105.001,
+              "accuracyM": 10,
+              "distanceM": 120,
+              "inside": true,
+              "source": "gps"
+            }
+          }
+        },
+        "words": [
+          "Your correction to Sam Ortiz’s shift on {date:1793883600000} was not sent: the shift changed on another phone first. Look at it again and correct it if it is still needed."
+        ]
+      },
+      "sender": "supervisor"
+    },
+    {
+      "name": "my second correction on top of my own earlier one, whose answer was lost, goes as made",
+      "kind": "shift",
+      "theirs": {
+        "id": "sh_bo_two_corrections",
+        "employeeId": "emp_bo",
+        "clockIn": {
+          "at": 1794056400000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "clockOut": {
+          "at": 1794096000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1794074400000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1794076200000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [],
+        "edits": [
+          {
+            "at": 1794150000000,
+            "byEmployeeId": "emp_ana",
+            "field": "clockOut",
+            "from": 1794094200000,
+            "to": 1794096000000,
+            "reason": "Stayed late."
+          }
+        ]
+      },
+      "mine": {
+        "id": "sh_bo_two_corrections",
+        "employeeId": "emp_bo",
+        "clockIn": {
+          "at": 1794056400000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "clockOut": {
+          "at": 1794096000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1794075000000
+            },
+            "end": {
+              "at": 1794076800000
+            }
+          }
+        ],
+        "breaks": [],
+        "edits": [
+          {
+            "at": 1794150000000,
+            "byEmployeeId": "emp_ana",
+            "field": "clockOut",
+            "from": 1794094200000,
+            "to": 1794096000000,
+            "reason": "Stayed late."
+          },
+          {
+            "at": 1794151200000,
+            "byEmployeeId": "emp_ana",
+            "field": "lunchStart",
+            "from": 1794074400000,
+            "to": 1794075000000,
+            "reason": "Lunch was late."
+          },
+          {
+            "at": 1794151200000,
+            "byEmployeeId": "emp_ana",
+            "field": "lunchEnd",
+            "from": 1794076200000,
+            "to": 1794076800000,
+            "reason": "Lunch was late."
+          }
+        ]
+      },
+      "ctx": {
+        "me": "emp_ana",
+        "supervisor": true
+      },
+      "result": {
+        "record": {
+          "id": "sh_bo_two_corrections",
+          "employeeId": "emp_bo",
+          "clockIn": {
+            "at": 1794056400000,
+            "geo": {
+              "lat": 40.001,
+              "lng": -105.001,
+              "accuracyM": 10,
+              "distanceM": 120,
+              "inside": true,
+              "source": "gps"
+            }
+          },
+          "clockOut": {
+            "at": 1794096000000
+          },
+          "lunches": [
+            {
+              "start": {
+                "at": 1794075000000
+              },
+              "end": {
+                "at": 1794076800000
+              }
+            }
+          ],
+          "breaks": [],
+          "edits": [
+            {
+              "at": 1794150000000,
+              "byEmployeeId": "emp_ana",
+              "field": "clockOut",
+              "from": 1794094200000,
+              "to": 1794096000000,
+              "reason": "Stayed late."
+            },
+            {
+              "at": 1794151200000,
+              "byEmployeeId": "emp_ana",
+              "field": "lunchStart",
+              "from": 1794074400000,
+              "to": 1794075000000,
+              "reason": "Lunch was late."
+            },
+            {
+              "at": 1794151200000,
+              "byEmployeeId": "emp_ana",
+              "field": "lunchEnd",
+              "from": 1794076200000,
+              "to": 1794076800000,
+              "reason": "Lunch was late."
+            }
+          ]
+        },
+        "words": []
+      },
+      "sender": "supervisor"
+    },
+    {
+      "name": "a correction made from the company’s version goes as made, the values it changed counting as on it",
+      "kind": "shift",
+      "theirs": {
+        "id": "sh_avery_from_theirs",
+        "employeeId": "emp_avery",
+        "clockIn": {
+          "at": 1794229200000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "clockOut": {
+          "at": 1794265080000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1794247200000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1794249000000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [
+          {
+            "start": 1794240000000,
+            "end": 1794240600000
+          }
+        ]
+      },
+      "mine": {
+        "id": "sh_avery_from_theirs",
+        "employeeId": "emp_avery",
+        "clockIn": {
+          "at": 1794229200000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "clockOut": {
+          "at": 1794267000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1794248100000
+            },
+            "end": {
+              "at": 1794249900000
+            }
+          }
+        ],
+        "breaks": [
+          {
+            "start": 1794240000000,
+            "end": 1794240600000
+          }
+        ],
+        "edits": [
+          {
+            "at": 1794322800000,
+            "byEmployeeId": "emp_riley",
+            "field": "clockOut",
+            "from": 1794265080000,
+            "to": 1794267000000,
+            "reason": "Confirmed with the crew lead."
+          },
+          {
+            "at": 1794322800000,
+            "byEmployeeId": "emp_riley",
+            "field": "lunchStart",
+            "from": 1794247200000,
+            "to": 1794248100000,
+            "reason": "Confirmed with the crew lead."
+          },
+          {
+            "at": 1794322800000,
+            "byEmployeeId": "emp_riley",
+            "field": "lunchEnd",
+            "from": 1794249000000,
+            "to": 1794249900000,
+            "reason": "Confirmed with the crew lead."
+          }
+        ]
+      },
+      "ctx": {
+        "me": "emp_riley",
+        "supervisor": true
+      },
+      "result": {
+        "record": {
+          "id": "sh_avery_from_theirs",
+          "employeeId": "emp_avery",
+          "clockIn": {
+            "at": 1794229200000,
+            "geo": {
+              "lat": 40.001,
+              "lng": -105.001,
+              "accuracyM": 10,
+              "distanceM": 120,
+              "inside": true,
+              "source": "gps"
+            }
+          },
+          "clockOut": {
+            "at": 1794267000000
+          },
+          "lunches": [
+            {
+              "start": {
+                "at": 1794248100000
+              },
+              "end": {
+                "at": 1794249900000
+              }
+            }
+          ],
+          "breaks": [
+            {
+              "start": 1794240000000,
+              "end": 1794240600000
+            }
+          ],
+          "edits": [
+            {
+              "at": 1794322800000,
+              "byEmployeeId": "emp_riley",
+              "field": "clockOut",
+              "from": 1794265080000,
+              "to": 1794267000000,
+              "reason": "Confirmed with the crew lead."
+            },
+            {
+              "at": 1794322800000,
+              "byEmployeeId": "emp_riley",
+              "field": "lunchStart",
+              "from": 1794247200000,
+              "to": 1794248100000,
+              "reason": "Confirmed with the crew lead."
+            },
+            {
+              "at": 1794322800000,
+              "byEmployeeId": "emp_riley",
+              "field": "lunchEnd",
+              "from": 1794249000000,
+              "to": 1794249900000,
+              "reason": "Confirmed with the crew lead."
+            }
+          ]
+        },
+        "words": []
+      },
+      "sender": "supervisor"
+    },
+    {
+      "name": "a closed shift stands; a different clock-out is said with both times; a lunch it lacks is said; and a break",
+      "kind": "shift",
+      "theirs": {
+        "id": "sh_sam_closed_early",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1794402000000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [],
+        "breaks": [],
+        "clockOut": {
+          "at": 1794423480000
+        },
+        "edits": [
+          {
+            "at": 1794492000000,
+            "byEmployeeId": "emp_ana",
+            "field": "clockOut",
+            "to": 1794423480000,
+            "reason": "Left at noon."
+          }
+        ]
+      },
+      "mine": {
+        "id": "sh_sam_closed_early",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1794402000000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1794423900000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1794425700000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [
+          {
+            "start": 1794430800000,
+            "end": 1794431400000
+          }
+        ],
+        "clockOut": {
+          "at": 1794441720000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        }
+      },
+      "ctx": {
+        "me": "emp_sam",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "sh_sam_closed_early",
+          "employeeId": "emp_sam",
+          "clockIn": {
+            "at": 1794402000000,
+            "geo": {
+              "lat": 40.001,
+              "lng": -105.001,
+              "accuracyM": 10,
+              "distanceM": 120,
+              "inside": true,
+              "source": "gps"
+            }
+          },
+          "lunches": [],
+          "breaks": [],
+          "clockOut": {
+            "at": 1794423480000
+          },
+          "edits": [
+            {
+              "at": 1794492000000,
+              "byEmployeeId": "emp_ana",
+              "field": "clockOut",
+              "to": 1794423480000,
+              "reason": "Left at noon."
+            }
+          ]
+        },
+        "words": [
+          "Your clock-out at {time:1794441720000} on {date:1794441720000} was not taken: a supervisor had already set your clock-out to {time:1794423480000}. Ask your supervisor if it is wrong.",
+          "Your lunch at {time:1794423900000} on {date:1794423900000} was not taken: the shift had already been closed at {time:1794423480000}.",
+          "Your break at {time:1794430800000} on {date:1794430800000} was not taken: the shift had already been closed at {time:1794423480000}."
+        ]
+      },
+      "sender": "maker"
+    },
+    {
+      "name": "a closed shift stands without a word for my meal note, or the end of a break it holds open",
+      "kind": "shift",
+      "theirs": {
+        "id": "sh_bo_closed_same_time",
+        "employeeId": "emp_bo",
+        "clockIn": {
+          "at": 1794574800000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1794592800000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1794594600000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [
+          {
+            "start": 1794603600000
+          }
+        ],
+        "clockOut": {
+          "at": 1794614400000
+        },
+        "edits": [
+          {
+            "at": 1794664800000,
+            "byEmployeeId": "emp_riley",
+            "field": "clockOut",
+            "to": 1794614400000,
+            "reason": "Forgot to clock out."
+          }
+        ]
+      },
+      "mine": {
+        "id": "sh_bo_closed_same_time",
+        "employeeId": "emp_bo",
+        "clockIn": {
+          "at": 1794574800000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1794592800000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1794594600000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [
+          {
+            "start": 1794603600000,
+            "end": 1794604500000
+          }
+        ],
+        "clockOut": {
+          "at": 1794614400000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "mealNote": "forgot_punch"
+      },
+      "ctx": {
+        "me": "emp_bo",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "sh_bo_closed_same_time",
+          "employeeId": "emp_bo",
+          "clockIn": {
+            "at": 1794574800000,
+            "geo": {
+              "lat": 40.001,
+              "lng": -105.001,
+              "accuracyM": 10,
+              "distanceM": 120,
+              "inside": true,
+              "source": "gps"
+            }
+          },
+          "lunches": [
+            {
+              "start": {
+                "at": 1794592800000,
+                "geo": {
+                  "lat": 40.001,
+                  "lng": -105.001,
+                  "accuracyM": 10,
+                  "distanceM": 120,
+                  "inside": true,
+                  "source": "gps"
+                }
+              },
+              "end": {
+                "at": 1794594600000,
+                "auto": true
+              }
+            }
+          ],
+          "breaks": [
+            {
+              "start": 1794603600000
+            }
+          ],
+          "clockOut": {
+            "at": 1794614400000
+          },
+          "edits": [
+            {
+              "at": 1794664800000,
+              "byEmployeeId": "emp_riley",
+              "field": "clockOut",
+              "to": 1794614400000,
+              "reason": "Forgot to clock out."
+            }
+          ]
+        },
+        "words": []
+      },
+      "sender": "maker"
+    },
+    {
+      "name": "an open shift takes my clock-out, meal note, a lunch that overlaps none of theirs, a new break and the end of their open break, appended",
+      "kind": "shift",
+      "theirs": {
+        "id": "sh_lee_open_both",
+        "employeeId": "emp_lee",
+        "clockIn": {
+          "at": 1794747000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1794762000000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1794763800000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [
+          {
+            "start": 1794776400000
+          }
+        ],
+        "edits": [
+          {
+            "at": 1794837600000,
+            "byEmployeeId": "emp_riley",
+            "field": "clockIn",
+            "from": 1794747600000,
+            "to": 1794747000000,
+            "reason": "Came in early."
+          }
+        ]
+      },
+      "mine": {
+        "id": "sh_lee_open_both",
+        "employeeId": "emp_lee",
+        "clockIn": {
+          "at": 1794747600000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1794762000000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1794763800000,
+              "auto": true
+            }
+          },
+          {
+            "start": {
+              "at": 1794783600000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1794785400000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [
+          {
+            "start": 1794776400000,
+            "end": 1794777000000
+          },
+          {
+            "start": 1794780000000,
+            "end": 1794780900000
+          }
+        ],
+        "clockOut": {
+          "at": 1794792600000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "mealNote": "worked_through"
+      },
+      "ctx": {
+        "me": "emp_lee",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "sh_lee_open_both",
+          "employeeId": "emp_lee",
+          "clockIn": {
+            "at": 1794747000000
+          },
+          "lunches": [
+            {
+              "start": {
+                "at": 1794762000000,
+                "geo": {
+                  "lat": 40.001,
+                  "lng": -105.001,
+                  "accuracyM": 10,
+                  "distanceM": 120,
+                  "inside": true,
+                  "source": "gps"
+                }
+              },
+              "end": {
+                "at": 1794763800000,
+                "auto": true
+              }
+            },
+            {
+              "start": {
+                "at": 1794783600000,
+                "geo": {
+                  "lat": 40.001,
+                  "lng": -105.001,
+                  "accuracyM": 10,
+                  "distanceM": 120,
+                  "inside": true,
+                  "source": "gps"
+                }
+              },
+              "end": {
+                "at": 1794785400000,
+                "auto": true
+              }
+            }
+          ],
+          "breaks": [
+            {
+              "start": 1794776400000,
+              "end": 1794777000000
+            },
+            {
+              "start": 1794780000000,
+              "end": 1794780900000
+            }
+          ],
+          "edits": [
+            {
+              "at": 1794837600000,
+              "byEmployeeId": "emp_riley",
+              "field": "clockIn",
+              "from": 1794747600000,
+              "to": 1794747000000,
+              "reason": "Came in early."
+            }
+          ],
+          "clockOut": {
+            "at": 1794792600000,
+            "geo": {
+              "lat": 40.001,
+              "lng": -105.001,
+              "accuracyM": 10,
+              "distanceM": 120,
+              "inside": true,
+              "source": "gps"
+            }
+          },
+          "mealNote": "worked_through"
+        },
+        "words": []
+      },
+      "sender": "maker"
+    },
+    {
+      "name": "my lunch that overlaps one of theirs is the same lunch, and nothing is added",
+      "kind": "shift",
+      "theirs": {
+        "id": "sh_avery_same_lunch",
+        "employeeId": "emp_avery",
+        "clockIn": {
+          "at": 1794920400000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1794942000000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1794943800000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": []
+      },
+      "mine": {
+        "id": "sh_avery_same_lunch",
+        "employeeId": "emp_avery",
+        "clockIn": {
+          "at": 1794920400000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1794942120000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1794943920000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": []
+      },
+      "ctx": {
+        "me": "emp_avery",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "sh_avery_same_lunch",
+          "employeeId": "emp_avery",
+          "clockIn": {
+            "at": 1794920400000,
+            "geo": {
+              "lat": 40.001,
+              "lng": -105.001,
+              "accuracyM": 10,
+              "distanceM": 120,
+              "inside": true,
+              "source": "gps"
+            }
+          },
+          "lunches": [
+            {
+              "start": {
+                "at": 1794942000000,
+                "geo": {
+                  "lat": 40.001,
+                  "lng": -105.001,
+                  "accuracyM": 10,
+                  "distanceM": 120,
+                  "inside": true,
+                  "source": "gps"
+                }
+              },
+              "end": {
+                "at": 1794943800000,
+                "auto": true
+              }
+            }
+          ],
+          "breaks": []
+        },
+        "words": []
+      },
+      "sender": "maker"
+    },
+    {
+      "name": "a lunch of mine that overlaps none of theirs but starts before their last goes without a word",
+      "kind": "shift",
+      "theirs": {
+        "id": "sh_avery_earlier_lunch",
+        "employeeId": "emp_avery",
+        "clockIn": {
+          "at": 1795006800000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1795028400000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1795030200000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": []
+      },
+      "mine": {
+        "id": "sh_avery_earlier_lunch",
+        "employeeId": "emp_avery",
+        "clockIn": {
+          "at": 1795006800000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1795021200000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1795023000000,
+              "auto": true
+            }
+          },
+          {
+            "start": {
+              "at": 1795028580000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1795030380000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": []
+      },
+      "ctx": {
+        "me": "emp_avery",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "sh_avery_earlier_lunch",
+          "employeeId": "emp_avery",
+          "clockIn": {
+            "at": 1795006800000,
+            "geo": {
+              "lat": 40.001,
+              "lng": -105.001,
+              "accuracyM": 10,
+              "distanceM": 120,
+              "inside": true,
+              "source": "gps"
+            }
+          },
+          "lunches": [
+            {
+              "start": {
+                "at": 1795028400000,
+                "geo": {
+                  "lat": 40.001,
+                  "lng": -105.001,
+                  "accuracyM": 10,
+                  "distanceM": 120,
+                  "inside": true,
+                  "source": "gps"
+                }
+              },
+              "end": {
+                "at": 1795030200000,
+                "auto": true
+              }
+            }
+          ],
+          "breaks": []
+        },
+        "words": []
+      },
+      "sender": "maker"
+    },
+    {
+      "name": "a lunch a correction there moved is not added again",
+      "kind": "shift",
+      "theirs": {
+        "id": "sh_sam_lunch_moved",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1795093200000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1795111200000
+            },
+            "end": {
+              "at": 1795113000000
+            }
+          }
+        ],
+        "breaks": [],
+        "edits": [
+          {
+            "at": 1795183200000,
+            "byEmployeeId": "emp_ana",
+            "field": "lunchStart",
+            "from": 1795115100000,
+            "to": 1795111200000,
+            "reason": "Took lunch at eleven."
+          },
+          {
+            "at": 1795183200000,
+            "byEmployeeId": "emp_ana",
+            "field": "lunchEnd",
+            "from": 1795116900000,
+            "to": 1795113000000,
+            "reason": "Took lunch at eleven."
+          }
+        ]
+      },
+      "mine": {
+        "id": "sh_sam_lunch_moved",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1795093200000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1795115100000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1795116900000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [],
+        "clockOut": {
+          "at": 1795132800000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        }
+      },
+      "ctx": {
+        "me": "emp_sam",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "sh_sam_lunch_moved",
+          "employeeId": "emp_sam",
+          "clockIn": {
+            "at": 1795093200000,
+            "geo": {
+              "lat": 40.001,
+              "lng": -105.001,
+              "accuracyM": 10,
+              "distanceM": 120,
+              "inside": true,
+              "source": "gps"
+            }
+          },
+          "lunches": [
+            {
+              "start": {
+                "at": 1795111200000
+              },
+              "end": {
+                "at": 1795113000000
+              }
+            }
+          ],
+          "breaks": [],
+          "edits": [
+            {
+              "at": 1795183200000,
+              "byEmployeeId": "emp_ana",
+              "field": "lunchStart",
+              "from": 1795115100000,
+              "to": 1795111200000,
+              "reason": "Took lunch at eleven."
+            },
+            {
+              "at": 1795183200000,
+              "byEmployeeId": "emp_ana",
+              "field": "lunchEnd",
+              "from": 1795116900000,
+              "to": 1795113000000,
+              "reason": "Took lunch at eleven."
+            }
+          ],
+          "clockOut": {
+            "at": 1795132800000,
+            "geo": {
+              "lat": 40.001,
+              "lng": -105.001,
+              "accuracyM": 10,
+              "distanceM": 120,
+              "inside": true,
+              "source": "gps"
+            }
+          }
+        },
+        "words": []
+      },
+      "sender": "maker"
+    },
+    {
+      "name": "paid leave is always theirs",
+      "kind": "leave",
+      "theirs": {
+        "id": "lv_bo_pto",
+        "employeeId": "emp_bo",
+        "day": 1795158000000,
+        "type": "pto",
+        "hours": 800,
+        "enteredBy": "emp_riley",
+        "at": 1795017600000
+      },
+      "mine": {
+        "id": "lv_bo_pto",
+        "employeeId": "emp_bo",
+        "day": 1795158000000,
+        "type": "pto",
+        "hours": 400,
+        "enteredBy": "emp_riley",
+        "at": 1795017600000,
+        "note": "Half day"
+      },
+      "ctx": {
+        "me": "emp_riley",
+        "supervisor": true
+      },
+      "result": {
+        "record": {
+          "id": "lv_bo_pto",
+          "employeeId": "emp_bo",
+          "day": 1795158000000,
+          "type": "pto",
+          "hours": 800,
+          "enteredBy": "emp_riley",
+          "at": 1795017600000
+        },
+        "words": []
+      },
+      "sender": "supervisor"
+    },
+    {
+      "name": "a turned-down punch is always theirs",
+      "kind": "denied",
+      "theirs": {
+        "id": "dn_sam_outside",
+        "employeeId": "emp_sam",
+        "at": 1795265700000,
+        "action": "clock_in",
+        "reason": "outside",
+        "geo": {
+          "lat": 40.001,
+          "lng": -105.001,
+          "accuracyM": 10,
+          "distanceM": 2400,
+          "inside": false,
+          "source": "gps"
+        }
+      },
+      "mine": {
+        "id": "dn_sam_outside",
+        "employeeId": "emp_sam",
+        "at": 1795265700000,
+        "action": "clock_in",
+        "reason": "weak_gps",
+        "geo": {
+          "lat": 40.001,
+          "lng": -105.001,
+          "accuracyM": 10,
+          "distanceM": 2400,
+          "inside": false,
+          "source": "gps"
+        }
+      },
+      "ctx": {
+        "me": "emp_sam",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "dn_sam_outside",
+          "employeeId": "emp_sam",
+          "at": 1795265700000,
+          "action": "clock_in",
+          "reason": "outside",
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 2400,
+            "inside": false,
+            "source": "gps"
+          }
+        },
+        "words": []
+      },
+      "sender": "maker"
+    },
+    {
+      "name": "the first decision after a defect stands, and a different one is said",
+      "kind": "inspection",
+      "theirs": {
+        "id": "in_bo_t14_defect",
+        "equipmentId": "eq_t14",
+        "category": "haul_truck",
+        "employeeId": "emp_bo",
+        "templateId": "operator_equipment_checklist",
+        "templateVersion": 1,
+        "startedAt": 1795352400000,
+        "submittedAt": 1795352760000,
+        "meter": 1200,
+        "answers": [
+          {
+            "itemId": "tires",
+            "answer": "ok"
+          },
+          {
+            "itemId": "lights",
+            "answer": "bo",
+            "note": "Left headlight out."
+          }
+        ],
+        "result": "defect",
+        "decision": "operate"
+      },
+      "mine": {
+        "id": "in_bo_t14_defect",
+        "equipmentId": "eq_t14",
+        "category": "haul_truck",
+        "employeeId": "emp_bo",
+        "templateId": "operator_equipment_checklist",
+        "templateVersion": 1,
+        "startedAt": 1795352400000,
+        "submittedAt": 1795352760000,
+        "meter": 1200,
+        "answers": [
+          {
+            "itemId": "tires",
+            "answer": "ok"
+          },
+          {
+            "itemId": "lights",
+            "answer": "bo",
+            "note": "Left headlight out."
+          }
+        ],
+        "result": "defect",
+        "decision": "parked"
+      },
+      "ctx": {
+        "me": "emp_bo",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "in_bo_t14_defect",
+          "equipmentId": "eq_t14",
+          "category": "haul_truck",
+          "employeeId": "emp_bo",
+          "templateId": "operator_equipment_checklist",
+          "templateVersion": 1,
+          "startedAt": 1795352400000,
+          "submittedAt": 1795352760000,
+          "meter": 1200,
+          "answers": [
+            {
+              "itemId": "tires",
+              "answer": "ok"
+            },
+            {
+              "itemId": "lights",
+              "answer": "bo",
+              "note": "Left headlight out."
+            }
+          ],
+          "result": "defect",
+          "decision": "operate"
+        },
+        "words": [
+          "Your choice to park T-14 after its checklist on {date:1795352760000} was not taken: Operate had already been chosen."
+        ]
+      },
+      "sender": "maker"
+    },
+    {
+      "name": "a checklist takes my decision and my request pointer where theirs has none",
+      "kind": "inspection",
+      "with": [
+        {
+          "kind": "mrf",
+          "id": "mrf_sam_t14_light",
+          "record": {
+            "id": "mrf_sam_t14_light",
+            "number": 1101,
+            "requestedBy": "emp_sam",
+            "createdAt": 1795439400000,
+            "description": "Left headlight out.",
+            "priority": "routine",
+            "items": [
+              {
+                "label": "Lights"
+              }
+            ],
+            "taggedOut": false,
+            "status": "open",
+            "history": [
+              {
+                "at": 1795439400000,
+                "by": "emp_sam",
+                "status": "open"
+              }
+            ],
+            "equipmentId": "eq_t14",
+            "inspectionId": "in_sam_t14_defect",
+            "meter": 1200
+          }
+        }
+      ],
+      "theirs": {
+        "id": "in_sam_t14_defect",
+        "equipmentId": "eq_t14",
+        "category": "haul_truck",
+        "employeeId": "emp_sam",
+        "templateId": "operator_equipment_checklist",
+        "templateVersion": 1,
+        "startedAt": 1795438800000,
+        "submittedAt": 1795439160000,
+        "meter": 1200,
+        "answers": [
+          {
+            "itemId": "tires",
+            "answer": "ok"
+          },
+          {
+            "itemId": "lights",
+            "answer": "bo",
+            "note": "Left headlight out."
+          }
+        ],
+        "result": "defect"
+      },
+      "mine": {
+        "id": "in_sam_t14_defect",
+        "equipmentId": "eq_t14",
+        "category": "haul_truck",
+        "employeeId": "emp_sam",
+        "templateId": "operator_equipment_checklist",
+        "templateVersion": 1,
+        "startedAt": 1795438800000,
+        "submittedAt": 1795439160000,
+        "meter": 1200,
+        "answers": [
+          {
+            "itemId": "tires",
+            "answer": "ok"
+          },
+          {
+            "itemId": "lights",
+            "answer": "bo",
+            "note": "Left headlight out."
+          }
+        ],
+        "result": "defect",
+        "decision": "parked",
+        "mrfId": "mrf_sam_t14_light"
+      },
+      "ctx": {
+        "me": "emp_sam",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "in_sam_t14_defect",
+          "equipmentId": "eq_t14",
+          "category": "haul_truck",
+          "employeeId": "emp_sam",
+          "templateId": "operator_equipment_checklist",
+          "templateVersion": 1,
+          "startedAt": 1795438800000,
+          "submittedAt": 1795439160000,
+          "meter": 1200,
+          "answers": [
+            {
+              "itemId": "tires",
+              "answer": "ok"
+            },
+            {
+              "itemId": "lights",
+              "answer": "bo",
+              "note": "Left headlight out."
+            }
+          ],
+          "result": "defect",
+          "decision": "parked",
+          "mrfId": "mrf_sam_t14_light"
+        },
+        "words": []
+      },
+      "sender": "maker"
+    },
+    {
+      "name": "a request pointer made on another phone goes on someone else’s checklist that has none",
+      "kind": "inspection",
+      "with": [
+        {
+          "kind": "mrf",
+          "id": "mrf_lee_l7_light",
+          "record": {
+            "id": "mrf_lee_l7_light",
+            "number": 1102,
+            "requestedBy": "emp_lee",
+            "createdAt": 1795528800000,
+            "description": "Left headlight out.",
+            "priority": "safety",
+            "items": [
+              {
+                "label": "Lights"
+              }
+            ],
+            "taggedOut": true,
+            "status": "open",
+            "history": [
+              {
+                "at": 1795528800000,
+                "by": "emp_lee",
+                "status": "open"
+              }
+            ],
+            "equipmentId": "eq_l7",
+            "inspectionId": "in_avery_l7_bad"
+          }
+        }
+      ],
+      "theirs": {
+        "id": "in_avery_l7_bad",
+        "equipmentId": "eq_l7",
+        "category": "loader",
+        "employeeId": "emp_avery",
+        "templateId": "operator_equipment_checklist",
+        "templateVersion": 1,
+        "startedAt": 1795525200000,
+        "submittedAt": 1795525560000,
+        "meter": 8110,
+        "answers": [
+          {
+            "itemId": "tires",
+            "answer": "ok"
+          },
+          {
+            "itemId": "lights",
+            "answer": "bo",
+            "note": "Left headlight out.",
+            "hazard": true
+          }
+        ],
+        "result": "bad_order"
+      },
+      "mine": {
+        "id": "in_avery_l7_bad",
+        "equipmentId": "eq_l7",
+        "category": "loader",
+        "employeeId": "emp_avery",
+        "templateId": "operator_equipment_checklist",
+        "templateVersion": 1,
+        "startedAt": 1795525200000,
+        "submittedAt": 1795525560000,
+        "meter": 8110,
+        "answers": [
+          {
+            "itemId": "tires",
+            "answer": "ok"
+          },
+          {
+            "itemId": "lights",
+            "answer": "bo",
+            "note": "Left headlight out.",
+            "hazard": true
+          }
+        ],
+        "result": "bad_order",
+        "mrfId": "mrf_lee_l7_light"
+      },
+      "ctx": {
+        "me": "emp_lee",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "in_avery_l7_bad",
+          "equipmentId": "eq_l7",
+          "category": "loader",
+          "employeeId": "emp_avery",
+          "templateId": "operator_equipment_checklist",
+          "templateVersion": 1,
+          "startedAt": 1795525200000,
+          "submittedAt": 1795525560000,
+          "meter": 8110,
+          "answers": [
+            {
+              "itemId": "tires",
+              "answer": "ok"
+            },
+            {
+              "itemId": "lights",
+              "answer": "bo",
+              "note": "Left headlight out.",
+              "hazard": true
+            }
+          ],
+          "result": "bad_order",
+          "mrfId": "mrf_lee_l7_light"
+        },
+        "words": []
+      },
+      "sender": "crew"
+    },
+    {
+      "name": "a different request pointer on a checklist goes without a word",
+      "kind": "inspection",
+      "theirs": {
+        "id": "in_sam_l7_twice",
+        "equipmentId": "eq_l7",
+        "category": "loader",
+        "employeeId": "emp_sam",
+        "templateId": "operator_equipment_checklist",
+        "templateVersion": 1,
+        "startedAt": 1795611600000,
+        "submittedAt": 1795611960000,
+        "meter": 8110,
+        "answers": [
+          {
+            "itemId": "tires",
+            "answer": "ok"
+          },
+          {
+            "itemId": "lights",
+            "answer": "bo",
+            "note": "Left headlight out."
+          }
+        ],
+        "result": "defect",
+        "mrfId": "mrf_ana_l7_light"
+      },
+      "mine": {
+        "id": "in_sam_l7_twice",
+        "equipmentId": "eq_l7",
+        "category": "loader",
+        "employeeId": "emp_sam",
+        "templateId": "operator_equipment_checklist",
+        "templateVersion": 1,
+        "startedAt": 1795611600000,
+        "submittedAt": 1795611960000,
+        "meter": 8110,
+        "answers": [
+          {
+            "itemId": "tires",
+            "answer": "ok"
+          },
+          {
+            "itemId": "lights",
+            "answer": "bo",
+            "note": "Left headlight out."
+          }
+        ],
+        "result": "defect",
+        "mrfId": "mrf_sam_l7_light"
+      },
+      "ctx": {
+        "me": "emp_sam",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "in_sam_l7_twice",
+          "equipmentId": "eq_l7",
+          "category": "loader",
+          "employeeId": "emp_sam",
+          "templateId": "operator_equipment_checklist",
+          "templateVersion": 1,
+          "startedAt": 1795611600000,
+          "submittedAt": 1795611960000,
+          "meter": 8110,
+          "answers": [
+            {
+              "itemId": "tires",
+              "answer": "ok"
+            },
+            {
+              "itemId": "lights",
+              "answer": "bo",
+              "note": "Left headlight out."
+            }
+          ],
+          "result": "defect",
+          "mrfId": "mrf_ana_l7_light"
+        },
+        "words": []
+      },
+      "sender": "maker"
+    },
+    {
+      "name": "the first end of use stands, and a different one is said with its time and hours",
+      "kind": "opLog",
+      "theirs": {
+        "id": "op_bo_l7",
+        "equipmentId": "eq_l7",
+        "employeeId": "emp_bo",
+        "inspectionId": "in_bo_l7_pass",
+        "startAt": 1795699800000,
+        "startMeter": 8115,
+        "endAt": 1795734600000,
+        "endMeter": 8123.4
+      },
+      "mine": {
+        "id": "op_bo_l7",
+        "equipmentId": "eq_l7",
+        "employeeId": "emp_bo",
+        "inspectionId": "in_bo_l7_pass",
+        "startAt": 1795699800000,
+        "startMeter": 8115,
+        "endAt": 1795735200000,
+        "endMeter": 8124,
+        "fuelGal": 30,
+        "notes": "Parked at the north pad.",
+        "parkedSafely": true
+      },
+      "ctx": {
+        "me": "emp_bo",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "op_bo_l7",
+          "equipmentId": "eq_l7",
+          "employeeId": "emp_bo",
+          "inspectionId": "in_bo_l7_pass",
+          "startAt": 1795699800000,
+          "startMeter": 8115,
+          "endAt": 1795734600000,
+          "endMeter": 8123.4
+        },
+        "words": [
+          "Your end of use of L-7 at {time:1795735200000} was not taken: its use had already been ended at {time:1795734600000}, at {meter:8123.4} hours."
+        ]
+      },
+      "sender": "maker"
+    },
+    {
+      "name": "a use not ended takes my end of it",
+      "kind": "opLog",
+      "theirs": {
+        "id": "op_sam_t14",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "inspectionId": "in_sam_t14_pass",
+        "startAt": 1795786200000,
+        "startMeter": 1300
+      },
+      "mine": {
+        "id": "op_sam_t14",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "inspectionId": "in_sam_t14_pass",
+        "startAt": 1795786200000,
+        "startMeter": 1300,
+        "endAt": 1795820400000,
+        "endMeter": 1308.5,
+        "fuelGal": 25,
+        "notes": "Parked at the north pad.",
+        "parkedSafely": true
+      },
+      "ctx": {
+        "me": "emp_sam",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "op_sam_t14",
+          "equipmentId": "eq_t14",
+          "employeeId": "emp_sam",
+          "inspectionId": "in_sam_t14_pass",
+          "startAt": 1795786200000,
+          "startMeter": 1300,
+          "endAt": 1795820400000,
+          "endMeter": 1308.5,
+          "fuelGal": 25,
+          "notes": "Parked at the north pad.",
+          "parkedSafely": true
+        },
+        "words": []
+      },
+      "sender": "maker"
+    },
+    {
+      "name": "another operator’s checklist ends a use not ended",
+      "kind": "opLog",
+      "theirs": {
+        "id": "op_lee_t14",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_lee",
+        "inspectionId": "in_lee_t14_pass",
+        "startAt": 1795872600000,
+        "startMeter": 1310
+      },
+      "mine": {
+        "id": "op_lee_t14",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_lee",
+        "inspectionId": "in_lee_t14_pass",
+        "startAt": 1795872600000,
+        "startMeter": 1310,
+        "endAt": 1795896000000,
+        "endMeter": 1315.2
+      },
+      "ctx": {
+        "me": "emp_avery",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "op_lee_t14",
+          "equipmentId": "eq_t14",
+          "employeeId": "emp_lee",
+          "inspectionId": "in_lee_t14_pass",
+          "startAt": 1795872600000,
+          "startMeter": 1310,
+          "endAt": 1795896000000,
+          "endMeter": 1315.2
+        },
+        "words": []
+      },
+      "sender": "crew"
+    },
+    {
+      "name": "the first date fixed on each exam line stands, and a different one is said",
+      "kind": "exam",
+      "with": [
+        {
+          "kind": "mrf",
+          "id": "mrf_riley_row_2",
+          "record": {
+            "id": "mrf_riley_row_2",
+            "number": 1201,
+            "requestedBy": "emp_riley",
+            "createdAt": 1795959000000,
+            "description": "Guard off the belt.",
+            "priority": "routine",
+            "items": [],
+            "taggedOut": false,
+            "status": "completed",
+            "history": [
+              {
+                "at": 1795959000000,
+                "by": "emp_riley",
+                "status": "open"
+              },
+              {
+                "at": 1795964400000,
+                "by": "emp_ana",
+                "status": "open",
+                "assignedTo": "emp_lee"
+              },
+              {
+                "at": 1796058000000,
+                "by": "emp_lee",
+                "status": "completed",
+                "note": "Guard back on."
+              }
+            ],
+            "location": "Area A",
+            "examId": "ex_riley_area_a",
+            "findingKey": "row:row-2",
+            "assignedTo": "emp_lee",
+            "completedAt": 1796058000000,
+            "completedBy": "emp_lee",
+            "remarks": "Guard back on."
+          }
+        },
+        {
+          "kind": "mrf",
+          "id": "mrf_riley_cable",
+          "record": {
+            "id": "mrf_riley_cable",
+            "number": 1202,
+            "requestedBy": "emp_riley",
+            "createdAt": 1795959060000,
+            "description": "Loose cable.",
+            "priority": "routine",
+            "items": [],
+            "taggedOut": false,
+            "status": "completed",
+            "history": [
+              {
+                "at": 1795959060000,
+                "by": "emp_riley",
+                "status": "open"
+              },
+              {
+                "at": 1795964400000,
+                "by": "emp_ana",
+                "status": "open",
+                "assignedTo": "emp_lee"
+              },
+              {
+                "at": 1796061600000,
+                "by": "emp_lee",
+                "status": "completed",
+                "note": "Cable tied back."
+              }
+            ],
+            "location": "Area A",
+            "examId": "ex_riley_area_a",
+            "findingKey": "cond:electrical",
+            "assignedTo": "emp_lee",
+            "completedAt": 1796061600000,
+            "completedBy": "emp_lee",
+            "remarks": "Cable tied back."
+          }
+        }
+      ],
+      "theirs": {
+        "id": "ex_riley_area_a",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1795957200000,
+        "submittedAt": 1795958400000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          },
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "bo",
+            "electrical": "ok",
+            "access": "ok",
+            "note": "Guard off the belt.",
+            "mrfId": "mrf_riley_row_2",
+            "fixed": {
+              "at": 1796054400000,
+              "by": "emp_riley",
+              "note": "Put the guard back."
+            }
+          }
+        ],
+        "conditions": [
+          {
+            "id": "ground",
+            "answer": "ok"
+          },
+          {
+            "id": "electrical",
+            "answer": "bo",
+            "note": "Loose cable.",
+            "mrfId": "mrf_riley_cable"
+          }
+        ]
+      },
+      "mine": {
+        "id": "ex_riley_area_a",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1795957200000,
+        "submittedAt": 1795958400000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          },
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "bo",
+            "electrical": "ok",
+            "access": "ok",
+            "note": "Guard off the belt.",
+            "mrfId": "mrf_riley_row_2",
+            "fixed": {
+              "at": 1796058000000,
+              "by": "emp_lee",
+              "note": "Guard back on."
+            }
+          }
+        ],
+        "conditions": [
+          {
+            "id": "ground",
+            "answer": "ok"
+          },
+          {
+            "id": "electrical",
+            "answer": "bo",
+            "note": "Loose cable.",
+            "mrfId": "mrf_riley_cable",
+            "fixed": {
+              "at": 1796061600000,
+              "by": "emp_lee",
+              "note": "Cable tied back."
+            }
+          }
+        ]
+      },
+      "ctx": {
+        "me": "emp_lee",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "ex_riley_area_a",
+          "sheetId": "area-a",
+          "area": "Area A",
+          "employeeId": "emp_riley",
+          "shift": "day",
+          "startedAt": 1795957200000,
+          "submittedAt": 1795958400000,
+          "rows": [
+            {
+              "id": "row-1",
+              "label": "Line one",
+              "guarding": "ok",
+              "electrical": "ok",
+              "access": "ok"
+            },
+            {
+              "id": "row-2",
+              "label": "Line two",
+              "guarding": "bo",
+              "electrical": "ok",
+              "access": "ok",
+              "note": "Guard off the belt.",
+              "mrfId": "mrf_riley_row_2",
+              "fixed": {
+                "at": 1796054400000,
+                "by": "emp_riley",
+                "note": "Put the guard back."
+              }
+            }
+          ],
+          "conditions": [
+            {
+              "id": "ground",
+              "answer": "ok"
+            },
+            {
+              "id": "electrical",
+              "answer": "bo",
+              "note": "Loose cable.",
+              "mrfId": "mrf_riley_cable",
+              "fixed": {
+                "at": 1796061600000,
+                "by": "emp_lee",
+                "note": "Cable tied back."
+              }
+            }
+          ]
+        },
+        "words": [
+          "Your date fixed for Line two at the Area A was not taken: {date:1796054400000} was already recorded."
+        ]
+      },
+      "sender": "crew"
+    },
+    {
+      "name": "a request pointer goes only where the line has none",
+      "kind": "exam",
+      "with": [
+        {
+          "kind": "mrf",
+          "id": "mrf_bo_row_3",
+          "record": {
+            "id": "mrf_bo_row_3",
+            "number": 1203,
+            "requestedBy": "emp_bo",
+            "createdAt": 1796158800000,
+            "description": "Loose cable.",
+            "priority": "routine",
+            "items": [],
+            "taggedOut": false,
+            "status": "open",
+            "history": [
+              {
+                "at": 1796158800000,
+                "by": "emp_bo",
+                "status": "open"
+              }
+            ],
+            "location": "Area B",
+            "examId": "ex_ana_area_b",
+            "findingKey": "row:row-3"
+          }
+        }
+      ],
+      "theirs": {
+        "id": "ex_ana_area_b",
+        "sheetId": "area-b",
+        "area": "Area B",
+        "employeeId": "emp_ana",
+        "shift": "swing",
+        "startedAt": 1796155200000,
+        "submittedAt": 1796156700000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "bo",
+            "electrical": "ok",
+            "access": "ok",
+            "note": "Guard off the belt.",
+            "mrfId": "mrf_ana_row_1"
+          },
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          },
+          {
+            "id": "row-3",
+            "label": "Line three",
+            "guarding": "ok",
+            "electrical": "bo",
+            "access": "ok",
+            "note": "Loose cable."
+          }
+        ],
+        "conditions": [
+          {
+            "id": "ground",
+            "answer": "ok"
+          }
+        ]
+      },
+      "mine": {
+        "id": "ex_ana_area_b",
+        "sheetId": "area-b",
+        "area": "Area B",
+        "employeeId": "emp_ana",
+        "shift": "swing",
+        "startedAt": 1796155200000,
+        "submittedAt": 1796156700000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "bo",
+            "electrical": "ok",
+            "access": "ok",
+            "note": "Guard off the belt.",
+            "mrfId": "mrf_bo_row_1"
+          },
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          },
+          {
+            "id": "row-3",
+            "label": "Line three",
+            "guarding": "ok",
+            "electrical": "bo",
+            "access": "ok",
+            "note": "Loose cable.",
+            "mrfId": "mrf_bo_row_3"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "ground",
+            "answer": "ok"
+          }
+        ]
+      },
+      "ctx": {
+        "me": "emp_bo",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "ex_ana_area_b",
+          "sheetId": "area-b",
+          "area": "Area B",
+          "employeeId": "emp_ana",
+          "shift": "swing",
+          "startedAt": 1796155200000,
+          "submittedAt": 1796156700000,
+          "rows": [
+            {
+              "id": "row-1",
+              "label": "Line one",
+              "guarding": "bo",
+              "electrical": "ok",
+              "access": "ok",
+              "note": "Guard off the belt.",
+              "mrfId": "mrf_ana_row_1"
+            },
+            {
+              "id": "row-2",
+              "label": "Line two",
+              "guarding": "ok",
+              "electrical": "ok",
+              "access": "ok"
+            },
+            {
+              "id": "row-3",
+              "label": "Line three",
+              "guarding": "ok",
+              "electrical": "bo",
+              "access": "ok",
+              "note": "Loose cable.",
+              "mrfId": "mrf_bo_row_3"
+            }
+          ],
+          "conditions": [
+            {
+              "id": "ground",
+              "answer": "ok"
+            }
+          ]
+        },
+        "words": []
+      },
+      "sender": "crew"
+    },
+    {
+      "name": "a completed request stands, and my work on it is said with my remarks",
+      "kind": "mrf",
+      "theirs": {
+        "id": "mrf_bo_t14_mirror",
+        "number": 1301,
+        "requestedBy": "emp_bo",
+        "createdAt": 1796220000000,
+        "description": "Left mirror cracked.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Mirrors"
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1796220000000,
+            "by": "emp_bo",
+            "status": "open"
+          },
+          {
+            "at": 1796223600000,
+            "by": "emp_ana",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1796241600000,
+            "by": "emp_lee",
+            "status": "completed",
+            "note": "Mirror replaced"
+          }
+        ],
+        "equipmentId": "eq_t14",
+        "assignedTo": "emp_lee",
+        "completedAt": 1796241600000,
+        "completedBy": "emp_lee",
+        "timeSpent": 50,
+        "remarks": "Mirror replaced"
+      },
+      "mine": {
+        "id": "mrf_bo_t14_mirror",
+        "number": 1301,
+        "requestedBy": "emp_bo",
+        "createdAt": 1796220000000,
+        "description": "Left mirror cracked.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Mirrors"
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1796220000000,
+            "by": "emp_bo",
+            "status": "open"
+          },
+          {
+            "at": 1796223600000,
+            "by": "emp_ana",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1796245200000,
+            "by": "emp_ana",
+            "status": "completed",
+            "note": "Swapped the mirror"
+          }
+        ],
+        "equipmentId": "eq_t14",
+        "assignedTo": "emp_lee",
+        "completedAt": 1796245200000,
+        "completedBy": "emp_ana",
+        "timeSpent": 25,
+        "remarks": "Swapped the mirror"
+      },
+      "ctx": {
+        "me": "emp_ana",
+        "supervisor": true
+      },
+      "result": {
+        "record": {
+          "id": "mrf_bo_t14_mirror",
+          "number": 1301,
+          "requestedBy": "emp_bo",
+          "createdAt": 1796220000000,
+          "description": "Left mirror cracked.",
+          "priority": "routine",
+          "items": [
+            {
+              "label": "Mirrors"
+            }
+          ],
+          "taggedOut": false,
+          "status": "completed",
+          "history": [
+            {
+              "at": 1796220000000,
+              "by": "emp_bo",
+              "status": "open"
+            },
+            {
+              "at": 1796223600000,
+              "by": "emp_ana",
+              "status": "open",
+              "assignedTo": "emp_lee"
+            },
+            {
+              "at": 1796241600000,
+              "by": "emp_lee",
+              "status": "completed",
+              "note": "Mirror replaced"
+            }
+          ],
+          "equipmentId": "eq_t14",
+          "assignedTo": "emp_lee",
+          "completedAt": 1796241600000,
+          "completedBy": "emp_lee",
+          "timeSpent": 50,
+          "remarks": "Mirror replaced"
+        },
+        "words": [
+          "Request #1301 was completed by Lee Park first. Your completion was not taken: “Swapped the mirror”."
+        ]
+      },
+      "sender": "supervisor"
+    },
+    {
+      "name": "a completed request stands, and the start of work a crew phone made on it is said with its remarks",
+      "kind": "mrf",
+      "theirs": {
+        "id": "mrf_sam_t14_mirror",
+        "number": 1302,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796306400000,
+        "description": "Left mirror cracked.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Mirrors"
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1796306400000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1796310000000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1796313600000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_avery"
+          },
+          {
+            "at": 1796317200000,
+            "by": "emp_avery",
+            "status": "in_progress"
+          },
+          {
+            "at": 1796328000000,
+            "by": "emp_avery",
+            "status": "completed",
+            "note": "Mirror replaced"
+          }
+        ],
+        "equipmentId": "eq_t14",
+        "assignedTo": "emp_avery",
+        "completedAt": 1796328000000,
+        "completedBy": "emp_avery",
+        "remarks": "Mirror replaced"
+      },
+      "mine": {
+        "id": "mrf_sam_t14_mirror",
+        "number": 1302,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796306400000,
+        "description": "Left mirror cracked.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Mirrors"
+          }
+        ],
+        "taggedOut": false,
+        "status": "in_progress",
+        "history": [
+          {
+            "at": 1796306400000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1796310000000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1796315400000,
+            "by": "emp_lee",
+            "status": "in_progress",
+            "note": "Ordered a mirror"
+          }
+        ],
+        "equipmentId": "eq_t14",
+        "assignedTo": "emp_lee"
+      },
+      "ctx": {
+        "me": "emp_lee",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "mrf_sam_t14_mirror",
+          "number": 1302,
+          "requestedBy": "emp_sam",
+          "createdAt": 1796306400000,
+          "description": "Left mirror cracked.",
+          "priority": "routine",
+          "items": [
+            {
+              "label": "Mirrors"
+            }
+          ],
+          "taggedOut": false,
+          "status": "completed",
+          "history": [
+            {
+              "at": 1796306400000,
+              "by": "emp_sam",
+              "status": "open"
+            },
+            {
+              "at": 1796310000000,
+              "by": "emp_riley",
+              "status": "open",
+              "assignedTo": "emp_lee"
+            },
+            {
+              "at": 1796313600000,
+              "by": "emp_riley",
+              "status": "open",
+              "assignedTo": "emp_avery"
+            },
+            {
+              "at": 1796317200000,
+              "by": "emp_avery",
+              "status": "in_progress"
+            },
+            {
+              "at": 1796328000000,
+              "by": "emp_avery",
+              "status": "completed",
+              "note": "Mirror replaced"
+            }
+          ],
+          "equipmentId": "eq_t14",
+          "assignedTo": "emp_avery",
+          "completedAt": 1796328000000,
+          "completedBy": "emp_avery",
+          "remarks": "Mirror replaced"
+        },
+        "words": [
+          "Request #1302 was completed by Avery Quill first. Your start of work was not taken: “Ordered a mirror”."
+        ]
+      },
+      "sender": "crew"
+    },
+    {
+      "name": "a completed request stands, and my start of work with no remarks is said",
+      "kind": "mrf",
+      "theirs": {
+        "id": "mrf_avery_t14_mirror",
+        "number": 1303,
+        "requestedBy": "emp_avery",
+        "createdAt": 1796392800000,
+        "description": "Left mirror cracked.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Mirrors"
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1796392800000,
+            "by": "emp_avery",
+            "status": "open"
+          },
+          {
+            "at": 1796396400000,
+            "by": "emp_ana",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1796414400000,
+            "by": "emp_lee",
+            "status": "completed",
+            "note": "Mirror replaced"
+          }
+        ],
+        "equipmentId": "eq_t14",
+        "assignedTo": "emp_lee",
+        "completedAt": 1796414400000,
+        "completedBy": "emp_lee",
+        "remarks": "Mirror replaced"
+      },
+      "mine": {
+        "id": "mrf_avery_t14_mirror",
+        "number": 1303,
+        "requestedBy": "emp_avery",
+        "createdAt": 1796392800000,
+        "description": "Left mirror cracked.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Mirrors"
+          }
+        ],
+        "taggedOut": false,
+        "status": "in_progress",
+        "history": [
+          {
+            "at": 1796392800000,
+            "by": "emp_avery",
+            "status": "open"
+          },
+          {
+            "at": 1796396400000,
+            "by": "emp_ana",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1796410800000,
+            "by": "emp_riley",
+            "status": "in_progress"
+          }
+        ],
+        "equipmentId": "eq_t14",
+        "assignedTo": "emp_lee"
+      },
+      "ctx": {
+        "me": "emp_riley",
+        "supervisor": true
+      },
+      "result": {
+        "record": {
+          "id": "mrf_avery_t14_mirror",
+          "number": 1303,
+          "requestedBy": "emp_avery",
+          "createdAt": 1796392800000,
+          "description": "Left mirror cracked.",
+          "priority": "routine",
+          "items": [
+            {
+              "label": "Mirrors"
+            }
+          ],
+          "taggedOut": false,
+          "status": "completed",
+          "history": [
+            {
+              "at": 1796392800000,
+              "by": "emp_avery",
+              "status": "open"
+            },
+            {
+              "at": 1796396400000,
+              "by": "emp_ana",
+              "status": "open",
+              "assignedTo": "emp_lee"
+            },
+            {
+              "at": 1796414400000,
+              "by": "emp_lee",
+              "status": "completed",
+              "note": "Mirror replaced"
+            }
+          ],
+          "equipmentId": "eq_t14",
+          "assignedTo": "emp_lee",
+          "completedAt": 1796414400000,
+          "completedBy": "emp_lee",
+          "remarks": "Mirror replaced"
+        },
+        "words": [
+          "Request #1303 was completed by Lee Park first. Your start of work was not taken."
+        ]
+      },
+      "sender": "supervisor"
+    },
+    {
+      "name": "a request’s history is theirs followed by the entries of mine it lacks, its status the further on",
+      "kind": "mrf",
+      "theirs": {
+        "id": "mrf_sam_t14_tire",
+        "number": 1304,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796479200000,
+        "description": "Front tire low.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Tires"
+          }
+        ],
+        "taggedOut": false,
+        "status": "in_progress",
+        "history": [
+          {
+            "at": 1796479200000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1796482800000,
+            "by": "emp_ana",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1796486400000,
+            "by": "emp_ana",
+            "status": "in_progress",
+            "note": "Parts ordered"
+          }
+        ],
+        "equipmentId": "eq_t14",
+        "assignedTo": "emp_lee"
+      },
+      "mine": {
+        "id": "mrf_sam_t14_tire",
+        "number": 1304,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796479200000,
+        "description": "Front tire low.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Tires"
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1796479200000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1796482800000,
+            "by": "emp_ana",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1796490000000,
+            "by": "emp_lee",
+            "status": "in_progress",
+            "note": "Looked at it"
+          },
+          {
+            "at": 1796497200000,
+            "by": "emp_lee",
+            "status": "completed",
+            "note": "Tire replaced"
+          }
+        ],
+        "equipmentId": "eq_t14",
+        "assignedTo": "emp_lee",
+        "completedAt": 1796497200000,
+        "completedBy": "emp_lee",
+        "timeSpent": 75,
+        "remarks": "Tire replaced"
+      },
+      "ctx": {
+        "me": "emp_lee",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "mrf_sam_t14_tire",
+          "number": 1304,
+          "requestedBy": "emp_sam",
+          "createdAt": 1796479200000,
+          "description": "Front tire low.",
+          "priority": "routine",
+          "items": [
+            {
+              "label": "Tires"
+            }
+          ],
+          "taggedOut": false,
+          "status": "completed",
+          "history": [
+            {
+              "at": 1796479200000,
+              "by": "emp_sam",
+              "status": "open"
+            },
+            {
+              "at": 1796482800000,
+              "by": "emp_ana",
+              "status": "open",
+              "assignedTo": "emp_lee"
+            },
+            {
+              "at": 1796486400000,
+              "by": "emp_ana",
+              "status": "in_progress",
+              "note": "Parts ordered"
+            },
+            {
+              "at": 1796490000000,
+              "by": "emp_lee",
+              "status": "in_progress",
+              "note": "Looked at it"
+            },
+            {
+              "at": 1796497200000,
+              "by": "emp_lee",
+              "status": "completed",
+              "note": "Tire replaced"
+            }
+          ],
+          "equipmentId": "eq_t14",
+          "assignedTo": "emp_lee",
+          "completedAt": 1796497200000,
+          "completedBy": "emp_lee",
+          "timeSpent": 75,
+          "remarks": "Tire replaced"
+        },
+        "words": []
+      },
+      "sender": "crew"
+    },
+    {
+      "name": "an assignment made on a supervisor’s phone goes where theirs has none",
+      "kind": "mrf",
+      "theirs": {
+        "id": "mrf_bo_l7_mirror",
+        "number": 1305,
+        "requestedBy": "emp_bo",
+        "createdAt": 1796565600000,
+        "description": "Left mirror cracked.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Mirrors"
+          }
+        ],
+        "taggedOut": false,
+        "status": "in_progress",
+        "history": [
+          {
+            "at": 1796565600000,
+            "by": "emp_bo",
+            "status": "open"
+          },
+          {
+            "at": 1796569200000,
+            "by": "emp_riley",
+            "status": "in_progress",
+            "note": "Checked it"
+          }
+        ],
+        "equipmentId": "eq_l7"
+      },
+      "mine": {
+        "id": "mrf_bo_l7_mirror",
+        "number": 1305,
+        "requestedBy": "emp_bo",
+        "createdAt": 1796565600000,
+        "description": "Left mirror cracked.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Mirrors"
+          }
+        ],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796565600000,
+            "by": "emp_bo",
+            "status": "open"
+          },
+          {
+            "at": 1796572800000,
+            "by": "emp_ana",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          }
+        ],
+        "equipmentId": "eq_l7",
+        "assignedTo": "emp_lee"
+      },
+      "ctx": {
+        "me": "emp_ana",
+        "supervisor": true
+      },
+      "result": {
+        "record": {
+          "id": "mrf_bo_l7_mirror",
+          "number": 1305,
+          "requestedBy": "emp_bo",
+          "createdAt": 1796565600000,
+          "description": "Left mirror cracked.",
+          "priority": "routine",
+          "items": [
+            {
+              "label": "Mirrors"
+            }
+          ],
+          "taggedOut": false,
+          "status": "in_progress",
+          "history": [
+            {
+              "at": 1796565600000,
+              "by": "emp_bo",
+              "status": "open"
+            },
+            {
+              "at": 1796569200000,
+              "by": "emp_riley",
+              "status": "in_progress",
+              "note": "Checked it"
+            },
+            {
+              "at": 1796572800000,
+              "by": "emp_ana",
+              "status": "open",
+              "assignedTo": "emp_lee"
+            }
+          ],
+          "equipmentId": "eq_l7",
+          "assignedTo": "emp_lee"
+        },
+        "words": []
+      },
+      "sender": "supervisor"
+    },
+    {
+      "name": "an assignment made on a supervisor’s phone is not sent where theirs has one, and says so",
+      "kind": "mrf",
+      "theirs": {
+        "id": "mrf_avery_l7_mirror",
+        "number": 1306,
+        "requestedBy": "emp_avery",
+        "createdAt": 1796652000000,
+        "description": "Left mirror cracked.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Mirrors"
+          }
+        ],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796652000000,
+            "by": "emp_avery",
+            "status": "open"
+          },
+          {
+            "at": 1796655600000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          }
+        ],
+        "equipmentId": "eq_l7",
+        "assignedTo": "emp_lee"
+      },
+      "mine": {
+        "id": "mrf_avery_l7_mirror",
+        "number": 1306,
+        "requestedBy": "emp_avery",
+        "createdAt": 1796652000000,
+        "description": "Left mirror cracked.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Mirrors"
+          }
+        ],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796652000000,
+            "by": "emp_avery",
+            "status": "open"
+          },
+          {
+            "at": 1796657400000,
+            "by": "emp_ana",
+            "status": "open",
+            "assignedTo": "emp_sam"
+          }
+        ],
+        "equipmentId": "eq_l7",
+        "assignedTo": "emp_sam"
+      },
+      "ctx": {
+        "me": "emp_ana",
+        "supervisor": true
+      },
+      "result": {
+        "record": {
+          "id": "mrf_avery_l7_mirror",
+          "number": 1306,
+          "requestedBy": "emp_avery",
+          "createdAt": 1796652000000,
+          "description": "Left mirror cracked.",
+          "priority": "routine",
+          "items": [
+            {
+              "label": "Mirrors"
+            }
+          ],
+          "taggedOut": false,
+          "status": "open",
+          "history": [
+            {
+              "at": 1796652000000,
+              "by": "emp_avery",
+              "status": "open"
+            },
+            {
+              "at": 1796655600000,
+              "by": "emp_riley",
+              "status": "open",
+              "assignedTo": "emp_lee"
+            }
+          ],
+          "equipmentId": "eq_l7",
+          "assignedTo": "emp_lee"
+        },
+        "words": [
+          "Request #1306 was assigned to Lee Park first. Your assignment to Sam Ortiz was not sent."
+        ]
+      },
+      "sender": "supervisor"
+    },
+    {
+      "name": "an assignment made on a phone that is not a supervisor’s is not sent, and says so",
+      "kind": "mrf",
+      "theirs": {
+        "id": "mrf_sam_l7_mirror",
+        "number": 1307,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796738400000,
+        "description": "Left mirror cracked.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Mirrors"
+          }
+        ],
+        "taggedOut": false,
+        "status": "in_progress",
+        "history": [
+          {
+            "at": 1796738400000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1796742000000,
+            "by": "emp_riley",
+            "status": "in_progress"
+          }
+        ],
+        "equipmentId": "eq_l7"
+      },
+      "mine": {
+        "id": "mrf_sam_l7_mirror",
+        "number": 1307,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796738400000,
+        "description": "Left mirror cracked.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Mirrors"
+          }
+        ],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796738400000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1796743800000,
+            "by": "emp_bo",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          }
+        ],
+        "equipmentId": "eq_l7",
+        "assignedTo": "emp_lee"
+      },
+      "ctx": {
+        "me": "emp_bo",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "mrf_sam_l7_mirror",
+          "number": 1307,
+          "requestedBy": "emp_sam",
+          "createdAt": 1796738400000,
+          "description": "Left mirror cracked.",
+          "priority": "routine",
+          "items": [
+            {
+              "label": "Mirrors"
+            }
+          ],
+          "taggedOut": false,
+          "status": "in_progress",
+          "history": [
+            {
+              "at": 1796738400000,
+              "by": "emp_sam",
+              "status": "open"
+            },
+            {
+              "at": 1796742000000,
+              "by": "emp_riley",
+              "status": "in_progress"
+            }
+          ],
+          "equipmentId": "eq_l7"
+        },
+        "words": [
+          "Your assignment of request #1307 to Lee Park was not sent: only a supervisor assigns a request."
+        ]
+      },
+      "sender": "crew"
+    },
+    {
+      "name": "work made on a supervisor’s phone goes, though the request is assigned to someone else",
+      "kind": "mrf",
+      "theirs": {
+        "id": "mrf_avery_t14_light",
+        "number": 1308,
+        "requestedBy": "emp_avery",
+        "createdAt": 1796824800000,
+        "description": "Left headlight out.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Lights"
+          }
+        ],
+        "taggedOut": false,
+        "status": "in_progress",
+        "history": [
+          {
+            "at": 1796824800000,
+            "by": "emp_avery",
+            "status": "open"
+          },
+          {
+            "at": 1796828400000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1796832000000,
+            "by": "emp_lee",
+            "status": "in_progress",
+            "note": "Ordered a lamp"
+          }
+        ],
+        "equipmentId": "eq_t14",
+        "assignedTo": "emp_lee"
+      },
+      "mine": {
+        "id": "mrf_avery_t14_light",
+        "number": 1308,
+        "requestedBy": "emp_avery",
+        "createdAt": 1796824800000,
+        "description": "Left headlight out.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Lights"
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1796824800000,
+            "by": "emp_avery",
+            "status": "open"
+          },
+          {
+            "at": 1796828400000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1796846400000,
+            "by": "emp_ana",
+            "status": "completed",
+            "note": "Lamp replaced"
+          }
+        ],
+        "equipmentId": "eq_t14",
+        "assignedTo": "emp_lee",
+        "completedAt": 1796846400000,
+        "completedBy": "emp_lee",
+        "timeSpent": 100,
+        "remarks": "Lamp replaced"
+      },
+      "ctx": {
+        "me": "emp_ana",
+        "supervisor": true
+      },
+      "result": {
+        "record": {
+          "id": "mrf_avery_t14_light",
+          "number": 1308,
+          "requestedBy": "emp_avery",
+          "createdAt": 1796824800000,
+          "description": "Left headlight out.",
+          "priority": "routine",
+          "items": [
+            {
+              "label": "Lights"
+            }
+          ],
+          "taggedOut": false,
+          "status": "completed",
+          "history": [
+            {
+              "at": 1796824800000,
+              "by": "emp_avery",
+              "status": "open"
+            },
+            {
+              "at": 1796828400000,
+              "by": "emp_riley",
+              "status": "open",
+              "assignedTo": "emp_lee"
+            },
+            {
+              "at": 1796832000000,
+              "by": "emp_lee",
+              "status": "in_progress",
+              "note": "Ordered a lamp"
+            },
+            {
+              "at": 1796846400000,
+              "by": "emp_ana",
+              "status": "completed",
+              "note": "Lamp replaced"
+            }
+          ],
+          "equipmentId": "eq_t14",
+          "assignedTo": "emp_lee",
+          "completedAt": 1796846400000,
+          "completedBy": "emp_lee",
+          "timeSpent": 100,
+          "remarks": "Lamp replaced"
+        },
+        "words": []
+      },
+      "sender": "supervisor"
+    },
+    {
+      "name": "work made on a crew phone not the assignee’s is not taken, and is said with its remarks",
+      "kind": "mrf",
+      "theirs": {
+        "id": "mrf_sam_l7_light",
+        "number": 1309,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796911200000,
+        "description": "Left headlight out.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Lights"
+          }
+        ],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796911200000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1796914800000,
+            "by": "emp_ana",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1796918400000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_avery"
+          }
+        ],
+        "equipmentId": "eq_l7",
+        "assignedTo": "emp_avery"
+      },
+      "mine": {
+        "id": "mrf_sam_l7_light",
+        "number": 1309,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796911200000,
+        "description": "Left headlight out.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Lights"
+          }
+        ],
+        "taggedOut": false,
+        "status": "in_progress",
+        "history": [
+          {
+            "at": 1796911200000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1796914800000,
+            "by": "emp_ana",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1796920200000,
+            "by": "emp_lee",
+            "status": "in_progress",
+            "note": "Ordered a lamp"
+          }
+        ],
+        "equipmentId": "eq_l7",
+        "assignedTo": "emp_lee"
+      },
+      "ctx": {
+        "me": "emp_lee",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "mrf_sam_l7_light",
+          "number": 1309,
+          "requestedBy": "emp_sam",
+          "createdAt": 1796911200000,
+          "description": "Left headlight out.",
+          "priority": "routine",
+          "items": [
+            {
+              "label": "Lights"
+            }
+          ],
+          "taggedOut": false,
+          "status": "open",
+          "history": [
+            {
+              "at": 1796911200000,
+              "by": "emp_sam",
+              "status": "open"
+            },
+            {
+              "at": 1796914800000,
+              "by": "emp_ana",
+              "status": "open",
+              "assignedTo": "emp_lee"
+            },
+            {
+              "at": 1796918400000,
+              "by": "emp_riley",
+              "status": "open",
+              "assignedTo": "emp_avery"
+            }
+          ],
+          "equipmentId": "eq_l7",
+          "assignedTo": "emp_avery"
+        },
+        "words": [
+          "Request #1309 was not taken as started: it is assigned to Avery Quill now. Your remarks are kept here: “Ordered a lamp”."
+        ]
+      },
+      "sender": "crew"
+    },
+    {
+      "name": "work made on a crew phone on a request assigned to nobody is not taken, and is said",
+      "kind": "mrf",
+      "theirs": {
+        "id": "mrf_sam_t14_loose",
+        "number": 1310,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796997600000,
+        "description": "Right mirror loose.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Mirrors"
+          }
+        ],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796997600000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ],
+        "equipmentId": "eq_t14"
+      },
+      "mine": {
+        "id": "mrf_sam_t14_loose",
+        "number": 1310,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796997600000,
+        "description": "Right mirror loose.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Mirrors"
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1796997600000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1797004800000,
+            "by": "emp_lee",
+            "status": "in_progress"
+          },
+          {
+            "at": 1797012000000,
+            "by": "emp_lee",
+            "status": "completed",
+            "note": "Tightened it"
+          }
+        ],
+        "equipmentId": "eq_t14",
+        "completedAt": 1797012000000,
+        "completedBy": "emp_lee",
+        "remarks": "Tightened it"
+      },
+      "ctx": {
+        "me": "emp_lee",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "mrf_sam_t14_loose",
+          "number": 1310,
+          "requestedBy": "emp_sam",
+          "createdAt": 1796997600000,
+          "description": "Right mirror loose.",
+          "priority": "routine",
+          "items": [
+            {
+              "label": "Mirrors"
+            }
+          ],
+          "taggedOut": false,
+          "status": "open",
+          "history": [
+            {
+              "at": 1796997600000,
+              "by": "emp_sam",
+              "status": "open"
+            }
+          ],
+          "equipmentId": "eq_t14"
+        },
+        "words": [
+          "Request #1310 was not taken as completed: it is not assigned to you now. Your remarks are kept here: “Tightened it”."
+        ]
+      },
+      "sender": "crew"
+    },
+    {
+      "name": "an assignment not sent stays out of the history, while the work made on a supervisor’s phone goes",
+      "kind": "mrf",
+      "theirs": {
+        "id": "mrf_avery_l7_lamp",
+        "number": 1312,
+        "requestedBy": "emp_avery",
+        "createdAt": 1797170400000,
+        "description": "Left headlight out.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Lights"
+          }
+        ],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1797170400000,
+            "by": "emp_avery",
+            "status": "open"
+          },
+          {
+            "at": 1797174000000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          }
+        ],
+        "equipmentId": "eq_l7",
+        "assignedTo": "emp_lee"
+      },
+      "mine": {
+        "id": "mrf_avery_l7_lamp",
+        "number": 1312,
+        "requestedBy": "emp_avery",
+        "createdAt": 1797170400000,
+        "description": "Left headlight out.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Lights"
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1797170400000,
+            "by": "emp_avery",
+            "status": "open"
+          },
+          {
+            "at": 1797175800000,
+            "by": "emp_ana",
+            "status": "open",
+            "assignedTo": "emp_sam"
+          },
+          {
+            "at": 1797181200000,
+            "by": "emp_ana",
+            "status": "completed",
+            "note": "Lamp replaced"
+          }
+        ],
+        "equipmentId": "eq_l7",
+        "assignedTo": "emp_sam",
+        "completedAt": 1797181200000,
+        "completedBy": "emp_ana",
+        "remarks": "Lamp replaced"
+      },
+      "ctx": {
+        "me": "emp_ana",
+        "supervisor": true
+      },
+      "result": {
+        "record": {
+          "id": "mrf_avery_l7_lamp",
+          "number": 1312,
+          "requestedBy": "emp_avery",
+          "createdAt": 1797170400000,
+          "description": "Left headlight out.",
+          "priority": "routine",
+          "items": [
+            {
+              "label": "Lights"
+            }
+          ],
+          "taggedOut": false,
+          "status": "completed",
+          "history": [
+            {
+              "at": 1797170400000,
+              "by": "emp_avery",
+              "status": "open"
+            },
+            {
+              "at": 1797174000000,
+              "by": "emp_riley",
+              "status": "open",
+              "assignedTo": "emp_lee"
+            },
+            {
+              "at": 1797181200000,
+              "by": "emp_ana",
+              "status": "completed",
+              "note": "Lamp replaced"
+            }
+          ],
+          "equipmentId": "eq_l7",
+          "assignedTo": "emp_lee",
+          "completedAt": 1797181200000,
+          "completedBy": "emp_ana",
+          "remarks": "Lamp replaced"
+        },
+        "words": [
+          "Request #1312 was assigned to Lee Park first. Your assignment to Sam Ortiz was not sent."
+        ]
+      },
+      "sender": "supervisor"
+    },
+    {
+      "name": "an assignment made on a request completed elsewhere goes without a word",
+      "kind": "mrf",
+      "theirs": {
+        "id": "mrf_bo_l7_light",
+        "number": 1311,
+        "requestedBy": "emp_bo",
+        "createdAt": 1797084000000,
+        "description": "Left headlight out.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Lights"
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1797084000000,
+            "by": "emp_bo",
+            "status": "open"
+          },
+          {
+            "at": 1797087600000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1797102000000,
+            "by": "emp_lee",
+            "status": "completed",
+            "note": "Lamp replaced"
+          }
+        ],
+        "equipmentId": "eq_l7",
+        "assignedTo": "emp_lee",
+        "completedAt": 1797102000000,
+        "completedBy": "emp_lee",
+        "remarks": "Lamp replaced"
+      },
+      "mine": {
+        "id": "mrf_bo_l7_light",
+        "number": 1311,
+        "requestedBy": "emp_bo",
+        "createdAt": 1797084000000,
+        "description": "Left headlight out.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Lights"
+          }
+        ],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1797084000000,
+            "by": "emp_bo",
+            "status": "open"
+          },
+          {
+            "at": 1797087600000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1797098400000,
+            "by": "emp_ana",
+            "status": "open",
+            "assignedTo": "emp_avery"
+          }
+        ],
+        "equipmentId": "eq_l7",
+        "assignedTo": "emp_avery"
+      },
+      "ctx": {
+        "me": "emp_ana",
+        "supervisor": true
+      },
+      "result": {
+        "record": {
+          "id": "mrf_bo_l7_light",
+          "number": 1311,
+          "requestedBy": "emp_bo",
+          "createdAt": 1797084000000,
+          "description": "Left headlight out.",
+          "priority": "routine",
+          "items": [
+            {
+              "label": "Lights"
+            }
+          ],
+          "taggedOut": false,
+          "status": "completed",
+          "history": [
+            {
+              "at": 1797084000000,
+              "by": "emp_bo",
+              "status": "open"
+            },
+            {
+              "at": 1797087600000,
+              "by": "emp_riley",
+              "status": "open",
+              "assignedTo": "emp_lee"
+            },
+            {
+              "at": 1797102000000,
+              "by": "emp_lee",
+              "status": "completed",
+              "note": "Lamp replaced"
+            }
+          ],
+          "equipmentId": "eq_l7",
+          "assignedTo": "emp_lee",
+          "completedAt": 1797102000000,
+          "completedBy": "emp_lee",
+          "remarks": "Lamp replaced"
+        },
+        "words": []
+      },
+      "sender": "supervisor"
+    }
+  ]
+}
