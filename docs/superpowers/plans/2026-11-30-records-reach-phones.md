@@ -278,7 +278,7 @@ Task 5a was added after Task 5 was numbered. It runs here, after Task 3 and befo
 - Produces: `public.read_company_records(company_id uuid, after bigint, max integer, since bigint) returns table (kind text, id text, rev text, seq bigint, deleted boolean, data jsonb)`. It is `plpgsql`, `stable`, `security definer`, with `#variable_conflict use_column`. Execute is granted to `authenticated` only.
   - Refusals: `42501` when signed out, `PT404` for a non-member, `PT402` for a supervisor of a company without MineMuster.
   - Who reads what: a supervisor reads every kind; a member reads `settings`, `employee` (`data - 'payrollId'`), `equipment`, `areaSheet`, `inspection`, `opLog`, `exam` and `mrf`, plus `shift` and `denied` where `created_by = caller and not created_by_supervisor`.
-  - The window: a row of the seven kinds comes when it is deleted, or `created_by = caller`, or it is open, or its time is at or after `since`, or `since` is null (spec section 2). A time that is not a number counts as inside.
+  - The window: a row of the seven kinds comes when it is deleted, or `created_by = caller`, or it is open, or its time is at or after `since`, or it was written at or after `since` (`updated_at >= to_timestamp(since / 1000.0)`), or `since` is null (spec section 2). A time that is not a number counts as inside.
   - Links: a request also comes when its `inspectionId` or `examId` names a record the caller's account sent first. That is two primary-key lookups. What a row it sends names comes too, to a fixed point: the request a checklist's or an exam line's `mrfId` names, the checklist a use's `inspectionId` names, and the uses whose `inspectionId` names a checklist it sends. Only the checklist or exam a request names is the phone's alone.
   - Paging: `seq > after`, in `seq` order, `limit least(greatest(coalesce(max, 200), 1), 500)`.
 
@@ -286,7 +286,8 @@ Task 5a was added after Task 5 was numbered. It runs here, after Task 3 and befo
   - `gives a supervisor every kind by seq, payroll IDs and deletions included`
   - `gives crew the settings, the roster without payroll IDs, the fleet, the sheets and every checklist, use, exam and request, but only the shifts and turned-down punches their own account sent as crew, and no leave`
   - `refuses a non-member with PT404 and a supervisor of a company without MineMuster with PT402, while its crew still read`
-  - `leaves out other people's closed records older than since, and returns every record the fixture says a phone keeps, for the reader it names`: each case's `with` records are pushed first.
+  - `leaves out other people's closed records older than since, and returns every record the fixture says a phone keeps, for the reader it names`: each case's `with` records are pushed first. As the owner, the test then sets each row's `updated_at` back to its record's time, so a row is old only when it was also written long ago.
+  - `sends another person's old record that was closed since, whatever its time, so a phone that held it open sees it closed`
   - `returns the caller's own records whatever their age, and the request their checklist or exam names`
   - `returns what a row it sends names, to a fixed point: the request on a checklist's or an exam line's mrfId, the checklist a use names, and the uses that name a checklist`
   - `returns a record whose time is not a number`
@@ -536,7 +537,7 @@ export type MergePage = typeof mergePage;
     - **Warm-up.** Once per start, the versions are warmed before anything counts. Until then, `waitingCounts()` answers the last counts with `checking: true`, for every caller: the round, `setSyncTransport` and the store subscription.
     - **Which read.** At `reads` 1 with `caughtUpAt` set, and the new read not known missing, the round first calls `readsChanged(RECEIVE_READS)`. Then it reads `'all'` when `reads >= 2`, else `'reference'`. When the four kinds' read reaches its first empty page (a fresh sign-in), the round calls `readsChanged(RECEIVE_READS)` there and reads on with `'all'` in the same round, within its budget. Opening the account starts no round, so the rest would otherwise wait for the five-minute read.
     - **A missing read.** On `missingRead` it calls `readsChanged(1)` when `reads` is not 1, and tries the new read again 30 minutes later (kept in memory).
-    - `since = receiver.keepFrom(now, receiving.role)`.
+    - `since = receiving.wholeAt ? null : receiver.keepFrom(now, receiving.role)`: the window bounds the epoch's first whole read, and every later read takes every change after the cursor (spec section 2).
     - **After an empty page,** it calls `trimKept` with `KEEP_BYTES.phone`, or `KEEP_BYTES.web` when `Platform.OS === 'web'`.
     - After a page whose `applyReceived` answered `ownShiftChanged`, it calls `syncReminders()`.
 
@@ -545,6 +546,7 @@ export type MergePage = typeof mergePage;
   - `a fresh sign-in reads the four kinds to an empty page first, opens the account, then reads everything from 0 in the same round`
   - `falls back to the four kinds when the new read is missing, and tries it again after 30 minutes`
   - `reads with the window of the sign-in's role, and trims after a catch-up`
+  - `after the whole read, reads with no window, so a record closed elsewhere while the phone was away longer than its window comes closed`
   - `a first catch-up before the account opens trims nothing of the sign-in's person`
   - `hands the reminders over again when a page changed the person's own open shift` (with `reminders` mocked)
   - `says what the records row says, in each state`, in `sync.test.ts`.
@@ -836,3 +838,4 @@ The findings are in `.superpowers/sdd/2026-11-30-records-reach-phones/preflight.
 - **N7.** Task 12: after the four kinds' first empty page, the round calls `readsChanged(2)` and reads on in the same round.
 - **N8.** Task 9: a key leaves `unconfirmed` when `R.rev === S` or `R` is deleted. Task 11 lists the seven kinds' refusals counted as sent in `PushAnswer.unconfirmed`, and Task 12a marks them unconfirmed.
 - **N9.** Task 17: the link rule also follows checklists and exams about the caller's person.
+- **W1 (during Task 4).** Spec section 2, Tasks 5 and 12: a closing reaches phones whatever the record's age. The window took only a record's own time, so another person's old exam fixed, use ended or shift closed never reached a phone that held it open, and stayed open there. The server's window also takes a row written since `since`, and a phone reads with no window once its epoch's whole read is done.
