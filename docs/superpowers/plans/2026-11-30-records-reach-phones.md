@@ -279,7 +279,7 @@ Task 5a was added after Task 5 was numbered. It runs here, after Task 3 and befo
   - Refusals: `42501` when signed out, `PT404` for a non-member, `PT402` for a supervisor of a company without MineMuster.
   - Who reads what: a supervisor reads every kind; a member reads `settings`, `employee` (`data - 'payrollId'`), `equipment`, `areaSheet`, `inspection`, `opLog`, `exam` and `mrf`, plus `shift` and `denied` where `created_by = caller and not created_by_supervisor`.
   - The window: a row of the seven kinds comes when it is deleted, or `created_by = caller`, or it is open, or its time is at or after `since`, or `since` is null (spec section 2). A time that is not a number counts as inside.
-  - Links: a request also comes when its `inspectionId` or `examId` names a record the caller's account sent first. That is two primary-key lookups. The other direction is the phone's alone.
+  - Links: a request also comes when its `inspectionId` or `examId` names a record the caller's account sent first. That is two primary-key lookups. What a row it sends names comes too, to a fixed point: the request a checklist's or an exam line's `mrfId` names, the checklist a use's `inspectionId` names, and the uses whose `inspectionId` names a checklist it sends. Only the checklist or exam a request names is the phone's alone.
   - Paging: `seq > after`, in `seq` order, `limit least(greatest(coalesce(max, 200), 1), 500)`.
 
 - [ ] **Step 1: Write the failing tests:**
@@ -288,6 +288,7 @@ Task 5a was added after Task 5 was numbered. It runs here, after Task 3 and befo
   - `refuses a non-member with PT404 and a supervisor of a company without MineMuster with PT402, while its crew still read`
   - `leaves out other people's closed records older than since, and returns every record the fixture says a phone keeps, for the reader it names`: each case's `with` records are pushed first.
   - `returns the caller's own records whatever their age, and the request their checklist or exam names`
+  - `returns what a row it sends names, to a fixed point: the request on a checklist's or an exam line's mrfId, the checklist a use names, and the uses that name a checklist`
   - `returns a record whose time is not a number`
   - `gives at most 500 rows a call, at least 1, and 200 when no size is asked for`
   - `reads a made-up year of a 40-person company through records_seq`: `explain` names the index, as `office_changes.db.mjs` does for `records_shared_seq`.
