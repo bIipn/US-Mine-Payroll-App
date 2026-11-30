@@ -161,6 +161,8 @@ export function trimReceived(state: KeepState, ctx: KeepContext): KeepPatch;    
 - `keep.json`: `{ now, cases: { name, kind, record, with?: { kind, id, record, mine? }[], mine, supervisorKeeps, crewKeeps }[] }`.
   - `with` lists the records the server holds too (the request a checklist names, say). Task 5 pushes them first.
   - `mine` means both senses at once: the record's person is the reader's person, and the reader's account sent it first.
+  - Every record in it is in the strict shape (`problemWith(…, { strict: true })`), since Task 5 pushes them.
+  - It holds no case kept only because a kept request names it (the checklist or exam a request names). The server need not send those (spec section 2), so that direction is tested in this task's unit tests alone.
 
 - [ ] **Step 1: Write the failing tests:**
   - `badOrderOpen: a checklist with a Bad Order is open until the request its mrfId names is completed with a date`
@@ -173,6 +175,7 @@ export function trimReceived(state: KeepState, ctx: KeepContext): KeepPatch;    
   - `trims nothing when the phone's person is not known` (`me: null`)
   - `takes the oldest of the rest past the budget, and notes where the phone's records start`: `keptFrom` is `keepFrom`, or the time of the oldest record of others kept when the budget cut.
   - `every fixture case is kept or let go as it says`
+  - `every record of the fixture reads strictly`
 - [ ] **Step 2:** Run the two test files. Expected: FAIL.
 - [ ] **Step 3: Implement.** A record's size is its `JSON.stringify` length, cached in a `WeakMap`. The budget counts only other people's closed records in step, newest first; open, linked, held and unconfirmed records are never in it.
 - [ ] **Step 4:** Run the tests and `npm run typecheck`. Expected: PASS.
@@ -196,9 +199,11 @@ export function onTop(kind: TimedKind, theirs: object, mine: object, ctx: OnTopC
   - `with` lists what the server must hold first (the request that backs a fix, say).
   - `result` is written by hand from the spec. The test checks `onTop` gives it; it is never generated from `onTop`.
   - It has at least one case per kind and per reader. Task 6 sends each `result` on top of `theirs`.
+  - Every record in it is in the strict shape, since Task 6 pushes them.
 
 - [ ] **Step 1: Write the failing tests.** One per rule of spec section 4, each asserting the record and the exact words:
   - `a correction made here does not go onto a version corrected elsewhere, and says so`
+  - `a correction made from an older version does not erase a clock-out that reached the company first`: `R` has the person's real clock-out and no edits, `L` a supervisor's correction setting the end; `R` stands, with the words.
   - `my second correction on top of my own earlier one, whose answer was lost, goes as made`
   - `a closed shift stands; a different clock-out is said with both times; a lunch it lacks is said`
   - `an open shift takes my clock-out, meal note, a lunch that overlaps none of theirs, a new break and the end of their open break, appended`
@@ -213,13 +218,34 @@ export function onTop(kind: TimedKind, theirs: object, mine: object, ctx: OnTopC
   - `paid leave and a turned-down punch are always theirs`
   - `onTop gives mine back when mine was made from theirs or only adds to it`: generate sequences of punches, corrections and request work, each made on top of the one before. For every earlier version, `onTop(earlier, latest).record` deep-equals `latest`.
   - `every fixture case gives its hand-written result`
+  - `every record of the fixture reads strictly`
 - [ ] **Step 2:** Run `npx jest src/domain/__tests__/onTop.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** the rules of spec section 4.
   - A lunch "overlaps" when their 30 minutes meet (`LUNCH_MS` from each start, or the end each has).
   - History entries match on `at`, `by`, `status` and `assignedTo`. Edits match on `at`, `byEmployeeId` and `field`.
-  - A shift with corrections stands as `R` only when each side has an edit the other lacks. When only `L` has edits `R` lacks, the result is `L`.
+  - When `L` has an edit `R` lacks, the result is `L` only when `R` holds nothing `L` lacks: no edit, clock-out, meal note, lunch or break of `R`'s missing from `L`, matched by value (a clock-out at another time is missing). Otherwise `R` stands, with the words. So a late real clock-out is never overwritten by a stale correction.
 - [ ] **Step 4:** Run the test and `npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** "onTop: what a phone added goes on top of the company's version, by content".
+
+### Task 5a: Database tests push records of the shapes the app writes
+
+Task 5a was added after Task 5 was numbered. It runs here, after Task 3 and before Task 4, so every migration of this plan meets strict records in the suite.
+
+**Files:**
+- Modify:
+  - `supabase/tests/harness.mjs`;
+  - `records.db.mjs`: its `recordOf`;
+  - the shift literals in `account_deletion.db.mjs`, `billing.db.mjs`, `crew_auth.db.mjs`, `delete_account.db.mjs` and `supervisor_tools.db.mjs`.
+
+  Not `record_rules.db.mjs`: its builders are strict already, and only its "supervisor wins" case changes, in Task 6.
+
+**Interfaces:**
+- Consumes: `src/domain/__tests__/fixtures/records.json` (Task 1).
+- Produces: `sampleRecord(kind: string, id: string, patch?: object): object` in `harness.mjs`. It is a copy of the fixture's first good case of the kind, with the id and the patch applied. Task 5's new test records use it too.
+
+- [ ] **Step 1:** Replace those builders with `sampleRecord`. Some keep a field a test turns on (`clockOut`, `status`, `day`); pass those as the patch, in the shape the app writes them.
+- [ ] **Step 2:** Run `cd supabase/tests && npm test` against today's migrations. Expected: PASS. Strict records are taken today, so nothing a test asserts changes.
+- [ ] **Step 3: Commit** "DB tests: push the seven kinds in the shapes the app writes".
 
 ### Task 4: Server: the shape of the seven kinds
 
@@ -248,7 +274,7 @@ export function onTop(kind: TimedKind, theirs: object, mine: object, ctx: OnTopC
 - Modify: `supabase/tests/security.db.mjs`
 
 **Interfaces:**
-- Consumes: `is_member`, `is_supervisor` and `records_open_company_ids` (existing); `fixtures/keep.json` (Task 2).
+- Consumes: `is_member`, `is_supervisor` and `records_open_company_ids` (existing); `fixtures/keep.json` (Task 2); `sampleRecord` (Task 5a) for the test's own records.
 - Produces: `public.read_company_records(company_id uuid, after bigint, max integer, since bigint) returns table (kind text, id text, rev text, seq bigint, deleted boolean, data jsonb)`. It is `plpgsql`, `stable`, `security definer`, with `#variable_conflict use_column`. Execute is granted to `authenticated` only.
   - Refusals: `42501` when signed out, `PT404` for a non-member, `PT402` for a supervisor of a company without MineMuster.
   - Who reads what: a supervisor reads every kind; a member reads `settings`, `employee` (`data - 'payrollId'`), `equipment`, `areaSheet`, `inspection`, `opLog`, `exam` and `mrf`, plus `shift` and `denied` where `created_by = caller and not created_by_supervisor`.
@@ -270,19 +296,6 @@ export function onTop(kind: TimedKind, theirs: object, mine: object, ctx: OnTopC
 - [ ] **Step 4:** Run the file and the whole db suite. Expected: PASS.
 - [ ] **Step 5: Commit** "Server: phones read every kind they may, within their window".
 
-### Task 5a: Database tests push records of the shapes the app writes
-
-**Files:**
-- Modify: `supabase/tests/harness.mjs`, `records.db.mjs` (its `recordOf`), `account_deletion.db.mjs`, `billing.db.mjs`, `crew_auth.db.mjs`, `delete_account.db.mjs`, `supervisor_tools.db.mjs`, `record_rules.db.mjs`
-
-**Interfaces:**
-- Consumes: `src/domain/__tests__/fixtures/records.json` (Task 1).
-- Produces: `sampleRecord(kind: string, id: string, patch?: object): object` in `harness.mjs`. It is a copy of the fixture's first good case of the kind, with the id and the patch applied.
-
-- [ ] **Step 1:** Replace every builder of the seven kinds in the seven files with `sampleRecord`. Some keep a field a test turns on (`clockOut`, `status`, `day`); pass those as the patch, in the shape the app writes them.
-- [ ] **Step 2:** Run `cd supabase/tests && npm test` against today's migrations. Expected: PASS. Strict records are taken today, so nothing a test asserts changes.
-- [ ] **Step 3: Commit** "DB tests: push the seven kinds in the shapes the app writes".
-
 ### Task 6: Server: `push_records` for the seven kinds
 
 **Files:**
@@ -293,13 +306,13 @@ export function onTop(kind: TimedKind, theirs: object, mine: object, ctx: OnTopC
   - `supabase/tests/security.db.mjs`.
 
 **Interfaces:**
-- Consumes: `record_problem` (Task 4); `sampleRecord` (Task 5a); `fixtures/records.json` (Task 1); `fixtures/onTop.json` (Task 3); `exam_as_signed` (`20261117000300`); `unit_status_floor` (`20261120000100`).
+- Consumes: `record_problem` (Task 4); `sampleRecord` (Task 5a); `fixtures/records.json` (Task 1); `fixtures/onTop.json` (Task 3); `badOrderOpen`'s rule (Task 2); `exam_as_signed` (`20261117000300`); `unit_status_floor` (`20261120000100`).
 - Produces:
   - `push_records(company_id uuid, changes jsonb)`, re-created from `20261120000100` with four changes, and nothing else:
     - a record of the seven kinds that is not removed and has a `record_problem` is `malformed`, with its problem;
     - the stale rule's `not supervisor and` is removed;
     - for a member whose change to an exam or checklist is not their own, `request_backed_change` is asked before `member_change_refusal` answers `not_yours`;
-    - a member's change that raises a unit's `status` above the stored one is taken only when it is backed: `unit_status_floor` is at least the new status, or a checklist of the unit (`bad_order` for out of service, any result but `pass` for a defect) has a `seq` above the unit's stored `seq`. Otherwise the answer is `open_request`, with `floor` set to `unit_status_floor`. New index: `records_inspection_unit on public.records (company_id, (data ->> 'equipmentId')) where kind = 'inspection'`.
+    - a member's change that raises a unit's `status` above the stored one is taken only when it is backed: `unit_status_floor` is at least the new status, or an open Bad Order checklist on the unit backs it. That is `badOrderOpen`'s rule (Task 2): `bad_order` for out of service, any result but `pass` for a defect, and the request its `mrfId` names not completed with a `completedAt`. `seq` order plays no part, so another write to the unit between the checklist and the raise changes nothing. Otherwise the answer is `open_request`, with `floor` set to `unit_status_floor`. New index: `records_inspection_unit on public.records (company_id, (data ->> 'equipmentId')) where kind = 'inspection'`.
   - `public.request_backed_change(company_id uuid, kind text, id text, was jsonb, now_is jsonb) returns boolean`. It is stable, with no API role. It is true only when:
     - for an exam, `exam_as_signed` of both is equal, and each changed line gains a `mrfId`, a `fixed`, or both, and nothing else. The request must name the line (`examId`, and `findingKey` `row:<id>` or `cond:<id>`) and not be deleted. A `fixed` must equal `{ at: completedAt, by: completedBy, note: remarks }` of that request, completed.
     - for a checklist, `now_is - 'mrfId'` equals `was - 'mrfId'`, `was` has no `mrfId`, and the new one names a request whose `inspectionId` is the checklist.
@@ -313,7 +326,8 @@ export function onTop(kind: TimedKind, theirs: object, mine: object, ctx: OnTopC
   - `refuses a date fixed that differs from the completion, or whose request is open, or names another line`, each answered `not_yours`.
   - `takes a request pointer on someone else's exam line or checklist when the request names it, only where there was none`
   - `answers a crew member's raise with nothing open behind it open_request, with the floor`
-  - `takes a crew raise that an open request, or a Bad Order checklist newer than the unit's version, backs`
+  - `takes a crew raise that an open request or an open Bad Order checklist on the unit backs, even with another write to the unit in between`
+  - `refuses a crew raise backed only by a checklist whose request was completed`
   - `takes every onTop fixture result, sent by the reader it names, on top of the version it was made from`: each case's `with` records are pushed first.
 - [ ] **Step 2:** Run `node --test seven_kinds_on_top.db.mjs`. Expected: FAIL.
 - [ ] **Step 3: Write the migration.** Diff `push_records` against `20261120000100`'s definition and read the diff line by line: four hunks only.
@@ -410,7 +424,7 @@ export type MergePage = typeof mergePage;
   1. It folds the seven kinds' rows by the table.
   2. It calls `mergeRows` on the four kinds' rows with the **merged** `mrfs`, and with `opLogs` cut to the phone's person's (`ctx.me`) for `gone`.
   3. It sets `receiving.cursor` to the highest `seq` of every row of the page. It sets `caughtUpAt` (and `wholeAt`, only while `receiving.reads >= 2`) only when the page itself is empty, overriding what `mergeRows` set from its share of the rows.
-- A key in `unconfirmed` is merged as never confirmed (`onTop`, with words) and leaves `unconfirmed`.
+- A key in `unconfirmed` is merged as never confirmed (`onTop`, with words) and leaves `unconfirmed`. It also leaves it when `R.rev === S`, since the server holds that version, or when `R` is deleted.
 - Every seven-kind key it takes or drops loses its `sent` mark and its `held` entry, as `took()` and `dropped()` do for the four kinds.
 
 - [ ] **Step 1: Write the failing tests.** One per row of spec section 4's table, for a shift, a request and paid leave:
@@ -425,6 +439,7 @@ export type MergePage = typeof mergePage;
   - `a completion and the unit it lowers on one page leave the unit lowered and nothing to send`
   - `a page of only the seven kinds moves the cursor and does not mark the phone caught up`
   - `an unconfirmed record from before version 11 goes through onTop, keeping a completion the server never took, with its words`
+  - `an unconfirmed key leaves unconfirmed when its row is the phone's version, or deleted`
   - `an empty page sets wholeAt only while the phone reads every kind`
   - `a unit taken out while someone else uses it is not kept in gone`
   - `taking or dropping a record clears its sent mark and its hold`
@@ -488,12 +503,13 @@ export type MergePage = typeof mergePage;
   - `readPushAnswer(raw: unknown, batch: readonly Change[], received: readonly SyncKind[] = REFERENCE_KINDS, staleIfRefused?: ReadonlySet<string>): PushAnswer`.
     - For a received kind, `superseded`, `copy`, `taken` and `deleted` are stale, and `malformed`, `private` and `too_large` are held.
     - A key in `staleIfRefused` answered `not_yours` is stale, not held.
+    - `PushAnswer` gains `unconfirmed`: the changes of a kind not received that the server set aside for a reason it does not hold, and that it still counts as sent (in `took`, as before). Task 12a marks them unconfirmed.
   - The round's existing call becomes `pull(r.cursor, r.pageSize, null, 'reference', s)`. That is today's behaviour, so the tree stays green until Task 12.
 
 - [ ] **Step 1: Write the failing tests:**
   - `reads rows of every kind, and throws on a kind the app does not have`
   - `counts superseded, copy, taken and deleted on a received kind as stale, and malformed, private and too_large as held`
-  - `reads the seven kinds' answers as today when only the four are received`
+  - `reads the seven kinds' answers as today when only the four are received, listing the refusals it counts as sent in unconfirmed`
   - `a not_yours answer on a key the caller names counts as stale`
   - `pull reads read_company_records with the window, and read_shared_records for the reference read`
   - `throws missingRead when the server has no read_company_records`
@@ -517,7 +533,7 @@ export type MergePage = typeof mergePage;
   - `receiveWords` says "Getting your company's records." and "The company's records last came at {time}."
   - In the round:
     - **Warm-up.** Once per start, the versions are warmed before anything counts. Until then, `waitingCounts()` answers the last counts with `checking: true`, for every caller: the round, `setSyncTransport` and the store subscription.
-    - **Which read.** At `reads` 1 with `caughtUpAt` set, and the new read not known missing, the round first calls `readsChanged(RECEIVE_READS)`. Then it reads `'all'` when `reads >= 2`, else `'reference'`.
+    - **Which read.** At `reads` 1 with `caughtUpAt` set, and the new read not known missing, the round first calls `readsChanged(RECEIVE_READS)`. Then it reads `'all'` when `reads >= 2`, else `'reference'`. When the four kinds' read reaches its first empty page (a fresh sign-in), the round calls `readsChanged(RECEIVE_READS)` there and reads on with `'all'` in the same round, within its budget. Opening the account starts no round, so the rest would otherwise wait for the five-minute read.
     - **A missing read.** On `missingRead` it calls `readsChanged(1)` when `reads` is not 1, and tries the new read again 30 minutes later (kept in memory).
     - `since = receiver.keepFrom(now, receiving.role)`.
     - **After an empty page,** it calls `trimKept` with `KEEP_BYTES.phone`, or `KEEP_BYTES.web` when `Platform.OS === 'web'`.
@@ -525,7 +541,7 @@ export type MergePage = typeof mergePage;
 
 - [ ] **Step 1: Write the failing tests:**
   - `at start-up works out every record's version in chunks before anything counts, saying it is checking`
-  - `a fresh sign-in reads the four kinds to an empty page first, opens the account, then reads everything from 0`
+  - `a fresh sign-in reads the four kinds to an empty page first, opens the account, then reads everything from 0 in the same round`
   - `falls back to the four kinds when the new read is missing, and tries it again after 30 minutes`
   - `reads with the window of the sign-in's role, and trims after a catch-up`
   - `a first catch-up before the account opens trims nothing of the sign-in's person`
@@ -539,31 +555,40 @@ export type MergePage = typeof mergePage;
 ### Task 12a: The round: sending
 
 **Files:**
-- Modify: `src/domain/sync.ts` (`sortedChanges`, `SendHere`), `src/services/sync.ts`
-- Test: `src/domain/__tests__/sync.test.ts`, `src/services/__tests__/round.test.ts`
+- Modify:
+  - `src/domain/sync.ts` (`sortedChanges`, `SendHere`), `src/services/sync.ts`;
+  - `src/store/useStore.ts`: `sortedHere`, which `forgetPhone` and `nothingUnsent` count by, and a new `markUnconfirmed`.
+- Test:
+  - `src/domain/__tests__/sync.test.ts`, `src/services/__tests__/round.test.ts`;
+  - the `SendHere` literals the required `me` breaks: `src/store/__tests__/deleteAccount.store.test.ts`, `ownAccount.store.test.ts`, `deleteAccountConnected.store.test.ts` and `src/screens/__tests__/companyAccount.test.tsx`.
 
 **Interfaces:**
-- Consumes: Task 11's `push` with `received` and `staleIfRefused`; Task 12's round.
+- Consumes: Task 11's `push` with `received` and `staleIfRefused`, and its `PushAnswer.unconfirmed`; Task 12's round.
 - Produces:
-  - `SendHere` gains `me: string | null`.
+  - `SendHere` gains `me: string | null`, required. Every literal passes it: `sortedNow` in `src/services/sync.ts`, `sortedHere` in the store (the sign-in's person, else the session's), and the four test files above.
   - `SortedChanges` gains `afterRequests: Change[]`: changes to records of the seven kinds whose person is not `me`, that are exams or checklists. In practice these are a date fixed and a request pointer.
   - `sortedChanges(...).now` holds, in order:
     - new records: new units and sheets, then the seven kinds in `SYNC_KINDS` order;
     - changes to records the server has, in the order `mrf`, `shift`, `denied`, `leave`, `inspection`, `opLog`, `exam`, other people's exams and checklists excepted;
     - deletions.
-  - `changesToSend` and the waiting counts include `afterRequests`.
+  - `afterRequests` counts as waiting everywhere what waits is counted:
+    - `changesToSend`;
+    - the round's `waitingNow`, and through it `waitingChanges` and the records row;
+    - the store's `sortedHere`, so `forgetPhone` and `nothingUnsent` (`deleteMyAccount` with `clearPhone`) never empty a phone with a date fixed still waiting.
+  - `markUnconfirmed(changes: readonly Pick<Change, 'key'>[], companyId: string): void` adds keys to `receiving.unconfirmed`.
   - In the round:
     - step 1 sends `now`; after the read, step 4 sends what still waits of `now`, then `afterReceive`;
-    - `afterRequests` goes last, only when no request change waits and none came back stale in the round. If a request change was stale, the round passes the keys of `afterRequests` as `staleIfRefused`;
-    - `received` is `SYNC_KINDS` when `reads >= 2`, else `REFERENCE_KINDS`.
+    - `afterRequests` goes after the request changes of the same pass are taken. When a request change of the round came back stale, it is sent with its keys as `staleIfRefused`, so a refusal reads and sends it again rather than holding it;
+    - `received` is `SYNC_KINDS` when `reads >= 2`, else `REFERENCE_KINDS`. In the latter case, the answer's `unconfirmed` goes to `markUnconfirmed`, so those keys are no new false "in step" entries.
 
 - [ ] **Step 1: Write the failing tests:**
   - `sends new records first, then changes with requests first`: the fake transport records the order; a completed request goes before the unit it lowers.
   - `sends a date fixed on someone else's exam only after the request changes are taken, even when the completion was stale first`: the server answers the completion `superseded` once; the round ends with both taken and nothing held.
   - `reads and sends again when a change of the seven kinds was made from an older version, and ends in step`
   - `an unanswered lunch, then a clock-out, both reach the company in one round`
-  - `with only the four kinds read, a stale change of the seven kinds is counted as sent, as before`
+  - `with only the four kinds read, a refused change of the seven kinds is counted as sent, as before, and marked unconfirmed`
   - `counts what waits behind the request changes as waiting`, in `sync.test.ts`.
+  - `signing out is refused while a date fixed on someone else's exam waits`, in the store tests: `forgetPhone` and `nothingUnsent` count `afterRequests`.
 - [ ] **Step 2:** Run both files. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4:** Run `npm test` and `npm run typecheck`, then build the preview. Expected: PASS, and under 2,097,152 bytes.
@@ -673,7 +698,7 @@ export type MergePage = typeof mergePage;
     - `leave`, `shift` and `denied` whose `data ->> 'employeeId'` is their row's `employee_id`, with `created_at >= coalesce(person_from, '-infinity')`;
     - a deleted row of those kinds whose last live version in `record_history` (the highest `version` with `deleted` false) named that person.
 
-    Its window treats a record about the caller's person (`employeeId`; `requestedBy` for a request) as own.
+    Its window treats a record about the caller's person (`employeeId`; `requestedBy` for a request) as own. Its link rule goes by the person too: a request also comes when its `inspectionId` or `examId` names a checklist or exam about the caller's person, not only one their account sent.
   - **`push_records` re-created.** A member's work on an assigned request is taken only when `assignedTo` is the caller's row's `employee_id`, and an added completion's `completedBy` is too; otherwise `not_yours`.
 
 - [ ] **Step 1: Write the failing tests:**
@@ -683,6 +708,7 @@ export type MergePage = typeof mergePage;
   - `crew read the leave and time about their own person that reached the server after person_from, and nobody else's`
   - `a member receives the deletion of leave that named them`
   - `records about the linked person come whatever their age`
+  - `the request a checklist about the linked person names comes, though another sign-in sent that checklist`
   - `takes work on an assigned request only from the assignee's linked account, completed in their own name`
   - `an unlinked account's work on an assigned request is not_yours`
 - [ ] **Step 2:** Run `node --test people_linked.db.mjs`. Expected: FAIL.
@@ -765,7 +791,7 @@ export type MergePage = typeof mergePage;
 The findings are in `.superpowers/sdd/2026-11-30-records-reach-phones/preflight.md`; every one was accepted.
 
 - **B1.** Answered in Task 9: the seven kinds merge first; `mergeRows` gets the merged requests and the person's own uses; the cursor comes from every row; `caughtUpAt` and `wholeAt` are set only on an empty page; two tests (spec section 4).
-- **I1.** Answered in Task 5a (the builders of the seven files) and Task 6 (the stale cases and `record_rules`).
+- **I1.** Answered in Task 5a (the builders that are not strict) and Task 6 (the stale cases and `record_rules`' "supervisor wins").
 - **I2.** Answered in Task 11: the existing call in `src/services/sync.ts` is changed.
 - **I3.** Answered in Task 12a (`afterRequests` sent after the request changes) and Task 11 (`staleIfRefused`); spec section 5.
 - **I4.** Answered in Task 2 (links kept both ways, `with`, `mine` in both senses, `badOrderOpen`) and Task 5 (requests named by own records); spec sections 1 and 2.
@@ -797,3 +823,15 @@ The findings are in `.superpowers/sdd/2026-11-30-records-reach-phones/preflight.
 - **m19.** Task 12: `checking` is optional.
 - **m20.** Spec "In one page" and section 5: the old-build wording is corrected.
 - **m21.** Spec section 3 (open records are outside the budget by design); Task 19 prints them and checks the rest.
+
+**The re-check after these amendments** (the same file's last section). Every finding was accepted.
+
+- **N1.** Task 3: `L` stands only when `R` holds nothing `L` lacks (no edit or punch of `R`'s missing from `L`); otherwise `R` stands, with the words. New test: a stale correction never erases a real clock-out (spec section 4).
+- **N2.** Task 6: a crew raise is backed by an open Bad Order checklist on the unit (`badOrderOpen`'s rule), not by `seq` order. Two tests (spec section 5).
+- **N3.** Task 12a: `src/store/useStore.ts` is listed. `sortedHere` (`forgetPhone`, `nothingUnsent`), `waitingNow` and `changesToSend` count `afterRequests`. `me` is passed in every `SendHere` literal, the four test files named.
+- **N4.** Task 12a and spec section 5: `afterRequests` goes after the request changes of the same pass are taken, with `staleIfRefused` when a request change of the round was stale.
+- **N5.** Task 5a now runs after Task 3 and before Task 4, and touches only the builders that are not strict (`records.db.mjs`'s `recordOf` and the shift literals in five files), not `record_rules.db.mjs`. Task 5's records use `sampleRecord`, and the Task 2 and Task 3 fixtures are held strict by a test each.
+- **N6.** Task 2: `keep.json` holds no case kept only through a request naming it.
+- **N7.** Task 12: after the four kinds' first empty page, the round calls `readsChanged(2)` and reads on in the same round.
+- **N8.** Task 9: a key leaves `unconfirmed` when `R.rev === S` or `R` is deleted. Task 11 lists the seven kinds' refusals counted as sent in `PushAnswer.unconfirmed`, and Task 12a marks them unconfirmed.
+- **N9.** Task 17: the link rule also follows checklists and exams about the caller's person.
