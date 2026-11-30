@@ -1,5 +1,5 @@
 {
-  "about": "What a phone keeps of the records it receives (trimReceived, src/domain/keep.ts) and what the company's server sends each reader (read_company_records), held together case by case at `now`. The reader is the person `reader`, reading once on a supervisor's phone and once on a crew phone. `mine` means both senses at once: the record's person (employeeId, or requestedBy for a request) is the reader's person, and the reader's own account sent it first. `with` lists records the server holds too, pushed before the case's record; one marked `mine` is the reader's own in both senses. `supervisorKeeps` and `crewKeeps` say whether that reader's phone holds the record after a trim: other people's closed records are kept 70 days on a supervisor's phone and 7 on a crew phone, from the start of the day. A crew phone never reads another person's shift or turned-down punch, nor paid leave before stage D (spec section 1), so for those `crewKeeps` is false. No case is kept only because a kept request names it (the checklist or exam a request was made from), which the server need not send; nor a request kept only because another person's kept exam names it on another line. Those are in keep.test.ts alone. Every record is in the strict shape, ids are unique across the file, and the people, units and areas are made up.",
+  "about": "What a phone keeps of the records it receives (trimReceived, src/domain/keep.ts) and what the company's server sends each reader (read_company_records), held together case by case at `now`. The reader is the person `reader`, reading once on a supervisor's phone and once on a crew phone. `mine` means both senses at once: the record's person (employeeId, or requestedBy for a request) is the reader's person, and the reader's own account sent it first. `with` lists records the server holds too, pushed before the case's record; one marked `mine` is the reader's own in both senses. `supervisorKeeps` and `crewKeeps` say whether that reader's phone holds the case's record after a trim: other people's closed records are kept 70 days on a supervisor's phone and 7 on a crew phone, from the start of the day. A crew phone never reads another person's shift or turned-down punch, nor paid leave before stage D (spec section 1), so for those `crewKeeps` is false. The server sends every record a phone keeps, `with` records too, since the read also sends what a record it sends names, to a fixed point: the request a checklist's or an exam line's mrfId names, the checklist a use names, and the uses that name a checklist (spec section 2). So mrf_lee_100d_nodate, the request an open checklist names, is one the server sends. No case is kept only because a kept request names it (the checklist or exam a request was made from), which the server need not send; that is in keep.test.ts alone. Every record is in the strict shape, ids are unique across the file, and the people, units and areas are made up.",
   "now": 1796061600000,
   "reader": "emp_bo",
   "cases": [
@@ -725,6 +725,86 @@
       "crewKeeps": true
     },
     {
+      "name": "the reader’s own equipment checklist, long past both windows",
+      "kind": "inspection",
+      "record": {
+        "id": "in_bo_200d",
+        "equipmentId": "eq_t14",
+        "category": "haul_truck",
+        "employeeId": "emp_bo",
+        "templateId": "operator_equipment_checklist",
+        "templateVersion": 1,
+        "startedAt": 1778741640000,
+        "submittedAt": 1778742000000,
+        "meter": 1200,
+        "answers": [
+          {
+            "itemId": "tires",
+            "answer": "ok"
+          },
+          {
+            "itemId": "lights",
+            "answer": "ok"
+          },
+          {
+            "itemId": "windows_mirrors",
+            "answer": "ok"
+          }
+        ],
+        "result": "pass"
+      },
+      "mine": true,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "another person’s checklist from long ago, named by a use of the unit that has not ended",
+      "kind": "inspection",
+      "record": {
+        "id": "in_sam_120d_in_use",
+        "equipmentId": "eq_t14",
+        "category": "haul_truck",
+        "employeeId": "emp_sam",
+        "templateId": "operator_equipment_checklist",
+        "templateVersion": 1,
+        "startedAt": 1785653640000,
+        "submittedAt": 1785654000000,
+        "meter": 1200,
+        "answers": [
+          {
+            "itemId": "tires",
+            "answer": "ok"
+          },
+          {
+            "itemId": "lights",
+            "answer": "ok"
+          },
+          {
+            "itemId": "windows_mirrors",
+            "answer": "ok"
+          }
+        ],
+        "result": "pass"
+      },
+      "with": [
+        {
+          "kind": "opLog",
+          "id": "op_sam_120d_in_use",
+          "record": {
+            "id": "op_sam_120d_in_use",
+            "equipmentId": "eq_t14",
+            "employeeId": "emp_sam",
+            "inspectionId": "in_sam_120d_in_use",
+            "startAt": 1785654000000,
+            "startMeter": 1200
+          }
+        }
+      ],
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
       "name": "a request another person made and completed long ago, named by the reader’s own checklist",
       "kind": "mrf",
       "record": {
@@ -905,6 +985,205 @@
             ]
           },
           "mine": true
+        }
+      ],
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "a request completed long ago, named by a fixed line of another person’s exam that has a line still open",
+      "kind": "mrf",
+      "record": {
+        "id": "mrf_avery_100d_line",
+        "number": 1113,
+        "requestedBy": "emp_avery",
+        "createdAt": 1787385600000,
+        "description": "Guard off the belt.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Line two",
+            "note": "Guard off the belt."
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1787385600000,
+            "by": "emp_avery",
+            "status": "open"
+          },
+          {
+            "at": 1787389200000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1787472000000,
+            "by": "emp_lee",
+            "status": "completed",
+            "note": "Guard put back on."
+          }
+        ],
+        "location": "Area A",
+        "examId": "ex_riley_100d_two",
+        "findingKey": "row:row-2",
+        "assignedTo": "emp_lee",
+        "completedAt": 1787472000000,
+        "timeSpent": 50,
+        "completedBy": "emp_lee",
+        "remarks": "Guard put back on."
+      },
+      "with": [
+        {
+          "kind": "exam",
+          "id": "ex_riley_100d_two",
+          "record": {
+            "id": "ex_riley_100d_two",
+            "sheetId": "area-a",
+            "area": "Area A",
+            "employeeId": "emp_riley",
+            "shift": "day",
+            "startedAt": 1787377200000,
+            "submittedAt": 1787378400000,
+            "rows": [
+              {
+                "id": "row-1",
+                "label": "Line one",
+                "guarding": "bo",
+                "electrical": "ok",
+                "access": "ok",
+                "note": "Guard off the belt."
+              },
+              {
+                "id": "row-2",
+                "label": "Line two",
+                "guarding": "bo",
+                "electrical": "ok",
+                "access": "ok",
+                "note": "Guard off the belt.",
+                "fixed": {
+                  "at": 1787472000000,
+                  "by": "emp_lee",
+                  "note": "Guard put back on."
+                },
+                "mrfId": "mrf_avery_100d_line"
+              }
+            ],
+            "conditions": [
+              {
+                "id": "ground",
+                "answer": "ok"
+              },
+              {
+                "id": "berms",
+                "answer": "ok"
+              },
+              {
+                "id": "walkways",
+                "answer": "ok"
+              }
+            ]
+          }
+        }
+      ],
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "a request completed long ago, named by a checklist that a use not ended names",
+      "kind": "mrf",
+      "record": {
+        "id": "mrf_ana_120d_ran",
+        "number": 1114,
+        "requestedBy": "emp_ana",
+        "createdAt": 1785657600000,
+        "equipmentId": "eq_t14",
+        "description": "Left headlight out.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Lights",
+            "note": "Left headlight out."
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1785657600000,
+            "by": "emp_ana",
+            "status": "open"
+          },
+          {
+            "at": 1785661200000,
+            "by": "emp_ana",
+            "status": "open",
+            "assignedTo": "emp_ana"
+          },
+          {
+            "at": 1786525200000,
+            "by": "emp_ana",
+            "status": "completed",
+            "note": "Headlight replaced."
+          }
+        ],
+        "inspectionId": "in_lee_120d_ran",
+        "assignedTo": "emp_ana",
+        "completedAt": 1786525200000,
+        "timeSpent": 50,
+        "completedBy": "emp_ana",
+        "remarks": "Headlight replaced."
+      },
+      "with": [
+        {
+          "kind": "inspection",
+          "id": "in_lee_120d_ran",
+          "record": {
+            "id": "in_lee_120d_ran",
+            "equipmentId": "eq_t14",
+            "category": "haul_truck",
+            "employeeId": "emp_lee",
+            "templateId": "operator_equipment_checklist",
+            "templateVersion": 1,
+            "startedAt": 1785653640000,
+            "submittedAt": 1785654000000,
+            "meter": 1200,
+            "answers": [
+              {
+                "itemId": "tires",
+                "answer": "ok"
+              },
+              {
+                "itemId": "lights",
+                "answer": "bo",
+                "note": "Left headlight out."
+              },
+              {
+                "itemId": "windows_mirrors",
+                "answer": "ok"
+              }
+            ],
+            "result": "defect",
+            "mrfId": "mrf_ana_120d_ran",
+            "decision": "operate"
+          }
+        },
+        {
+          "kind": "opLog",
+          "id": "op_lee_120d_ran",
+          "record": {
+            "id": "op_lee_120d_ran",
+            "equipmentId": "eq_t14",
+            "employeeId": "emp_lee",
+            "inspectionId": "in_lee_120d_ran",
+            "startAt": 1785654120000,
+            "startMeter": 1200
+          }
         }
       ],
       "mine": false,
@@ -1310,6 +1589,58 @@
         "parkedSafely": true
       },
       "mine": true,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "another person’s ended use from long ago, made under a checklist with a Bad Order sent on no request",
+      "kind": "opLog",
+      "record": {
+        "id": "op_sam_100d_ran",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "inspectionId": "in_sam_100d_ran",
+        "startAt": 1787382120000,
+        "startMeter": 1200,
+        "endAt": 1787410920000,
+        "endMeter": 1208,
+        "parkedSafely": true
+      },
+      "with": [
+        {
+          "kind": "inspection",
+          "id": "in_sam_100d_ran",
+          "record": {
+            "id": "in_sam_100d_ran",
+            "equipmentId": "eq_t14",
+            "category": "haul_truck",
+            "employeeId": "emp_sam",
+            "templateId": "operator_equipment_checklist",
+            "templateVersion": 1,
+            "startedAt": 1787381640000,
+            "submittedAt": 1787382000000,
+            "meter": 1200,
+            "answers": [
+              {
+                "itemId": "tires",
+                "answer": "ok"
+              },
+              {
+                "itemId": "lights",
+                "answer": "bo",
+                "note": "Left headlight out."
+              },
+              {
+                "itemId": "windows_mirrors",
+                "answer": "ok"
+              }
+            ],
+            "result": "defect",
+            "decision": "operate"
+          }
+        }
+      ],
+      "mine": false,
       "supervisorKeeps": true,
       "crewKeeps": true
     },

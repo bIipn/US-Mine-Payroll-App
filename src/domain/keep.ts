@@ -2,7 +2,7 @@ import { rowAnswer } from './areaExam';
 import { badOrderOpen } from './openItems';
 import { revOf, type Synced } from './sync';
 import type { AreaExam, DeniedPunch, Inspection, LeaveEntry, Mrf, OperatingLog, Role, Shift } from './types';
-import { DAY, startOfDay } from '../util/format';
+import { addDays, startOfDay } from '../util/format';
 
 /**
  * What a phone keeps of the records it receives from its company
@@ -14,6 +14,9 @@ import { DAY, startOfDay } from '../util/format';
  * checklist or exam keeps the request its mrfId (or a line's) names, and a kept
  * request keeps the checklist or exam it was made from, so a person's own
  * checklist never outlives the request that corrected it and reads open again.
+ * A kept use of a unit keeps the checklist it was made under, and a kept
+ * checklist the uses made under it: the day's equipment card joins the two
+ * (src/domain/checklistCard.ts), so they stay or go together.
  *
  * Kept for a window: other people's closed records from the start of the day 70
  * days back on a supervisor's phone and 7 on any other, newest first under a
@@ -39,13 +42,14 @@ export const KEEP_DAYS = { supervisor: 70, crew: 7 } as const;
 export const KEEP_BYTES = { phone: 8_388_608, web: 1_572_864 } as const;
 
 /**
- * Where the window starts: the start of today, 70 days back on a supervisor's
- * phone and 7 on any other. Counted in days of 24 hours, so across a change to or
- * from daylight saving time it is an hour off midnight; the server's read is
- * given the same number.
+ * Where the window starts: the start of the day 70 days back by the calendar on a
+ * supervisor's phone, and 7 on any other, so a change to or from daylight saving
+ * time between them moves nothing. Where today began at 1 AM because the clocks
+ * went forward at midnight, that day is still begun at its own midnight. The
+ * server's read is given the same number.
  */
 export function keepFrom(now: number, role: Role | 'none' | null): number {
-  return startOfDay(now) - (role === 'supervisor' ? KEEP_DAYS.supervisor : KEEP_DAYS.crew) * DAY;
+  return startOfDay(addDays(startOfDay(now), -(role === 'supervisor' ? KEEP_DAYS.supervisor : KEEP_DAYS.crew)));
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
@@ -164,7 +168,11 @@ interface Item {
 }
 type Dated = Item & { time: number };
 
-/** The keys of what a record names: a checklist or an exam line, the request it was sent on; a request, the checklist or exam it was made from. */
+/**
+ * The keys of what a record names: a checklist or an exam line, the request it
+ * was sent on; a request, the checklist or exam it was made from; a use of a
+ * unit, the checklist it was made under.
+ */
 function namedBy(item: Item): string[] {
   switch (item.kind) {
     case 'inspection': {
@@ -179,19 +187,45 @@ function namedBy(item: Item): string[] {
       const { inspectionId, examId } = item.record as Mrf;
       return [...(inspectionId ? [`inspection:${inspectionId}`] : []), ...(examId ? [`exam:${examId}`] : [])];
     }
+    case 'opLog': {
+      const { inspectionId } = item.record as OperatingLog;
+      return inspectionId ? [`inspection:${inspectionId}`] : [];
+    }
     default:
       return [];
   }
 }
 
-/** Adds to `kept` what the records under `from` name, and what those name in turn, to a fixed point. */
-function keepNamed(kept: Set<string>, from: Iterable<string>, items: ReadonlyMap<string, Item>): void {
+/** For each record on the phone, the keys of the records kept with it. */
+type Links = ReadonlyMap<string, readonly string[]>;
+
+/**
+ * What each record keeps with it: what it names, and for a checklist the uses
+ * made under it too, which name the checklist though it does not name them.
+ */
+function linksOf(items: ReadonlyMap<string, Item>): Links {
+  const links = new Map<string, string[]>();
+  const link = (from: string, to: string) => {
+    if (!items.has(from) || !items.has(to)) return;
+    const list = links.get(from);
+    if (list) list.push(to);
+    else links.set(from, [to]);
+  };
+  for (const item of items.values()) {
+    for (const key of namedBy(item)) {
+      link(item.key, key);
+      if (item.kind === 'opLog') link(key, item.key);
+    }
+  }
+  return links;
+}
+
+/** Adds to `kept` what the records under `from` keep with them, and what those keep in turn, to a fixed point. */
+function keepNamed(kept: Set<string>, from: Iterable<string>, links: Links): void {
   const queue = [...from];
   while (queue.length) {
-    const item = items.get(queue.pop()!);
-    if (!item) continue;
-    for (const key of namedBy(item)) {
-      if (kept.has(key) || !items.has(key)) continue;
+    for (const key of links.get(queue.pop()!) ?? []) {
+      if (kept.has(key)) continue;
       kept.add(key);
       queue.push(key);
     }
@@ -211,10 +245,10 @@ function sizeOf(record: object): number {
 
 /**
  * The time of the newest record the budget lets go, or null when they all fit.
- * Newest first, each counts once; one a record kept before it names is kept with
- * that record and not counted.
+ * Newest first, each counts once; one kept with a record kept before it is not
+ * counted.
  */
-function budgetCut(newestFirst: readonly Dated[], kept: ReadonlySet<string>, items: ReadonlyMap<string, Item>, budget: number): number | null {
+function budgetCut(newestFirst: readonly Dated[], kept: ReadonlySet<string>, links: Links, budget: number): number | null {
   const counted = new Set(kept);
   let used = 0;
   for (const item of newestFirst) {
@@ -222,7 +256,7 @@ function budgetCut(newestFirst: readonly Dated[], kept: ReadonlySet<string>, ite
     used += sizeOf(item.record);
     if (used > budget) return item.time;
     counted.add(item.key);
-    keepNamed(counted, [item.key], items);
+    keepNamed(counted, [item.key], links);
   }
   return null;
 }
@@ -231,11 +265,12 @@ function budgetCut(newestFirst: readonly Dated[], kept: ReadonlySet<string>, ite
  * Takes off the phone the records of other people that its window and budget let
  * go, with their synced and sent entries, so nothing is sent for them. Never one
  * that waits to be sent, is held or unconfirmed, is the person's own or is open,
- * nor one a kept record names; and nothing at all while the phone's person is not
- * known. Of other people's closed records inside the window, the oldest go first
- * while they take more than the budget, one moment at a time: records of the same
- * time stay or go together, so the phone holds every one from `keptFrom` on. Open,
- * named, held and unconfirmed records are never in the budget.
+ * nor one kept with a kept record (see linksOf); and nothing at all while the
+ * phone's person is not known. Of other people's closed records inside the
+ * window, the oldest go first while they take more than the budget, one moment at
+ * a time: records of the same time stay or go together, so the phone holds every
+ * one from `keptFrom` on. Open, linked, held and unconfirmed records are never in
+ * the budget.
  */
 export function trimReceived(state: KeepState, ctx: KeepContext): KeepPatch {
   const from = keepFrom(ctx.now, ctx.role);
@@ -260,7 +295,7 @@ export function trimReceived(state: KeepState, ctx: KeepContext): KeepPatch {
   add('exam', state.exams);
   add('mrf', state.mrfs);
 
-  // Kept whatever the window, and what they name: the rest are other people's closed records in step with the company.
+  // Kept whatever the window, with what they keep with them: the rest are other people's closed records in step with the company.
   const kept = new Set<string>();
   const others: Dated[] = [];
   for (const item of items.values()) {
@@ -278,18 +313,19 @@ export function trimReceived(state: KeepState, ctx: KeepContext): KeepPatch {
     if (always) kept.add(key);
     else others.push(item as Dated);
   }
-  keepNamed(kept, [...kept], items);
+  const links = linksOf(items);
+  keepNamed(kept, [...kept], links);
 
-  // Inside the window, newest first, under the budget; then what those name. Every one newer than the cut is
-  // kept, counted or named, so the phone holds all of them from the oldest on.
+  // Inside the window, newest first, under the budget; then what those keep with them. Every one newer than the
+  // cut is kept, counted or linked, so the phone holds all of them from the oldest on.
   const inside = others.filter((o) => o.time >= from).sort((a, b) => b.time - a.time);
-  const cut = budgetCut(inside, kept, items, ctx.budgetBytes);
+  const cut = budgetCut(inside, kept, links, ctx.budgetBytes);
   const newer = cut === null ? inside : inside.filter((o) => o.time > cut);
   for (const o of newer) kept.add(o.key);
   keepNamed(
     kept,
     newer.map((o) => o.key),
-    items,
+    links,
   );
   const keptFrom = cut === null ? from : newer.length ? newer[newer.length - 1].time : cut + 1;
 

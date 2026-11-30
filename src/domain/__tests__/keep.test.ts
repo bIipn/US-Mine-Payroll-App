@@ -1,4 +1,5 @@
 import fixture from './fixtures/keep.json';
+import { cardsBetween } from '../checklistCard';
 import { SAMPLE_COMPANY } from '../company';
 import {
   KEEP_BYTES,
@@ -82,11 +83,12 @@ function checklist(id: string, employeeId: string, submittedAt: number, { bo = f
   };
 }
 
-const use = (id: string, employeeId: string, startAt: number, ended = true): OperatingLog => ({
+/** A use of a unit, made under the checklist `inspectionId` names. */
+const use = (id: string, employeeId: string, startAt: number, ended = true, inspectionId = `in_for_${id}`): OperatingLog => ({
   id,
   equipmentId: 'eq_l7',
   employeeId,
-  inspectionId: `in_for_${id}`,
+  inspectionId,
   startAt,
   startMeter: 3400,
   ...(ended ? { endAt: startAt + 8 * HOUR, endMeter: 3408, parkedSafely: true } : null),
@@ -199,10 +201,23 @@ describe('the keep window', () => {
   it('keepFrom gives 70 days on a supervisor’s phone and 7 on any other, from the start of the day', () => {
     expect(KEEP_DAYS).toEqual({ supervisor: 70, crew: 7 });
     expect(KEEP_BYTES).toEqual({ phone: 8_388_608, web: 1_572_864 });
-    const midnight = new Date(2026, 10, 30).getTime();
+    // Whatever the time of day: midnight on Sep 21 for a supervisor's phone, and on Nov 23 for any other.
     for (const now of [new Date(2026, 10, 30, 0, 0, 1).getTime(), NOW, new Date(2026, 10, 30, 23, 59, 59).getTime()]) {
-      expect(keepFrom(now, 'supervisor')).toBe(midnight - 70 * DAY);
-      for (const role of ['employee', 'none', null] as const) expect(keepFrom(now, role)).toBe(midnight - 7 * DAY);
+      expect(keepFrom(now, 'supervisor')).toBe(new Date(2026, 8, 21).getTime());
+      for (const role of ['employee', 'none', null] as const) expect(keepFrom(now, role)).toBe(new Date(2026, 10, 23).getTime());
+    }
+    // By the calendar, every day of a year: a change to or from daylight saving time in between moves nothing.
+    const dateOf = (ms: number) => {
+      const d = new Date(ms);
+      return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+    };
+    for (let day = 0; day < 366; day++) {
+      const now = new Date(2026, 0, 1 + day, 9, 30).getTime();
+      for (const [role, days] of [['supervisor', 70], ['employee', 7]] as const) {
+        const from = keepFrom(now, role);
+        expect(startOfDay(from)).toBe(from);
+        expect((dateOf(now) - dateOf(from)) / DAY).toBe(days);
+      }
     }
   });
 
@@ -418,6 +433,101 @@ describe('trimReceived', () => {
     }
   });
 
+  it('keeps the checklist a kept use was made under, and the uses made under a kept checklist, so the day’s card stays whole', () => {
+    // A use not ended, under Sam's checklist from long ago that passed.
+    const passed = checklist('in_sam_passed', SAM, ago(100));
+    const stillOn = use('op_sam_on', SAM, ago(100, 1), false, 'in_sam_passed');
+    // Avery ran the unit after a Bad Order sent on no request: the checklist is open, and its use ended long ago.
+    const badOrder: Inspection = { ...checklist('in_avery_bo', AVERY, ago(100), { bo: true }), decision: 'operate' };
+    const ranOn = use('op_avery_ran', AVERY, ago(100, 1), true, 'in_avery_bo');
+    // To a fixed point: a use not ended, under Lee's old checklist whose Bad Order went on a request completed long ago.
+    const leeChecklist = checklist('in_lee_fixed', LEE, ago(90), { bo: true, mrfId: 'mrf_lee_fixed' });
+    const leeRequest = completed(request('mrf_lee_fixed', LEE, ago(90, 1), { inspectionId: 'in_lee_fixed' }), ago(89));
+    const leeOn = use('op_lee_on', LEE, ago(90, 2), false, 'in_lee_fixed');
+    // Kept by nothing: both go.
+    const oldChecklist = checklist('in_sam_old', SAM, ago(100));
+    const oldUse = use('op_sam_old', SAM, ago(100, 1), true, 'in_sam_old');
+    const state = phone([
+      ['inspection', passed],
+      ['opLog', stillOn],
+      ['inspection', badOrder],
+      ['opLog', ranOn],
+      ['inspection', leeChecklist],
+      ['mrf', leeRequest],
+      ['opLog', leeOn],
+      ['inspection', oldChecklist],
+      ['opLog', oldUse],
+    ]);
+
+    for (const role of ['supervisor', 'employee'] as const) {
+      const patch = trimReceived(state, on(role));
+      expect(ids(patch, 'inspection').sort()).toEqual(['in_avery_bo', 'in_lee_fixed', 'in_sam_passed']);
+      expect(ids(patch, 'opLog').sort()).toEqual(['op_avery_ran', 'op_lee_on', 'op_sam_on']);
+      expect(ids(patch, 'mrf')).toEqual(['mrf_lee_fixed']);
+      expect(patch.trimmed).toBe(2);
+      // Each kept checklist keeps its column on the day's card, with what its use put there.
+      const cards = cardsBetween({ inspections: patch.inspections, opLogs: patch.opLogs, equipment: [] }, ago(101), NOW);
+      const column = (id: string) => cards.flatMap((card) => card.columns).find((c) => c.inspection.id === id);
+      expect(column('in_avery_bo')?.hoursEnd).toBe(ranOn.endMeter);
+      expect(column('in_sam_passed')?.inUse).toBe(true);
+      expect(column('in_lee_fixed')?.inUse).toBe(true);
+      expect(column('in_sam_old')).toBeUndefined();
+    }
+  });
+
+  it('keeps the request a held or waiting record names', () => {
+    // Sam's old checklist, held by the company, names a request completed long ago.
+    const held = checklist('in_sam_held', SAM, ago(100), { bo: true, mrfId: 'mrf_for_held' });
+    const forHeld = completed(request('mrf_for_held', ANA, ago(100, 1), { inspectionId: 'in_sam_held' }), ago(99));
+    // Riley's old exam got its date fixed here, not yet sent; its line names a request completed long ago.
+    const fixedHere = exam('ex_riley_fixed_here', RILEY, ago(100), { rows: [boRow('row-1', { mrfId: 'mrf_for_waiting', fixed: { at: ago(99), by: LEE, note: 'Fixed.' } })] });
+    const forWaiting = completed(request('mrf_for_waiting', RILEY, ago(100, 1), { examId: 'ex_riley_fixed_here', findingKey: 'row:row-1' }), ago(99));
+    // Avery's old checklist, unconfirmed, names one too.
+    const unconfirmed = checklist('in_avery_unconfirmed', AVERY, ago(100), { bo: true, mrfId: 'mrf_for_unconfirmed' });
+    const forUnconfirmed = completed(request('mrf_for_unconfirmed', AVERY, ago(100, 1), { inspectionId: 'in_avery_unconfirmed' }), ago(99));
+    // Named by nothing kept: it goes.
+    const loose = completed(request('mrf_loose', SAM, ago(100)), ago(99));
+    const state = phone(
+      [
+        ['inspection', held],
+        ['mrf', forHeld],
+        ['exam', fixedHere],
+        ['mrf', forWaiting],
+        ['inspection', unconfirmed],
+        ['mrf', forUnconfirmed],
+        ['mrf', loose],
+      ],
+      { held: { 'inspection:in_sam_held': { rev: revOf(held) } }, unconfirmed: { 'inspection:in_avery_unconfirmed': true } },
+    );
+    // The company last had the exam with the line open.
+    state.synced['exam:ex_riley_fixed_here'] = revOf({ ...fixedHere, rows: [boRow('row-1', { mrfId: 'mrf_for_waiting' })] });
+
+    for (const role of ['supervisor', 'employee'] as const) {
+      const patch = trimReceived(state, on(role, { budgetBytes: 0 }));
+      expect(ids(patch, 'mrf').sort()).toEqual(['mrf_for_held', 'mrf_for_unconfirmed', 'mrf_for_waiting']);
+      expect(ids(patch, 'inspection').sort()).toEqual(['in_avery_unconfirmed', 'in_sam_held']);
+      expect(ids(patch, 'exam')).toEqual(['ex_riley_fixed_here']);
+      expect(patch.trimmed).toBe(1);
+    }
+  });
+
+  it('leaves alone a synced entry whose record is no longer on the phone, so the deletion waiting to be sent still goes', () => {
+    // Paid leave a supervisor took off here: its record is gone, its version stays until the deletion is sent.
+    const takenOff = leave('lv_sam_taken_off', SAM, ago(100));
+    const old = shift('sh_sam_old', SAM, ago(100));
+    const state = phone([['shift', old]], { sent: { 'leave:lv_sam_taken_off': DELETED } });
+    state.synced['leave:lv_sam_taken_off'] = revOf(takenOff);
+
+    for (const role of ['supervisor', 'employee'] as const) {
+      const patch = trimReceived(state, on(role));
+      expect(patch.trimmed).toBe(1);
+      expect(patch.synced['leave:lv_sam_taken_off']).toBe(revOf(takenOff));
+      expect(patch.sent['leave:lv_sam_taken_off']).toBe(DELETED);
+      const deletion = toSend(patch, patch.synced).filter((c) => c.key === 'leave:lv_sam_taken_off');
+      expect(deletion.map((c) => [c.rev, c.base])).toEqual([[DELETED, revOf(takenOff)]]);
+    }
+  });
+
   it('keeps a shift with no clock-out whatever its age', () => {
     const left = shift('sh_avery_open', AVERY, ago(400), false);
     const closed = shift('sh_avery_closed', AVERY, ago(400));
@@ -548,6 +658,48 @@ const recordsOf = (c: KeepCase): FixtureRecord[] => [...(c.with ?? []), { kind: 
 const receives = (role: Role, kind: TimedKind, mine: boolean) =>
   role === 'supervisor' || kind === 'inspection' || kind === 'opLog' || kind === 'exam' || kind === 'mrf' || (mine && (kind === 'shift' || kind === 'denied'));
 
+/** Whether record `from` names record `to` in a way the server's read follows: an mrfId, or a use's checklist, either way. */
+function readFollows(from: FixtureRecord, to: FixtureRecord): boolean {
+  if (to.kind === 'mrf' && from.kind === 'inspection') return (from.record as Partial<Inspection>).mrfId === to.id;
+  if (to.kind === 'mrf' && from.kind === 'exam') {
+    const exam = from.record as unknown as AreaExam;
+    return [...exam.rows, ...exam.conditions].some((line) => line.mrfId === to.id);
+  }
+  if (to.kind === 'inspection' && from.kind === 'opLog') return (from.record as Partial<OperatingLog>).inspectionId === to.id;
+  if (to.kind === 'opLog' && from.kind === 'inspection') return (to.record as Partial<OperatingLog>).inspectionId === from.id;
+  return false;
+}
+
+/**
+ * The keys read_company_records sends a reader of a case's records (spec section 2). Of what the reader may read:
+ * a record its account sent first, one open, one at or after the reader's window, a request the reader's own
+ * checklist or exam was made from; and, to a fixed point, what a record it sends names: the request a
+ * checklist's or an exam line's mrfId names, the checklist a use names, and the uses that name a checklist.
+ */
+function serverSends(records: readonly FixtureRecord[], role: Role, now: number): Set<string> {
+  const since = keepFrom(now, role);
+  const mrfs = records.filter((r) => r.kind === 'mrf').map((r) => r.record as unknown as Mrf);
+  const mine = (kind: TimedKind, id: unknown) => records.some((r) => r.mine && r.kind === kind && r.id === id);
+  const readable = records.filter((r) => receives(role, r.kind, !!r.mine));
+  const key = (r: FixtureRecord) => `${r.kind}:${r.id}`;
+  const sent = new Set<string>();
+  for (const r of readable) {
+    const time = recordTime(r.kind, r.record);
+    const asked = r.record as Partial<Mrf>;
+    const fromMine = r.kind === 'mrf' && (mine('inspection', asked.inspectionId) || mine('exam', asked.examId));
+    if (r.mine || stillOpen(r.kind, r.record, mrfs) || time === null || time >= since || fromMine) sent.add(key(r));
+  }
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const to of readable) {
+      if (sent.has(key(to)) || !readable.some((from) => sent.has(key(from)) && readFollows(from, to))) continue;
+      sent.add(key(to));
+      grew = true;
+    }
+  }
+  return sent;
+}
+
 describe('the keep fixture', () => {
   it('every fixture case is kept or let go as it says', () => {
     for (const c of FIXTURE.cases) {
@@ -563,21 +715,19 @@ describe('the keep fixture', () => {
     }
   });
 
-  it('every fixture case is one the server’s read gives to exactly the readers that keep it', () => {
-    // read_company_records (spec section 2): a record comes when its reader's account sent it first, when it is open,
-    // when its time is at or after the reader's window, or when it is a request the reader's own checklist or exam names.
+  it('every fixture case is one the server’s read gives to exactly the readers that keep it, with every record of it a phone keeps', () => {
     for (const c of FIXTURE.cases) {
-      const mrfs = recordsOf(c)
-        .filter((r) => r.kind === 'mrf')
-        .map((r) => r.record as unknown as Mrf);
-      const time = recordTime(c.kind, c.record);
-      const asked = c.record as Partial<Mrf>;
-      const namesMine = c.kind === 'mrf' && (c.with ?? []).some((w) => w.mine && (w.id === asked.inspectionId || w.id === asked.examId));
       for (const [role, says] of READERS) {
-        const sends =
-          receives(role, c.kind, c.mine) &&
-          (c.mine || stillOpen(c.kind, c.record, mrfs) || time === null || time >= keepFrom(FIXTURE.now, role) || namesMine);
-        expect({ case: c.name, role, sends }).toEqual({ case: c.name, role, sends: c[says] });
+        const sent = serverSends(recordsOf(c), role, FIXTURE.now);
+        expect({ case: c.name, role, sends: sent.has(`${c.kind}:${c.record.id}`) }).toEqual({ case: c.name, role, sends: c[says] });
+        // The server sends every record a phone keeps, the records it holds with the case's own among them.
+        const held = recordsOf(c)
+          .filter((r) => receives(role, r.kind, !!r.mine))
+          .map((r): Held => [r.kind, r.record]);
+        const patch = trimReceived(phone(held), { now: FIXTURE.now, me: FIXTURE.reader, role, budgetBytes: KEEP_BYTES.phone });
+        for (const r of c.with ?? []) {
+          if (keeps(patch, [r.kind, r.record])) expect({ case: c.name, role, id: r.id, sent: sent.has(`${r.kind}:${r.id}`) }).toEqual({ case: c.name, role, id: r.id, sent: true });
+        }
       }
     }
   });
