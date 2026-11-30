@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
-import { join, newMember, secondSupervisor, startCompany, startDatabase } from './harness.mjs';
+import { join, newMember, sampleRecord, secondSupervisor, startCompany, startDatabase } from './harness.mjs';
 import { adminDeletes, b64, ENV, json, NOW, PUBLISHABLE_KEY as PUBLISHABLE, SECRET_KEY, serveFunction, SUPABASE_URL as URL_ } from './stand-ins.mjs';
 
 const FUNCTION = new URL('../functions/delete-account/', import.meta.url);
@@ -250,7 +250,7 @@ describe('deleting', () => {
     const { ask, auth } = handler();
     const company = await startCompany(db, { roster: [{ first: 'Riley J', last: 'Quinn' }] });
     const riley = await newMember(db, company, 'Riley', 'Quinn');
-    const record = { id: 'sh-1', employeeId: 'emp-1', clockIn: 1763300000000, clockOut: null, edits: [] };
+    const record = sampleRecord('shift', 'sh-1', { employeeId: 'emp-1', clockOut: undefined });
     await db.as(riley).call('push_records', { company_id: company.id, changes: JSON.stringify([{ key: 'shift:sh-1', kind: 'shift', id: 'sh-1', rev: revOf(record), record }]) });
     const token = auth.tokenFor(riley);
 

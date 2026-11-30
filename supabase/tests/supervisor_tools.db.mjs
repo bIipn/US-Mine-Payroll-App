@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
-import { addToRoster, join, newMember, nobody, rosterRow, secondSupervisor, startCompany, startDatabase } from './harness.mjs';
+import { addToRoster, join, newMember, nobody, rosterRow, sampleRecord, secondSupervisor, startCompany, startDatabase } from './harness.mjs';
 import { adminDeletes, b64, ENV, json, PUBLISHABLE_KEY as PUBLISHABLE, SECRET_KEY, serveFunction, SUPABASE_URL } from './stand-ins.mjs';
 
 const FUNCTION = new URL('../functions/supervisor-tools/', import.meta.url);
@@ -739,7 +739,7 @@ describe('delete_crew_sign_in', () => {
     const company = await startCompany(db, { roster: [{ first: 'Riley J', last: 'Quinn' }] });
     const rowId = company.rows['Riley J Quinn'];
     const riley = await crewMember(company, 'Riley', 'Quinn');
-    const shift = { id: 'sh-1', employeeId: 'emp-1', clockIn: 1763300000000, clockOut: null, edits: [] };
+    const shift = sampleRecord('shift', 'sh-1', { employeeId: 'emp-1', clockOut: undefined });
     await db.as(riley).call('push_records', { company_id: company.id, changes: JSON.stringify([{ key: 'shift:sh-1', kind: 'shift', id: 'sh-1', rev: revOf(shift), record: shift }]) });
     const phone = auth.tokenFor(riley);
 

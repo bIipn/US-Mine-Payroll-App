@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
-import { addToRoster, join, newMember, NOT_FOUND, refused, startCompany, startDatabase } from './harness.mjs';
+import { addToRoster, join, newMember, NOT_FOUND, refused, sampleRecord, startCompany, startDatabase } from './harness.mjs';
 import { adminDeletes, b64, crewLoginPassword, ENV, json, NOW, PUBLISHABLE_KEY as PUBLISHABLE, SECRET_KEY, serveFunction, SUPABASE_URL } from './stand-ins.mjs';
 
 const FUNCTION = new URL('../functions/crew-auth/', import.meta.url);
@@ -554,7 +554,7 @@ describe('sign_in', () => {
     const kit = (await send(signUp(company.code, 'Kit', 'Marlow'))).body.session.user_id;
     // A unit a supervisor sent and a shift the crew member sent, theirs to read while on the roster.
     const unit = { id: 'eq-1', unit: 'T-14', category: 'haul_truck', make: 'Made-up', model: 'HX 40', status: 'ready', meter: 1200, meterUnit: 'hrs' };
-    const shift = { id: 'sh-1', employeeId: 'emp-1', clockIn: 1763300000000, clockOut: null, edits: [] };
+    const shift = sampleRecord('shift', 'sh-1', { employeeId: 'emp-1', clockOut: undefined });
     await db.as(company.owner).call('push_records', { company_id: company.id, changes: JSON.stringify([{ key: 'equipment:eq-1', kind: 'equipment', id: 'eq-1', rev: revOf(unit), record: unit }]) });
     await db.as(kit).call('push_records', { company_id: company.id, changes: JSON.stringify([{ key: 'shift:sh-1', kind: 'shift', id: 'sh-1', rev: revOf(shift), record: shift }]) });
     const table = (account) => db.as(account).rows('select kind, id from public.records where company_id = $1 order by kind', [company.id]);

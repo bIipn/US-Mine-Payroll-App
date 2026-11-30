@@ -13,11 +13,31 @@
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { SUPABASE_STUB } from './supabase-stub.mjs';
 
 export const MIGRATIONS = new URL('../migrations/', import.meta.url);
+
+const FIXTURE = new URL('../../src/domain/__tests__/fixtures/records.json', import.meta.url);
+let fixture;
+
+/**
+ * A record of one of the seven kinds (shift, denied, leave, inspection, opLog, exam, mrf) in the
+ * shape the app writes it: a copy of the first good case of that kind in the app's own fixture
+ * (src/domain/__tests__/fixtures/records.json), with `id` as its id and `patch` assigned over it.
+ * A patch value of undefined takes the field off, as JSON would, so an open shift or an unassigned
+ * request is `{ clockOut: undefined }` or `{ assignedTo: undefined }`. Every call makes a new copy.
+ */
+export function sampleRecord(kind, id, patch = {}) {
+  fixture ??= JSON.parse(readFileSync(FIXTURE, 'utf8'));
+  const found = fixture.good.find((c) => c.kind === kind);
+  if (!found) throw new Error(`records.json has no good case of kind "${kind}"; it has ${[...new Set(fixture.good.map((c) => c.kind))].join(', ')}`);
+  const record = Object.assign(structuredClone(found.data), patch, { id });
+  for (const [field, value] of Object.entries(patch)) if (value === undefined) delete record[field];
+  return record;
+}
 
 /** Migration file names, in the order they are applied. */
 export async function migrationFiles() {

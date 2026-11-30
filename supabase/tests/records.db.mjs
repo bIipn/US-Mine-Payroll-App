@@ -25,6 +25,7 @@ import {
   NOT_FOUND,
   NOT_SIGNED_IN,
   refused,
+  sampleRecord,
   secondSupervisor,
   startCompany,
   startDatabase,
@@ -92,13 +93,23 @@ function recordOf(kind, id, extra = {}) {
     employee: { id, firstName: 'Lee', lastName: 'Park', role: 'employee', active: true },
     equipment: { id, unit: 'T-14', category: 'haul_truck', make: 'Made-up', model: 'HX 40', status: 'ready', meter: 1200, meterUnit: 'hrs' },
     areaSheet: { id, title: 'Wash plant', rows: [{ id: 'r1', label: 'Walkways' }, { id: 'r2', label: 'Guards' }], active: true },
-    shift: { id, employeeId: 'emp-1', clockIn: 1763300000000, clockOut: null, edits: [] },
-    denied: { id, employeeId: 'emp-1', at: 1763300000000, reason: 'outside the boundary' },
-    leave: { id, employeeId: 'emp-1', day: '2026-11-11', kind: 'holiday', hours: 800 },
-    inspection: { id, equipmentId: 'eq-1', answers: { 1: 'ok' }, signedAt: 1763300000000 },
-    opLog: { id, equipmentId: 'eq-1', hoursStart: 1200, hoursEnd: 1208 },
-    exam: { id, sheetId: 'sheet-1', shift: 'day', rows: [{ line: 'Walkways', answer: 'ok' }] },
-    mrf: { id, number: 1001, problem: 'Loose guard', status: 'open' },
+    // The seven kinds the phones write, as the app writes them (sampleRecord): a shift still open and a
+    // request still open and with nobody assigned, which is what most tests need.
+    shift: sampleRecord('shift', id, { clockOut: undefined }),
+    denied: sampleRecord('denied', id),
+    leave: sampleRecord('leave', id),
+    inspection: sampleRecord('inspection', id),
+    opLog: sampleRecord('opLog', id),
+    exam: sampleRecord('exam', id),
+    mrf: sampleRecord('mrf', id, {
+      status: 'open',
+      assignedTo: undefined,
+      completedAt: undefined,
+      timeSpent: undefined,
+      completedBy: undefined,
+      remarks: undefined,
+      history: [{ at: 1795001500000, by: 'emp_sam', status: 'open' }],
+    }),
   };
   const record = { ...shapes[kind], ...extra };
   if (kind === 'settings') delete record.id;
@@ -195,7 +206,7 @@ describe('sending records', () => {
   it('a new version is written over the old one, and both stay in the history', async () => {
     const id = newId('mrf');
     const v1 = recordOf('mrf', id);
-    const v2 = recordOf('mrf', id, { status: 'assigned', assignedTo: 'emp-2' });
+    const v2 = recordOf('mrf', id, { status: 'in_progress', assignedTo: 'emp-2' });
     const c1 = change('mrf', id, v1);
     const c2 = change('mrf', id, v2, c1.rev);
     await push(supervisorA, a.id, [c1]);
@@ -234,7 +245,7 @@ describe('who may send records', () => {
     assert.ok((await keysReadBy(account)).includes(`shift:${id}`));
 
     await db.as(supervisorA).query('update public.roster set active = false where id = $1', [a.rows['Bo Lark']]);
-    const later = change('shift', id, recordOf('shift', id, { clockOut: 1763340000000 }));
+    const later = change('shift', id, recordOf('shift', id, { clockOut: { at: 1763340000000 } }));
     await refused(push(account, a.id, [later]), NOT_FOUND, /No such company/);
     assert.deepEqual(await keysReadBy(account), []);
     assert.deepEqual(await keysReadBy(account, 'record_history'), []);
@@ -280,7 +291,7 @@ describe('who may send records', () => {
 
     // Their own shift, they clock out of, and do not delete.
     const mine = await sent(employeeA, 'shift');
-    const edit = change('shift', mine.id, { ...mine.record, clockOut: 1763340000000 }, mine.change.rev);
+    const edit = change('shift', mine.id, { ...mine.record, clockOut: { at: 1763340000000 } }, mine.change.rev);
     const gone = change('shift', mine.id, null, edit.rev);
     assert.deepEqual(await push(employeeA, a.id, [edit]), { accepted: accepted(edit), ignored: [] });
     assert.deepEqual(await push(employeeA, a.id, [gone]), { accepted: [], ignored: ignoredAs('supervisor_only', gone) });
@@ -326,8 +337,8 @@ describe('who may send records', () => {
     const log = await sent(coworkerA, 'opLog');
     const own = await sent(employeeA, 'mrf');
     const fixes = [
-      change('shift', shift.id, { ...shift.record, clockOut: 1763340000000, edits: [{ reason: 'Forgot to clock out' }] }, shift.change.rev),
-      change('exam', exam.id, { ...exam.record, rows: [{ line: 'Walkways', answer: 'ok', fixed: '2026-11-16' }] }, exam.change.rev),
+      change('shift', shift.id, { ...shift.record, clockOut: { at: 1763340000000 }, edits: [{ at: 1763341000000, byEmployeeId: 'emp-1', field: 'clockOut', to: 1763340000000, reason: 'Forgot to clock out' }] }, shift.change.rev),
+      change('exam', exam.id, { ...exam.record, rows: exam.record.rows.map((r) => (r.id === 'row-2' ? { ...r, fixed: { at: 1763340000000, by: 'emp-1', note: 'Guard back on.' } } : r)) }, exam.change.rev),
       change('opLog', log.id, null, log.change.rev),
       change('mrf', own.id, null, own.change.rev),
     ];
@@ -394,7 +405,7 @@ describe('deleting a record', () => {
     assert.equal((await versions(a.id, 'shift', shift.id)).length, 2);
 
     // Sent again later by a supervisor, it is back, as a third version.
-    const back = change('shift', shift.id, { ...shift.record, clockOut: 1763340000000 });
+    const back = change('shift', shift.id, { ...shift.record, clockOut: { at: 1763340000000 } });
     const result = await push(supervisorA, a.id, [back]);
     assert.deepEqual(result, { accepted: [{ key: back.key, rev: back.rev, conflict: true }], ignored: [] });
     assert.deepEqual([(await stored(a.id, 'shift', shift.id)).deleted, (await versions(a.id, 'shift', shift.id)).length], [false, 3]);
@@ -414,8 +425,8 @@ describe('deleting a record', () => {
 describe('two phones changing the same record', () => {
   it('between supervisors, the latest change wins, both versions are kept, and the stale one says conflict', async () => {
     const request = await sent(employeeA, 'mrf');
-    const theirs = change('mrf', request.id, { ...request.record, status: 'assigned' }, request.change.rev);
-    const mine = change('mrf', request.id, { ...request.record, problem: 'Loose guard, east side' }, request.change.rev);
+    const theirs = change('mrf', request.id, { ...request.record, status: 'in_progress' }, request.change.rev);
+    const mine = change('mrf', request.id, { ...request.record, description: 'Loose guard, east side' }, request.change.rev);
 
     assert.deepEqual(await push(deputyA, a.id, [theirs]), { accepted: accepted(theirs), ignored: [] });
     // Made from the first version, which is no longer the server's.
@@ -577,7 +588,7 @@ describe('reading records', () => {
     for (const key of [...shared, `shift:${myShift.id}`]) assert.ok(read.includes(key), `does not read the history of ${key}`);
     for (const key of [`shift:${theirShift.id}`, `denied:${theirDenied.id}`, `leave:${leave.id}`, person]) assert.ok(!read.includes(key), `reads the history of ${key}`);
     // Their own shift's history, a supervisor's correction included.
-    const fixed = change('shift', myShift.id, { ...myShift.record, clockOut: 1763340000000 }, myShift.change.rev);
+    const fixed = change('shift', myShift.id, { ...myShift.record, clockOut: { at: 1763340000000 } }, myShift.change.rev);
     await push(supervisorA, a.id, [fixed]);
     const own = await db.as(account).rows('select version, by from public.record_history where kind = $1 and id = $2 order by version', ['shift', myShift.id]);
     assert.deepEqual(own, [{ version: 1, by: account }, { version: 2, by: supervisorA }]);
@@ -688,7 +699,7 @@ describe('the tables themselves', () => {
     const leaving = await newMember(db, c, 'Pat', 'Cole');
     const id = newId('shift');
     const first = change('shift', id, recordOf('shift', id));
-    const fixed = change('shift', id, recordOf('shift', id, { clockOut: 1763340000000 }), first.rev);
+    const fixed = change('shift', id, recordOf('shift', id, { clockOut: { at: 1763340000000 } }), first.rev);
     await push(leaving, c.id, [first]);
     await push(c.owner, c.id, [fixed]);
     const before = await snapshot(c.id);
