@@ -803,7 +803,7 @@
       "sender": "maker"
     },
     {
-      "name": "a closed shift stands without a word for my meal note, or the end of a break it holds open",
+      "name": "a closed shift stands: my note at clock-out it lacks is said, the end I gave a break it holds open is not",
       "kind": "shift",
       "theirs": {
         "id": "sh_bo_closed_same_time",
@@ -961,6 +961,162 @@
               "field": "clockOut",
               "to": 1794614400000,
               "reason": "Forgot to clock out."
+            }
+          ]
+        },
+        "words": [
+          "Your note at clock-out on {date:1794614400000}, “Took lunch, forgot to punch”, was not taken: the shift had already been closed at {time:1794614400000}. Tell your supervisor what happened at lunch."
+        ]
+      },
+      "sender": "maker"
+    },
+    {
+      "name": "a clock-out a correction there changed from mine is not said as not taken",
+      "kind": "shift",
+      "theirs": {
+        "id": "sh_sam_out_corrected",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1797253200000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "clockOut": {
+          "at": 1797294600000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1797271200000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1797273000000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [],
+        "edits": [
+          {
+            "at": 1797343200000,
+            "byEmployeeId": "emp_ana",
+            "field": "clockOut",
+            "from": 1797292920000,
+            "to": 1797294600000,
+            "reason": "Stayed late."
+          }
+        ]
+      },
+      "mine": {
+        "id": "sh_sam_out_corrected",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1797253200000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "clockOut": {
+          "at": 1797292920000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1797271200000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1797273000000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": []
+      },
+      "ctx": {
+        "me": "emp_sam",
+        "supervisor": false
+      },
+      "result": {
+        "record": {
+          "id": "sh_sam_out_corrected",
+          "employeeId": "emp_sam",
+          "clockIn": {
+            "at": 1797253200000,
+            "geo": {
+              "lat": 40.001,
+              "lng": -105.001,
+              "accuracyM": 10,
+              "distanceM": 120,
+              "inside": true,
+              "source": "gps"
+            }
+          },
+          "clockOut": {
+            "at": 1797294600000
+          },
+          "lunches": [
+            {
+              "start": {
+                "at": 1797271200000,
+                "geo": {
+                  "lat": 40.001,
+                  "lng": -105.001,
+                  "accuracyM": 10,
+                  "distanceM": 120,
+                  "inside": true,
+                  "source": "gps"
+                }
+              },
+              "end": {
+                "at": 1797273000000,
+                "auto": true
+              }
+            }
+          ],
+          "breaks": [],
+          "edits": [
+            {
+              "at": 1797343200000,
+              "byEmployeeId": "emp_ana",
+              "field": "clockOut",
+              "from": 1797292920000,
+              "to": 1797294600000,
+              "reason": "Stayed late."
             }
           ]
         },
@@ -1287,7 +1443,7 @@
       "sender": "maker"
     },
     {
-      "name": "a lunch of mine that overlaps none of theirs but starts before their last goes without a word",
+      "name": "a lunch of mine that overlaps none of theirs but starts before their last is not taken, and is said",
       "kind": "shift",
       "theirs": {
         "id": "sh_avery_earlier_lunch",
@@ -1416,7 +1572,9 @@
           ],
           "breaks": []
         },
-        "words": []
+        "words": [
+          "Your lunch at {time:1795021200000} on {date:1795021200000} was not taken: the shift already had a lunch at {time:1795028400000}. Ask your supervisor if it is wrong."
+        ]
       },
       "sender": "maker"
     },
@@ -1993,7 +2151,7 @@
       "sender": "crew"
     },
     {
-      "name": "a different request pointer on a checklist goes without a word",
+      "name": "a checklist keeps the request pointer the company has; mine is not put on",
       "kind": "inspection",
       "theirs": {
         "id": "in_sam_l7_twice",
@@ -3957,7 +4115,7 @@
       "sender": "supervisor"
     },
     {
-      "name": "an assignment made on a request completed elsewhere goes without a word",
+      "name": "a request completed elsewhere stands; my assignment on it is not put on",
       "kind": "mrf",
       "theirs": {
         "id": "mrf_bo_l7_light",

@@ -310,16 +310,42 @@ describe('a shift', () => {
     });
 
     // Nothing is said of what it holds already: the same clock-out, a lunch that meets one of its own, a break it
-    // has. Nor, as the closed shift stands, of a meal note, or the end of a break it holds open.
+    // has; nor of the end I gave a break it holds open. My note at clock-out, which it lacks, is said.
     const onBreak = toggledBreak(lunched(clockedIn('sh2', BO, at(13, 6)), at(13, 11)), at(13, 14));
     const setByRiley = corrected(onBreak, { clockOut: at(13, 17) }, RILEY, at(14, 7))!;
     const bos = clockedOut({ ...onBreak, lunches: [startedLunch(here(at(13, 11, 2)))] }, at(13, 17), 'forgot_punch');
-    expect(onTop('shift', setByRiley, bos, reader(BO, false))).toEqual({ record: setByRiley, words: [] });
+    expect(onTop('shift', setByRiley, bos, reader(BO, false))).toEqual({
+      record: setByRiley,
+      words: [
+        `Your note at clock-out on ${fmtDate(at(13, 17))}, “Took lunch, forgot to punch”, was not taken: the shift had already been closed at ${fmtTime(at(13, 17))}. Tell your supervisor what happened at lunch.`,
+      ],
+    });
+    // The note comes after the clock-out it was chosen with, and on the day of that clock-out: on a night shift
+    // Riley closed at 11:00 PM, Bo's phone clocked him out at 2:00 AM.
+    const night = lunched(clockedIn('sh5', BO, at(13, 18)), at(13, 22));
+    const closedAtEleven = corrected(night, { clockOut: at(13, 23) }, RILEY, at(14, 12))!;
+    expect(onTop('shift', closedAtEleven, clockedOut(night, at(14, 2), 'worked_through'), reader(BO, false)).words).toEqual([
+      `Your clock-out at ${fmtTime(at(14, 2))} on ${fmtDate(at(14, 2))} was not taken: a supervisor had already set your clock-out to ${fmtTime(at(13, 23))}. Ask your supervisor if it is wrong.`,
+      `Your note at clock-out on ${fmtDate(at(14, 2))}, “Worked through lunch”, was not taken: the shift had already been closed at ${fmtTime(at(13, 23))}. Tell your supervisor what happened at lunch.`,
+    ]);
 
     // A lunch a correction there moved from where mine started is the company's already: not said as missing.
     const lunchAt = lunched(clockedIn('sh3', SAM, at(19, 6)), at(19, 12, 5));
     const moved = corrected(lunchAt, { lunchStart: at(19, 11), lunchEnd: at(19, 11, 30), clockOut: at(19, 16) }, ANA, at(20, 7))!;
     expect(onTop('shift', moved, clockedOut(lunchAt, at(19, 16)), reader(SAM, false))).toEqual({ record: moved, words: [] });
+
+    // So is my clock-out a correction there changed from: the company had it, and the correction keeps its reason in
+    // the shift's history. Changed from any other time, mine is said.
+    const out = clockedOut(lunched(clockedIn('sh4', SAM, at(44, 6)), at(44, 11)), at(44, 17, 2));
+    const fromMine = corrected(out, { clockOut: at(44, 17, 30) }, ANA, at(45, 7))!;
+    expect(onTop('shift', fromMine, out, reader(SAM, false))).toEqual({ record: fromMine, words: [] });
+    const fromOther = corrected({ ...out, clockOut: here(at(44, 16, 50)) }, { clockOut: at(44, 17, 30) }, ANA, at(45, 7))!;
+    expect(onTop('shift', fromOther, out, reader(SAM, false))).toEqual({
+      record: fromOther,
+      words: [
+        `Your clock-out at ${fmtTime(at(44, 17, 2))} on ${fmtDate(at(44, 17, 2))} was not taken: a supervisor had already set your clock-out to ${fmtTime(at(44, 17, 30))}. Ask your supervisor if it is wrong.`,
+      ],
+    });
   });
 
   it('an open shift takes my clock-out, meal note, a lunch that overlaps none of theirs, a new break and the end of their open break, appended', () => {
@@ -346,17 +372,26 @@ describe('a shift', () => {
     // A meal note of mine goes only where theirs has none. (The app writes one only at a clock-out; this holds the rule.)
     expect(onTop('shift', { ...theirs, mealNote: 'forgot_punch' }, mine, reader(LEE, false)).record).toMatchObject({ mealNote: 'forgot_punch' });
 
-    // A lunch of mine before their last, though it meets none of theirs, goes without a word: only one after
+    // A lunch of mine before their last, though it meets none of theirs, is not taken, and is said: only one after
     // their last is appended.
     const theirLunch = lunched(clockedIn('sh2', AVERY, at(18, 6)), at(18, 12));
     const twoLunches = lunched(lunched(clockedIn('sh2', AVERY, at(18, 6)), at(18, 10)), at(18, 12, 3));
-    expect(onTop('shift', theirLunch, twoLunches, reader(AVERY, false))).toEqual({ record: theirLunch, words: [] });
+    expect(onTop('shift', theirLunch, twoLunches, reader(AVERY, false))).toEqual({
+      record: theirLunch,
+      words: [`Your lunch at ${fmtTime(at(18, 10))} on ${fmtDate(at(18, 10))} was not taken: the shift already had a lunch at ${fmtTime(at(18, 12))}. Ask your supervisor if it is wrong.`],
+    });
 
-    // A lunch a correction there moved from where mine started is the same lunch, and is not added again.
+    // A lunch a correction there moved from where mine started is the same lunch, and is not added again, nor said,
+    // whether the correction moved it earlier or later.
     const lunchAt = lunched(clockedIn('sh3', SAM, at(19, 6)), at(19, 12, 5));
     const moved = corrected(lunchAt, { lunchStart: at(19, 11), lunchEnd: at(19, 11, 30) }, ANA, at(20, 7))!;
     expect(onTop('shift', moved, clockedOut(lunchAt, at(19, 17)), reader(SAM, false))).toEqual({
       record: { ...moved, clockOut: here(at(19, 17)) },
+      words: [],
+    });
+    const movedLater = corrected(lunchAt, { lunchStart: at(19, 13, 30), lunchEnd: at(19, 14) }, ANA, at(20, 7))!;
+    expect(onTop('shift', movedLater, clockedOut(lunchAt, at(19, 17)), reader(SAM, false))).toEqual({
+      record: { ...movedLater, clockOut: here(at(19, 17)) },
       words: [],
     });
   });
@@ -788,6 +823,8 @@ describe('the onTop fixture', () => {
       const got = onTop(c.kind, c.theirs, c.mine, reader(c.ctx.me, c.ctx.supervisor));
       expect({ case: c.name, ...got }).toEqual({ case: c.name, record: c.result.record, words: c.result.words.map(shown) });
       for (const word of c.result.words) expect({ case: c.name, word: shown(word) }).not.toEqual({ case: c.name, word: expect.stringMatching(/[{}]/) });
+      // The app's words write the typographic apostrophe (’), never a straight one.
+      expect({ case: c.name, straight: c.result.words.filter((word) => word.includes("'")) }).toEqual({ case: c.name, straight: [] });
     }
     // A case for every kind and for both readers, and for each sender.
     expect(new Set(FIXTURE.cases.map((c) => c.kind))).toEqual(new Set(['shift', 'denied', 'leave', 'inspection', 'opLog', 'exam', 'mrf']));

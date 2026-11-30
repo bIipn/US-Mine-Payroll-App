@@ -1,6 +1,6 @@
 import { AREA_CONDITIONS, withFix, withMrf } from './areaExam';
 import type { TimedKind } from './keep';
-import { lunchEndAt } from './time';
+import { lunchEndAt, MEAL_NOTE_LABEL } from './time';
 import type { AreaExam, ExamCondition, ExamFix, ExamRow, Inspection, Lunch, Mrf, MrfEvent, MrfStatus, OperatingLog, RestBreak, Shift, ShiftEdit } from './types';
 import { fmtDate, fmtMeter, fmtTime } from '../util/format';
 
@@ -110,19 +110,27 @@ function shiftOnTop(R: Shift, L: Shift, ctx: OnTopContext): OnTop {
     };
   }
 
-  // A lunch of mine the company holds: one of its own meets it, or a correction there moved it from where it started.
+  // A value of mine a correction there changed: the company had it, and the correction keeps its reason in the history.
   const theirCorrections = editsLacking(R, L);
-  const held = (lunch: Lunch) =>
-    R.lunches.some((r) => sameLunch(r, lunch)) || theirCorrections.some((e) => e.field === 'lunchStart' && e.from === lunch.start.at);
+  const theyChanged = (field: ShiftEdit['field'], at: number) => theirCorrections.some((e) => e.field === field && e.from === at);
+  // A lunch of mine the company holds: one of its own meets it, or a correction there moved it from where it started.
+  const held = (lunch: Lunch) => R.lunches.some((r) => sameLunch(r, lunch)) || theyChanged('lunchStart', lunch.start.at);
   const newBreak = (b: RestBreak) => !R.breaks.some((r) => r.start === b.start);
 
   if (R.clockOut) {
-    // A closed shift stands. What of mine it lacks is said.
+    // A closed shift stands. What of mine it lacks is said, but for the end I gave a break it holds open.
     const closedAt = fmtTime(R.clockOut.at);
     const words: string[] = [];
-    if (L.clockOut && L.clockOut.at !== R.clockOut.at) {
+    if (L.clockOut && L.clockOut.at !== R.clockOut.at && !theyChanged('clockOut', L.clockOut.at)) {
       words.push(
         `Your clock-out at ${fmtTime(L.clockOut.at)} on ${fmtDate(L.clockOut.at)} was not taken: a supervisor had already set your clock-out to ${closedAt}. Ask your supervisor if it is wrong.`,
+      );
+    }
+    if (L.mealNote != null && L.mealNote !== R.mealNote) {
+      // The note is chosen at the clock-out.
+      const notedOn = fmtDate((L.clockOut ?? R.clockOut).at);
+      words.push(
+        `Your note at clock-out on ${notedOn}, “${MEAL_NOTE_LABEL[L.mealNote]}”, was not taken: the shift had already been closed at ${closedAt}. Tell your supervisor what happened at lunch.`,
       );
     }
     for (const lunch of L.lunches) {
@@ -134,8 +142,20 @@ function shiftOnTop(R: Shift, L: Shift, ctx: OnTopContext): OnTop {
     return { record: R, words };
   }
 
-  // An open shift takes my punches, appended to its own: the server holds its lunches and breaks as they are.
+  // An open shift takes my punches, appended to its own: the server holds its lunches and breaks as they are. A lunch
+  // of mine that would come before its last is not taken, and is said.
   const last = R.lunches[R.lunches.length - 1];
+  const lunches = [...R.lunches];
+  const words: string[] = [];
+  for (const lunch of L.lunches) {
+    if (held(lunch)) continue;
+    if (!last || lunch.start.at > last.start.at) lunches.push(lunch);
+    else {
+      words.push(
+        `Your lunch at ${fmtTime(lunch.start.at)} on ${fmtDate(lunch.start.at)} was not taken: the shift already had a lunch at ${fmtTime(last.start.at)}. Ask your supervisor if it is wrong.`,
+      );
+    }
+  }
   const ended = (r: RestBreak): RestBreak => {
     if (r.end != null) return r;
     const end = L.breaks.find((b) => b.start === r.start)?.end;
@@ -146,10 +166,10 @@ function shiftOnTop(R: Shift, L: Shift, ctx: OnTopContext): OnTop {
       ...R,
       ...(L.clockOut ? { clockOut: L.clockOut } : null),
       ...(R.mealNote == null && L.mealNote != null ? { mealNote: L.mealNote } : null),
-      lunches: [...R.lunches, ...L.lunches.filter((l) => !held(l) && (!last || l.start.at > last.start.at))],
+      lunches,
       breaks: [...R.breaks.map(ended), ...L.breaks.filter(newBreak)],
     },
-    words: [],
+    words,
   };
 }
 
