@@ -1,5 +1,5 @@
 {
-  "about": "Records of the seven kinds phones send and, from the plan on, receive (shift, denied, leave, inspection, opLog, exam, mrf), as the app's own writers make them. problemWith (src/domain/recordShape.ts) is held to this list: every good record reads strict and lenient; every bad one is refused when strict with the stated problem; every lenientOnly one lacks a field the app always writes, so strict refuses it and lenient reads it. The database tests build their records from the good cases. The people, units and areas are made up.",
+  "about": "Records of the seven kinds phones send and, from the plan on, receive (shift, denied, leave, inspection, opLog, exam, mrf), as the app's own writers make them. problemWith (src/domain/recordShape.ts) is held to this list: every good record reads strict and lenient; every bad one is refused when strict with the stated problem; every lenientOnly one lacks a field the app always writes, so strict refuses it and lenient reads it. The database tests build their records from the good cases. The people, units and areas are made up. The server's record_problem is held to it too (supabase/tests/seven_kinds_shapes.db.mjs), so each check has a bad case, and every form a field takes has a good case: the good cases named _edge_ hold what no build writes but a phone still reads, so the server must take it as well. Some numbers sit at the edge of what JSON.parse reads (a request number such as 0.99999999999999999, read as 1, and 2^1024 - 2^970, read as Infinity), and that test reads this file as text: edit it as text, never through JSON.parse and JSON.stringify, which would change them.",
   "good": [
     {
       "kind": "shift",
@@ -366,6 +366,992 @@
           }
         ]
       }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_lark_2",
+      "data": {
+        "id": "sh_lark_2",
+        "employeeId": "emp_bo",
+        "clockIn": {
+          "at": 1796086400000
+        },
+        "clockOut": {
+          "at": 1796122400000,
+          "geo": {
+            "lat": 40.02,
+            "lng": -105.02,
+            "accuracyM": null,
+            "distanceM": 2400,
+            "inside": false,
+            "mocked": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1796097200000,
+              "noLocation": "no_fix"
+            },
+            "end": {
+              "at": 1796099000000,
+              "auto": true
+            }
+          },
+          {
+            "start": {
+              "at": 1796104400000
+            },
+            "end": {
+              "at": 1796106200000,
+              "auto": true
+            }
+          },
+          {
+            "start": {
+              "at": 1796108000000,
+              "geo": {
+                "lat": 40.0012,
+                "lng": -105.0013,
+                "accuracyM": 6,
+                "distanceM": 64,
+                "inside": true,
+                "source": "demo"
+              }
+            },
+            "end": {
+              "at": 1796110700000,
+              "geo": {
+                "lat": 40.0011,
+                "lng": -105.0011,
+                "accuracyM": 3,
+                "distanceM": 15,
+                "inside": true,
+                "source": "manual"
+              }
+            }
+          },
+          {
+            "start": {
+              "at": 1796115200000,
+              "noLocation": "approximate"
+            },
+            "end": {
+              "at": 1796117900000
+            }
+          }
+        ],
+        "breaks": [
+          {
+            "start": 1796090000000,
+            "end": 1796090900000
+          }
+        ],
+        "mealNote": "forgot_punch",
+        "edits": [
+          {
+            "at": 1796144000000,
+            "byEmployeeId": "emp_riley",
+            "field": "clockIn",
+            "from": 1796088200000,
+            "to": 1796086400000,
+            "reason": "Clocked in late at the gate."
+          },
+          {
+            "at": 1796144000000,
+            "byEmployeeId": "emp_riley",
+            "field": "lunchStart",
+            "from": 1796108900000,
+            "to": 1796108000000,
+            "reason": "Lunch began earlier."
+          },
+          {
+            "at": 1796144000000,
+            "byEmployeeId": "emp_riley",
+            "field": "lunchEnd",
+            "from": 1796109800000,
+            "to": 1796110700000,
+            "reason": "Lunch ran long."
+          }
+        ]
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_park_2",
+      "data": {
+        "id": "sh_park_2",
+        "employeeId": "emp_lee",
+        "clockIn": {
+          "at": 1796172800000,
+          "noLocation": "no_fix"
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1796183600000,
+              "noLocation": "off"
+            },
+            "end": {
+              "at": 1796185400000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [
+          {
+            "start": 1796181800000,
+            "end": 1796183600000
+          },
+          {
+            "start": 1796190800000
+          }
+        ],
+        "edits": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_diaz_1",
+      "data": {
+        "id": "sh_diaz_1",
+        "employeeId": "emp_ana",
+        "clockIn": {
+          "at": 1796259200000,
+          "noLocation": "off"
+        },
+        "clockOut": {
+          "at": 1796277200000
+        },
+        "lunches": [],
+        "breaks": [],
+        "mealNote": "waived_short_shift",
+        "edits": [
+          {
+            "at": 1796324000000,
+            "byEmployeeId": "emp_riley",
+            "field": "clockOut",
+            "to": 1796277200000,
+            "reason": "No clock-out; confirmed with Ana."
+          }
+        ]
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_quill_2",
+      "data": {
+        "id": "sh_quill_2",
+        "employeeId": "emp_avery",
+        "clockIn": {
+          "at": 1796345600000,
+          "geo": {
+            "lat": 40.0011,
+            "lng": -105.0011,
+            "accuracyM": 3,
+            "distanceM": 15,
+            "inside": true,
+            "source": "manual"
+          }
+        },
+        "clockOut": {
+          "at": 1796374400000,
+          "noLocation": "approximate"
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1796360000000,
+              "geo": {
+                "lat": 40.02,
+                "lng": -105.02,
+                "accuracyM": null,
+                "distanceM": 2400,
+                "inside": false,
+                "mocked": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1796361800000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_edge_1",
+      "data": {
+        "id": "sh_edge_1",
+        "employeeId": "",
+        "clockIn": {
+          "at": 179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497791,
+          "geo": {
+            "inside": true
+          },
+          "auto": true,
+          "noLocation": "approximate"
+        },
+        "clockOut": {
+          "at": 0,
+          "auto": false,
+          "noLocation": "no_fix",
+          "geo": {
+            "inside": false,
+            "distanceM": -1.5
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": -179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497791,
+              "auto": true,
+              "geo": {
+                "inside": false
+              }
+            }
+          },
+          {
+            "start": {
+              "at": 1.5,
+              "auto": false,
+              "noLocation": "off",
+              "geo": {
+                "inside": true,
+                "distanceM": 0
+              }
+            },
+            "end": {
+              "at": -1,
+              "auto": false,
+              "noLocation": "approximate",
+              "geo": {
+                "inside": true
+              }
+            }
+          }
+        ],
+        "breaks": [
+          {
+            "start": -1,
+            "end": 0.25
+          },
+          {
+            "start": 5e-324
+          }
+        ],
+        "edits": [
+          {
+            "at": 0,
+            "byEmployeeId": "",
+            "field": "lunchEnd",
+            "reason": ""
+          },
+          {
+            "at": 1,
+            "byEmployeeId": "emp_riley",
+            "field": "clockIn",
+            "from": -1,
+            "reason": "Moved."
+          }
+        ]
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_edge_2",
+      "data": {
+        "id": "sh_edge_2",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796432000000,
+          "auto": false,
+          "geo": {
+            "inside": false,
+            "distanceM": 3
+          }
+        },
+        "clockOut": {
+          "at": 1796460800000,
+          "geo": {
+            "inside": true
+          },
+          "auto": true,
+          "noLocation": "off"
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1796442800000
+            },
+            "end": {
+              "at": 1796444600000,
+              "noLocation": "no_fix",
+              "geo": {
+                "inside": false,
+                "distanceM": 4
+              }
+            }
+          },
+          {
+            "start": {
+              "at": 1796450000000
+            },
+            "end": {
+              "at": 1796451800000,
+              "noLocation": "off",
+              "auto": true
+            }
+          }
+        ],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "denied",
+      "id": "dn_quill_1",
+      "data": {
+        "id": "dn_quill_1",
+        "employeeId": "emp_avery",
+        "at": 1796016200000,
+        "action": "end_lunch",
+        "reason": "weak_gps",
+        "geo": {
+          "lat": 40.03,
+          "lng": -105.03,
+          "accuracyM": 350,
+          "distanceM": 3100,
+          "inside": false,
+          "source": "gps"
+        }
+      }
+    },
+    {
+      "kind": "denied",
+      "id": "dn_lark_2",
+      "data": {
+        "id": "dn_lark_2",
+        "employeeId": "emp_bo",
+        "at": 1796086400000,
+        "action": "clock_in",
+        "reason": "mocked",
+        "geo": {
+          "lat": 40.02,
+          "lng": -105.02,
+          "accuracyM": null,
+          "distanceM": 2400,
+          "inside": false,
+          "mocked": true,
+          "source": "gps"
+        }
+      }
+    },
+    {
+      "kind": "denied",
+      "id": "dn_lark_3",
+      "data": {
+        "id": "dn_lark_3",
+        "employeeId": "emp_bo",
+        "at": 1796090000000,
+        "action": "clock_in",
+        "reason": "outside"
+      }
+    },
+    {
+      "kind": "denied",
+      "id": "dn_edge_1",
+      "data": {
+        "id": "dn_edge_1",
+        "employeeId": "",
+        "at": 0,
+        "action": "end_lunch",
+        "reason": "outside",
+        "geo": {
+          "inside": true
+        }
+      }
+    },
+    {
+      "kind": "leave",
+      "id": "lv_quill_1",
+      "data": {
+        "id": "lv_quill_1",
+        "employeeId": "emp_avery",
+        "day": 1796172800000,
+        "type": "sick",
+        "hours": 1000,
+        "note": "Doctor visit",
+        "enteredBy": "emp_riley",
+        "at": 1796176400000
+      }
+    },
+    {
+      "kind": "leave",
+      "id": "lv_edge_1",
+      "data": {
+        "id": "lv_edge_1",
+        "employeeId": "",
+        "day": -1,
+        "type": "holiday",
+        "hours": 0.5,
+        "note": "",
+        "enteredBy": "",
+        "at": 0
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_lark_1",
+      "data": {
+        "id": "in_lark_1",
+        "equipmentId": "eq_l7",
+        "category": "loader",
+        "employeeId": "emp_bo",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1796087120000,
+        "submittedAt": 1796087480000,
+        "meter": 5402.5,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "ok"
+          },
+          {
+            "itemId": "line-2",
+            "answer": "bo",
+            "note": "Brakes soft",
+            "hazard": true
+          },
+          {
+            "itemId": "line-3",
+            "answer": "na"
+          }
+        ],
+        "result": "bad_order",
+        "fuelGal": 12.5,
+        "mrfId": "mrf_lark_3"
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_lark_2",
+      "data": {
+        "id": "in_lark_2",
+        "equipmentId": "eq_l7",
+        "category": "loader",
+        "employeeId": "emp_bo",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1796173520000,
+        "submittedAt": 1796173880000,
+        "meter": 5410,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "bo",
+            "note": "Wiper torn"
+          },
+          {
+            "itemId": "line-2",
+            "answer": "ok"
+          }
+        ],
+        "result": "defect",
+        "comments": "Parked by the shop.",
+        "decision": "parked"
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_edge_1",
+      "data": {
+        "id": "in_edge_1",
+        "equipmentId": "",
+        "employeeId": "",
+        "templateId": "",
+        "startedAt": 0,
+        "submittedAt": 0,
+        "meter": 0,
+        "answers": [],
+        "result": "pass",
+        "comments": ""
+      }
+    },
+    {
+      "kind": "opLog",
+      "id": "op_lark_1",
+      "data": {
+        "id": "op_lark_1",
+        "equipmentId": "eq_l7",
+        "employeeId": "emp_avery",
+        "inspectionId": "in_quill_9",
+        "startAt": 1796043200000,
+        "startMeter": 5390,
+        "endAt": 1796087480000,
+        "endMeter": 5402.5
+      }
+    },
+    {
+      "kind": "opLog",
+      "id": "op_lark_2",
+      "data": {
+        "id": "op_lark_2",
+        "equipmentId": "eq_l7",
+        "employeeId": "emp_bo",
+        "inspectionId": "in_lark_2",
+        "startAt": 1796174240000,
+        "startMeter": 5410,
+        "endMeter": 5418,
+        "parkedSafely": false,
+        "endAt": 1796201600000
+      }
+    },
+    {
+      "kind": "opLog",
+      "id": "op_edge_1",
+      "data": {
+        "id": "op_edge_1",
+        "equipmentId": "",
+        "employeeId": "",
+        "inspectionId": "",
+        "startAt": 0,
+        "startMeter": -1,
+        "endAt": 0,
+        "endMeter": 0,
+        "fuelGal": 0,
+        "notes": "",
+        "parkedSafely": true
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_lark_1",
+      "data": {
+        "id": "ex_lark_1",
+        "sheetId": "area-c",
+        "area": "Area C",
+        "employeeId": "emp_bo",
+        "shift": "swing",
+        "startedAt": 1796093600000,
+        "submittedAt": 1796094320000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "na",
+            "access": "ok"
+          },
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "ok",
+            "electrical": "bo",
+            "access": "bo",
+            "note": "Cover off the box.",
+            "danger": false,
+            "fixed": {
+              "at": 1796108000000,
+              "by": "emp_bo"
+            },
+            "mrfId": "mrf_lark_2"
+          },
+          {
+            "id": "other_1",
+            "label": "Stair rail",
+            "other": true,
+            "guarding": "bo",
+            "electrical": "bo",
+            "access": "bo",
+            "note": "Rail loose."
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "na"
+          },
+          {
+            "id": "cond-2",
+            "answer": "bo",
+            "note": "Berm washed out.",
+            "danger": true,
+            "fixed": {
+              "at": 1796100800000,
+              "by": "emp_lee",
+              "note": "Berm rebuilt."
+            },
+            "mrfId": "mrf_lark_4"
+          },
+          {
+            "id": "cond-3",
+            "answer": "bo",
+            "note": "Dust over the haul road.",
+            "fixed": {
+              "at": 1796097200000,
+              "by": "emp_bo"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_edge_1",
+      "data": {
+        "id": "ex_edge_1",
+        "sheetId": "",
+        "area": "",
+        "employeeId": "",
+        "shift": " night ",
+        "startedAt": 0,
+        "submittedAt": 0,
+        "single": false,
+        "rows": [
+          {
+            "id": "",
+            "label": "",
+            "guarding": "na",
+            "electrical": "bo",
+            "access": "ok",
+            "other": false,
+            "note": "",
+            "danger": false,
+            "fixed": {
+              "at": 0,
+              "by": "",
+              "note": ""
+            },
+            "mrfId": ""
+          }
+        ],
+        "conditions": [
+          {
+            "id": "",
+            "answer": "ok",
+            "note": "",
+            "danger": false,
+            "fixed": {
+              "at": 0,
+              "by": ""
+            },
+            "mrfId": ""
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_edge_2",
+      "data": {
+        "id": "ex_edge_2",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "\u0085\u180e\u200b\u200c\u200d\u2060\u001c",
+        "startedAt": 1796180000000,
+        "submittedAt": 1796180360000,
+        "rows": [],
+        "conditions": []
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_lark_2",
+      "data": {
+        "id": "mrf_lark_2",
+        "number": 1102,
+        "requestedBy": "emp_bo",
+        "createdAt": 1796094680000,
+        "location": "Area C",
+        "description": "Cover off the box.",
+        "priority": "high",
+        "items": [
+          {
+            "label": "Electrical box"
+          },
+          {
+            "label": "Cover",
+            "note": "Off its hinges"
+          },
+          {
+            "label": "Guard",
+            "cfr": "56.14107"
+          }
+        ],
+        "taggedOut": false,
+        "examId": "ex_lark_1",
+        "findingKey": "row:row-2",
+        "assignedTo": "emp_lee",
+        "status": "in_progress",
+        "history": [
+          {
+            "at": 1796094680000,
+            "by": "emp_bo",
+            "status": "open"
+          },
+          {
+            "at": 1796095400000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1796097200000,
+            "by": "emp_lee",
+            "status": "in_progress",
+            "note": "Parts ordered."
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_lark_3",
+      "data": {
+        "id": "mrf_lark_3",
+        "number": 1103,
+        "requestedBy": "emp_bo",
+        "createdAt": 1796087660000,
+        "equipmentId": "eq_l7",
+        "description": "Brakes soft",
+        "priority": "safety",
+        "items": [
+          {
+            "label": "Brakes",
+            "note": "Brakes soft",
+            "cfr": "56.14101"
+          }
+        ],
+        "meter": 5402.5,
+        "taggedOut": true,
+        "inspectionId": "in_lark_1",
+        "completedAt": 1796108000000,
+        "completedBy": "emp_lee",
+        "remarks": "Brakes bled and adjusted.",
+        "status": "completed",
+        "history": [
+          {
+            "at": 1796087660000,
+            "by": "emp_bo",
+            "status": "open"
+          },
+          {
+            "at": 1796090000000,
+            "by": "emp_lee",
+            "status": "in_progress"
+          },
+          {
+            "at": 1796108000000,
+            "by": "emp_lee",
+            "status": "completed",
+            "note": "Brakes bled and adjusted."
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_lark_4",
+      "data": {
+        "id": "mrf_lark_4",
+        "number": 1104,
+        "requestedBy": "emp_bo",
+        "createdAt": 1796095040000,
+        "location": "Haul road",
+        "description": "Berm washed out.",
+        "priority": "safety",
+        "items": [],
+        "taggedOut": false,
+        "examId": "ex_lark_1",
+        "findingKey": "cond:cond-2",
+        "status": "open",
+        "history": [
+          {
+            "at": 1796095040000,
+            "by": "emp_bo",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_num_1",
+      "data": {
+        "id": "mrf_num_1",
+        "number": 1,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_num_2",
+      "data": {
+        "id": "mrf_num_2",
+        "number": 9999999,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_num_3",
+      "data": {
+        "id": "mrf_num_3",
+        "number": 1001.0,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_num_4",
+      "data": {
+        "id": "mrf_num_4",
+        "number": 0.99999999999999999,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_num_5",
+      "data": {
+        "id": "mrf_num_5",
+        "number": 1.0000000000000001,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_num_6",
+      "data": {
+        "id": "mrf_num_6",
+        "number": 9999999.0000000001,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_edge_1",
+      "data": {
+        "id": "mrf_edge_1",
+        "number": 1105,
+        "requestedBy": "",
+        "createdAt": 0,
+        "location": "",
+        "equipmentId": "",
+        "description": "",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "",
+            "note": "",
+            "cfr": ""
+          }
+        ],
+        "meter": 179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497791,
+        "taggedOut": false,
+        "inspectionId": "",
+        "examId": "",
+        "findingKey": "",
+        "assignedTo": "",
+        "completedAt": 0,
+        "timeSpent": 0,
+        "completedBy": "",
+        "remarks": "",
+        "status": "completed",
+        "history": [
+          {
+            "at": 0,
+            "by": "",
+            "status": "completed",
+            "note": "",
+            "assignedTo": ""
+          }
+        ]
+      }
     }
   ],
   "bad": [
@@ -714,6 +1700,3540 @@
         "hours": 800,
         "enteredBy": "emp_riley",
         "at": "yesterday"
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_person",
+      "problem": "no person or clock-in time",
+      "data": {
+        "id": "sh_bad_person",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_clockin",
+      "problem": "no person or clock-in time",
+      "data": {
+        "id": "sh_bad_clockin",
+        "employeeId": "emp_sam",
+        "clockIn": 1796000000000,
+        "lunches": [],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_clockin_at",
+      "problem": "no person or clock-in time",
+      "data": {
+        "id": "sh_bad_clockin_at",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": "1796000000000"
+        },
+        "lunches": [],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_clockin_at_infinite",
+      "problem": "no person or clock-in time",
+      "data": {
+        "id": "sh_bad_clockin_at_infinite",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792
+        },
+        "lunches": [],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_clockin_geo",
+      "problem": "a punch that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_clockin_geo",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000,
+          "geo": "gps"
+        },
+        "lunches": [],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_clockin_geo_inside",
+      "problem": "a punch that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_clockin_geo_inside",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "source": "gps"
+          }
+        },
+        "lunches": [],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_clockin_geo_distance",
+      "problem": "a punch that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_clockin_geo_distance",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": "120",
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_clockin_auto",
+      "problem": "a punch that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_clockin_auto",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000,
+          "auto": "yes"
+        },
+        "lunches": [],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_clockin_nolocation",
+      "problem": "a punch that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_clockin_nolocation",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000,
+          "noLocation": "denied"
+        },
+        "lunches": [],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_clockout_at",
+      "problem": "a punch that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_clockout_at",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [],
+        "clockOut": {
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        }
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_clockout_geo",
+      "problem": "a punch that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_clockout_geo",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [],
+        "clockOut": {
+          "at": 1796028800000,
+          "geo": null
+        }
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_clockout_geo_inside",
+      "problem": "a punch that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_clockout_geo_inside",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [],
+        "clockOut": {
+          "at": 1796028800000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": "true",
+            "source": "gps"
+          }
+        }
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_clockout_geo_distance",
+      "problem": "a punch that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_clockout_geo_distance",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [],
+        "clockOut": {
+          "at": 1796028800000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": null,
+            "inside": true,
+            "source": "gps"
+          }
+        }
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_clockout_auto",
+      "problem": "a punch that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_clockout_auto",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [],
+        "clockOut": {
+          "at": 1796028800000,
+          "auto": 1
+        }
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_clockout_nolocation",
+      "problem": "a punch that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_clockout_nolocation",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [],
+        "clockOut": {
+          "at": 1796028800000,
+          "noLocation": ""
+        }
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_lunch",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_lunch",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1796014400000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1796016200000,
+              "auto": true
+            }
+          },
+          1796021600000
+        ],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_lunch_start",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_lunch_start",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [
+          {
+            "end": {
+              "at": 1796016200000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_lunch_start_at",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_lunch_start_at",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": "noon"
+            },
+            "end": {
+              "at": 1796016200000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_lunch_start_geo",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_lunch_start_geo",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1796014400000,
+              "geo": []
+            },
+            "end": {
+              "at": 1796016200000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_lunch_start_geo_inside",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_lunch_start_geo_inside",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1796014400000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": null,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1796016200000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_lunch_start_geo_distance",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_lunch_start_geo_distance",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1796014400000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": "130",
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1796016200000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_lunch_start_auto",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_lunch_start_auto",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1796014400000,
+              "auto": "true"
+            },
+            "end": {
+              "at": 1796016200000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_lunch_start_nolocation",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_lunch_start_nolocation",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1796014400000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1796016200000,
+              "auto": true
+            }
+          },
+          {
+            "start": {
+              "at": 1796021600000,
+              "noLocation": "gps"
+            },
+            "end": {
+              "at": 1796023400000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_lunch_end",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_lunch_end",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1796014400000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1796016200000,
+              "auto": true
+            }
+          },
+          {
+            "start": {
+              "at": 1796021600000
+            },
+            "end": null
+          }
+        ],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_lunch_end_at",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_lunch_end_at",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1796014400000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "auto": true
+            }
+          }
+        ],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_lunch_end_geo",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_lunch_end_geo",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1796014400000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1796016200000,
+              "geo": "x"
+            }
+          }
+        ],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_lunch_end_geo_inside",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_lunch_end_geo_inside",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1796014400000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1796016200000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": 0,
+                "source": "gps"
+              }
+            }
+          }
+        ],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_lunch_end_geo_distance",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_lunch_end_geo_distance",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1796014400000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1796016200000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": {},
+                "inside": true,
+                "source": "gps"
+              }
+            }
+          }
+        ],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_lunch_end_auto",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_lunch_end_auto",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1796014400000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1796016200000,
+              "auto": null
+            }
+          }
+        ],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_lunch_end_nolocation",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_lunch_end_nolocation",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1796014400000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1796016200000,
+              "noLocation": "Off"
+            }
+          }
+        ],
+        "breaks": []
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_breaks",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_breaks",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": {}
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_break",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_break",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [
+          {
+            "start": 1796007200000,
+            "end": 1796008100000
+          },
+          null
+        ]
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_break_start",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_break_start",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [
+          {
+            "end": 1796008100000
+          }
+        ]
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_break_start_infinite",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_break_start_infinite",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [
+          {
+            "start": -179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792
+          }
+        ]
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_break_end",
+      "problem": "a lunch or break that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_break_end",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [
+          {
+            "start": 1796007200000,
+            "end": "later"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_mealnote",
+      "problem": "a meal note the app does not have",
+      "data": {
+        "id": "sh_bad_mealnote",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [],
+        "mealNote": "skipped"
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_mealnote_null",
+      "problem": "a meal note the app does not have",
+      "data": {
+        "id": "sh_bad_mealnote_null",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [],
+        "mealNote": null
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_edits",
+      "problem": "a correction that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_edits",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [],
+        "edits": {}
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_edit",
+      "problem": "a correction that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_edit",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [],
+        "edits": [
+          {
+            "at": 1796036000000,
+            "byEmployeeId": "emp_riley",
+            "field": "clockOut",
+            "from": 1796028800000,
+            "to": 1796030600000,
+            "reason": "Left at the gate; confirmed with the crew lead."
+          },
+          "clockOut"
+        ]
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_edit_at",
+      "problem": "a correction that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_edit_at",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [],
+        "edits": [
+          {
+            "byEmployeeId": "emp_riley",
+            "field": "clockOut",
+            "from": 1796028800000,
+            "to": 1796030600000,
+            "reason": "Left at the gate; confirmed with the crew lead."
+          }
+        ]
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_edit_by",
+      "problem": "a correction that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_edit_by",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [],
+        "edits": [
+          {
+            "at": 1796036000000,
+            "byEmployeeId": 7,
+            "field": "clockOut",
+            "from": 1796028800000,
+            "to": 1796030600000,
+            "reason": "Left at the gate; confirmed with the crew lead."
+          }
+        ]
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_edit_field",
+      "problem": "a correction that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_edit_field",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [],
+        "edits": [
+          {
+            "at": 1796036000000,
+            "byEmployeeId": "emp_riley",
+            "field": "breakStart",
+            "from": 1796028800000,
+            "to": 1796030600000,
+            "reason": "Left at the gate; confirmed with the crew lead."
+          }
+        ]
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_edit_from",
+      "problem": "a correction that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_edit_from",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [],
+        "edits": [
+          {
+            "at": 1796036000000,
+            "byEmployeeId": "emp_riley",
+            "field": "clockOut",
+            "from": null,
+            "to": 1796030600000,
+            "reason": "Left at the gate; confirmed with the crew lead."
+          }
+        ]
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_edit_to",
+      "problem": "a correction that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_edit_to",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [],
+        "edits": [
+          {
+            "at": 1796036000000,
+            "byEmployeeId": "emp_riley",
+            "field": "clockOut",
+            "from": 1796028800000,
+            "to": "5 PM",
+            "reason": "Left at the gate; confirmed with the crew lead."
+          }
+        ]
+      }
+    },
+    {
+      "kind": "shift",
+      "id": "sh_bad_edit_reason",
+      "problem": "a correction that is not the shape the app writes",
+      "data": {
+        "id": "sh_bad_edit_reason",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1796000000000
+        },
+        "lunches": [],
+        "breaks": [],
+        "edits": [
+          {
+            "at": 1796036000000,
+            "byEmployeeId": "emp_riley",
+            "field": "clockOut",
+            "from": 1796028800000,
+            "to": 1796030600000
+          }
+        ]
+      }
+    },
+    {
+      "kind": "denied",
+      "id": "dn_bad_person",
+      "problem": "no person or time",
+      "data": {
+        "id": "dn_bad_person",
+        "employeeId": null,
+        "at": 1796072000000,
+        "action": "clock_in",
+        "reason": "outside"
+      }
+    },
+    {
+      "kind": "denied",
+      "id": "dn_bad_at",
+      "problem": "no person or time",
+      "data": {
+        "id": "dn_bad_at",
+        "employeeId": "emp_bo",
+        "at": "1796072000000",
+        "action": "clock_in",
+        "reason": "outside"
+      }
+    },
+    {
+      "kind": "denied",
+      "id": "dn_bad_reason",
+      "problem": "no punch or reason the app has",
+      "data": {
+        "id": "dn_bad_reason",
+        "employeeId": "emp_bo",
+        "at": 1796072000000,
+        "action": "clock_in",
+        "reason": "too_far"
+      }
+    },
+    {
+      "kind": "denied",
+      "id": "dn_bad_geo",
+      "problem": "a location that is not the shape the app writes",
+      "data": {
+        "id": "dn_bad_geo",
+        "employeeId": "emp_bo",
+        "at": 1796072000000,
+        "action": "clock_in",
+        "reason": "outside",
+        "geo": null
+      }
+    },
+    {
+      "kind": "denied",
+      "id": "dn_bad_geo_inside",
+      "problem": "a location that is not the shape the app writes",
+      "data": {
+        "id": "dn_bad_geo_inside",
+        "employeeId": "emp_bo",
+        "at": 1796072000000,
+        "action": "clock_in",
+        "reason": "outside",
+        "geo": {
+          "lat": 40.001,
+          "lng": -105.001,
+          "accuracyM": 10,
+          "distanceM": 2400,
+          "source": "gps"
+        }
+      }
+    },
+    {
+      "kind": "denied",
+      "id": "dn_bad_geo_distance",
+      "problem": "a location that is not the shape the app writes",
+      "data": {
+        "id": "dn_bad_geo_distance",
+        "employeeId": "emp_bo",
+        "at": 1796072000000,
+        "action": "clock_in",
+        "reason": "outside",
+        "geo": {
+          "lat": 40.001,
+          "lng": -105.001,
+          "accuracyM": 10,
+          "distanceM": "2400",
+          "inside": false,
+          "source": "gps"
+        }
+      }
+    },
+    {
+      "kind": "leave",
+      "id": "lv_bad_person",
+      "problem": "no person, day, type or hours",
+      "data": {
+        "id": "lv_bad_person",
+        "day": 1796000000000,
+        "type": "pto",
+        "hours": 800,
+        "enteredBy": "emp_riley",
+        "at": 1795913600000
+      }
+    },
+    {
+      "kind": "leave",
+      "id": "lv_bad_day",
+      "problem": "no person, day, type or hours",
+      "data": {
+        "id": "lv_bad_day",
+        "employeeId": "emp_ana",
+        "day": "2026-11-30",
+        "type": "pto",
+        "hours": 800,
+        "enteredBy": "emp_riley",
+        "at": 1795913600000
+      }
+    },
+    {
+      "kind": "leave",
+      "id": "lv_bad_hours",
+      "problem": "no person, day, type or hours",
+      "data": {
+        "id": "lv_bad_hours",
+        "employeeId": "emp_ana",
+        "day": 1796000000000,
+        "type": "pto",
+        "hours": null,
+        "enteredBy": "emp_riley",
+        "at": 1795913600000
+      }
+    },
+    {
+      "kind": "leave",
+      "id": "lv_bad_note",
+      "problem": "who entered it, or when, is not the shape the app writes",
+      "data": {
+        "id": "lv_bad_note",
+        "employeeId": "emp_ana",
+        "day": 1796000000000,
+        "type": "pto",
+        "hours": 800,
+        "enteredBy": "emp_riley",
+        "at": 1795913600000,
+        "note": 5
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_person",
+      "problem": "no person, unit, time signed or answers",
+      "data": {
+        "id": "in_bad_person",
+        "equipmentId": "eq_t14",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1796003600000,
+        "submittedAt": 1796003900000,
+        "meter": 1216,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "ok"
+          }
+        ],
+        "result": "pass"
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_unit",
+      "problem": "no person, unit, time signed or answers",
+      "data": {
+        "id": "in_bad_unit",
+        "equipmentId": null,
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1796003600000,
+        "submittedAt": 1796003900000,
+        "meter": 1216,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "ok"
+          }
+        ],
+        "result": "pass"
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_signed",
+      "problem": "no person, unit, time signed or answers",
+      "data": {
+        "id": "in_bad_signed",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1796003600000,
+        "submittedAt": "1796003900000",
+        "meter": 1216,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "ok"
+          }
+        ],
+        "result": "pass"
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_answers",
+      "problem": "no person, unit, time signed or answers",
+      "data": {
+        "id": "in_bad_answers",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1796003600000,
+        "submittedAt": 1796003900000,
+        "meter": 1216,
+        "answers": {},
+        "result": "pass"
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_answer",
+      "problem": "an answer that is not the shape the app writes",
+      "data": {
+        "id": "in_bad_answer",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1796003600000,
+        "submittedAt": 1796003900000,
+        "meter": 1216,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "ok"
+          },
+          "bo"
+        ],
+        "result": "pass"
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_answer_item",
+      "problem": "an answer that is not the shape the app writes",
+      "data": {
+        "id": "in_bad_answer_item",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1796003600000,
+        "submittedAt": 1796003900000,
+        "meter": 1216,
+        "answers": [
+          {
+            "itemId": 3,
+            "answer": "ok"
+          }
+        ],
+        "result": "pass"
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_answer_mark",
+      "problem": "an answer that is not the shape the app writes",
+      "data": {
+        "id": "in_bad_answer_mark",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1796003600000,
+        "submittedAt": 1796003900000,
+        "meter": 1216,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "BO",
+            "note": "Horn out"
+          }
+        ],
+        "result": "pass"
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_answer_note",
+      "problem": "an answer that is not the shape the app writes",
+      "data": {
+        "id": "in_bad_answer_note",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1796003600000,
+        "submittedAt": 1796003900000,
+        "meter": 1216,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "bo",
+            "note": null
+          }
+        ],
+        "result": "defect"
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_answer_hazard",
+      "problem": "an answer that is not the shape the app writes",
+      "data": {
+        "id": "in_bad_answer_hazard",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1796003600000,
+        "submittedAt": 1796003900000,
+        "meter": 1216,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "bo",
+            "note": "Horn out",
+            "hazard": "no"
+          }
+        ],
+        "result": "defect"
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_meter",
+      "problem": "no equipment hours",
+      "data": {
+        "id": "in_bad_meter",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1796003600000,
+        "submittedAt": 1796003900000,
+        "meter": "1216",
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "ok"
+          }
+        ],
+        "result": "pass"
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_started",
+      "problem": "no time started",
+      "data": {
+        "id": "in_bad_started",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "submittedAt": 1796003900000,
+        "meter": 1216,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "ok"
+          }
+        ],
+        "result": "pass"
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_template",
+      "problem": "no checklist it was made on",
+      "data": {
+        "id": "in_bad_template",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "templateVersion": 1,
+        "startedAt": 1796003600000,
+        "submittedAt": 1796003900000,
+        "meter": 1216,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "ok"
+          }
+        ],
+        "result": "pass"
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_template_version",
+      "problem": "no checklist it was made on",
+      "data": {
+        "id": "in_bad_template_version",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": "1",
+        "startedAt": 1796003600000,
+        "submittedAt": 1796003900000,
+        "meter": 1216,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "ok"
+          }
+        ],
+        "result": "pass"
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_fuel",
+      "problem": "fuel, comments or a request that are not the shape the app writes",
+      "data": {
+        "id": "in_bad_fuel",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1796003600000,
+        "submittedAt": 1796003900000,
+        "meter": 1216,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "ok"
+          }
+        ],
+        "result": "pass",
+        "fuelGal": "20"
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_comments",
+      "problem": "fuel, comments or a request that are not the shape the app writes",
+      "data": {
+        "id": "in_bad_comments",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1796003600000,
+        "submittedAt": 1796003900000,
+        "meter": 1216,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "ok"
+          }
+        ],
+        "result": "pass",
+        "comments": null
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_mrf",
+      "problem": "fuel, comments or a request that are not the shape the app writes",
+      "data": {
+        "id": "in_bad_mrf",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1796003600000,
+        "submittedAt": 1796003900000,
+        "meter": 1216,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "ok"
+          }
+        ],
+        "result": "pass",
+        "mrfId": 1001
+      }
+    },
+    {
+      "kind": "inspection",
+      "id": "in_bad_decision",
+      "problem": "fuel, comments or a request that are not the shape the app writes",
+      "data": {
+        "id": "in_bad_decision",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "templateId": "operator-equipment-checklist",
+        "templateVersion": 1,
+        "startedAt": 1796003600000,
+        "submittedAt": 1796003900000,
+        "meter": 1216,
+        "answers": [
+          {
+            "itemId": "line-1",
+            "answer": "ok"
+          }
+        ],
+        "result": "defect",
+        "decision": "park"
+      }
+    },
+    {
+      "kind": "opLog",
+      "id": "op_bad_person",
+      "problem": "no person, unit or start time",
+      "data": {
+        "id": "op_bad_person",
+        "equipmentId": "eq_t14",
+        "employeeId": 7,
+        "inspectionId": "in_ortiz_2",
+        "startAt": 1796004000000,
+        "startMeter": 1216
+      }
+    },
+    {
+      "kind": "opLog",
+      "id": "op_bad_unit",
+      "problem": "no person, unit or start time",
+      "data": {
+        "id": "op_bad_unit",
+        "employeeId": "emp_sam",
+        "inspectionId": "in_ortiz_2",
+        "startAt": 1796004000000,
+        "startMeter": 1216
+      }
+    },
+    {
+      "kind": "opLog",
+      "id": "op_bad_start",
+      "problem": "no person, unit or start time",
+      "data": {
+        "id": "op_bad_start",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "inspectionId": "in_ortiz_2",
+        "startAt": null,
+        "startMeter": 1216
+      }
+    },
+    {
+      "kind": "opLog",
+      "id": "op_bad_end",
+      "problem": "an end of use that is not the shape the app writes",
+      "data": {
+        "id": "op_bad_end",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "inspectionId": "in_ortiz_2",
+        "startAt": 1796004000000,
+        "startMeter": 1216,
+        "endAt": "1796032400000",
+        "endMeter": 1224
+      }
+    },
+    {
+      "kind": "opLog",
+      "id": "op_bad_end_meter",
+      "problem": "an end of use that is not the shape the app writes",
+      "data": {
+        "id": "op_bad_end_meter",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "inspectionId": "in_ortiz_2",
+        "startAt": 1796004000000,
+        "startMeter": 1216,
+        "endAt": 1796032400000,
+        "endMeter": null
+      }
+    },
+    {
+      "kind": "opLog",
+      "id": "op_bad_fuel",
+      "problem": "an end of use that is not the shape the app writes",
+      "data": {
+        "id": "op_bad_fuel",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "inspectionId": "in_ortiz_2",
+        "startAt": 1796004000000,
+        "startMeter": 1216,
+        "endAt": 1796032400000,
+        "endMeter": 1224,
+        "fuelGal": "35"
+      }
+    },
+    {
+      "kind": "opLog",
+      "id": "op_bad_notes",
+      "problem": "an end of use that is not the shape the app writes",
+      "data": {
+        "id": "op_bad_notes",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "inspectionId": "in_ortiz_2",
+        "startAt": 1796004000000,
+        "startMeter": 1216,
+        "endAt": 1796032400000,
+        "endMeter": 1224,
+        "notes": 1
+      }
+    },
+    {
+      "kind": "opLog",
+      "id": "op_bad_parked",
+      "problem": "an end of use that is not the shape the app writes",
+      "data": {
+        "id": "op_bad_parked",
+        "equipmentId": "eq_t14",
+        "employeeId": "emp_sam",
+        "inspectionId": "in_ortiz_2",
+        "startAt": 1796004000000,
+        "startMeter": 1216,
+        "endAt": 1796032400000,
+        "endMeter": 1224,
+        "parkedSafely": "yes"
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_person",
+      "problem": "no person, time signed or lines",
+      "data": {
+        "id": "ex_bad_person",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_signed",
+      "problem": "no person, time signed or lines",
+      "data": {
+        "id": "ex_bad_signed",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": "1796007800000",
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_rows",
+      "problem": "no person, time signed or lines",
+      "data": {
+        "id": "ex_bad_rows",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": null,
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_conditions",
+      "problem": "no person, time signed or lines",
+      "data": {
+        "id": "ex_bad_conditions",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": {}
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_shift_blank",
+      "problem": "no shift",
+      "data": {
+        "id": "ex_bad_shift_blank",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "\t\n\u000b\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_shift_number",
+      "problem": "no shift",
+      "data": {
+        "id": "ex_bad_shift_number",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": 1,
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_area",
+      "problem": "no area",
+      "data": {
+        "id": "ex_bad_area",
+        "sheetId": "area-a",
+        "area": null,
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_started",
+      "problem": "no time started",
+      "data": {
+        "id": "ex_bad_started",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_row",
+      "problem": "a line of the area sheet that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_row",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          },
+          "row-2"
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_row_id",
+      "problem": "a line of the area sheet that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_row_id",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": 1,
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_row_label",
+      "problem": "a line of the area sheet that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_row_label",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_row_guarding",
+      "problem": "a line of the area sheet that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_row_guarding",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "x",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_row_electrical",
+      "problem": "a line of the area sheet that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_row_electrical",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": null,
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_row_access",
+      "problem": "a line of the area sheet that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_row_access",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          },
+          {
+            "id": "row-2",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_row_other",
+      "problem": "a line of the area sheet that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_row_other",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "other_1",
+            "label": "Stair rail",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok",
+            "other": "yes"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_row_note",
+      "problem": "a line of the area sheet that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_row_note",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "bo",
+            "electrical": "ok",
+            "access": "ok",
+            "note": 3
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_row_danger",
+      "problem": "a line of the area sheet that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_row_danger",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "bo",
+            "electrical": "ok",
+            "access": "ok",
+            "note": "Guard off the belt.",
+            "danger": "true"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_row_fixed",
+      "problem": "a line of the area sheet that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_row_fixed",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "bo",
+            "electrical": "ok",
+            "access": "ok",
+            "note": "Guard off the belt.",
+            "fixed": "2026-11-30"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_row_fixed_at",
+      "problem": "a line of the area sheet that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_row_fixed_at",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "bo",
+            "electrical": "ok",
+            "access": "ok",
+            "note": "Guard off the belt.",
+            "fixed": {
+              "by": "emp_lee",
+              "note": "Guard back on."
+            }
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_row_fixed_by",
+      "problem": "a line of the area sheet that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_row_fixed_by",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "bo",
+            "electrical": "ok",
+            "access": "ok",
+            "note": "Guard off the belt.",
+            "fixed": {
+              "at": 1796108000000,
+              "by": null,
+              "note": "Guard back on."
+            }
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_row_fixed_note",
+      "problem": "a line of the area sheet that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_row_fixed_note",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "bo",
+            "electrical": "ok",
+            "access": "ok",
+            "note": "Guard off the belt.",
+            "fixed": {
+              "at": 1796108000000,
+              "by": "emp_lee",
+              "note": 0
+            }
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_row_mrf",
+      "problem": "a line of the area sheet that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_row_mrf",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "bo",
+            "electrical": "ok",
+            "access": "ok",
+            "note": "Guard off the belt.",
+            "mrfId": 1002
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_cond",
+      "problem": "a line of the conditions page that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_cond",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          },
+          null
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_cond_id",
+      "problem": "a line of the conditions page that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_cond_id",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "answer": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_cond_answer",
+      "problem": "a line of the conditions page that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_cond_answer",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "yes"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_cond_note",
+      "problem": "a line of the conditions page that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_cond_note",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-2",
+            "answer": "bo",
+            "note": []
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_cond_danger",
+      "problem": "a line of the conditions page that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_cond_danger",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-2",
+            "answer": "bo",
+            "note": "Loose cable.",
+            "danger": null
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_cond_fixed",
+      "problem": "a line of the conditions page that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_cond_fixed",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-2",
+            "answer": "bo",
+            "note": "Loose cable.",
+            "fixed": true
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_cond_fixed_at",
+      "problem": "a line of the conditions page that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_cond_fixed_at",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-2",
+            "answer": "bo",
+            "note": "Loose cable.",
+            "fixed": {
+              "at": "1796108000000",
+              "by": "emp_lee",
+              "note": "Guard back on."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_cond_fixed_by",
+      "problem": "a line of the conditions page that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_cond_fixed_by",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-2",
+            "answer": "bo",
+            "note": "Loose cable.",
+            "fixed": {
+              "at": 1796108000000,
+              "note": "Guard back on."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_cond_fixed_note",
+      "problem": "a line of the conditions page that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_cond_fixed_note",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-2",
+            "answer": "bo",
+            "note": "Loose cable.",
+            "fixed": {
+              "at": 1796108000000,
+              "by": "emp_lee",
+              "note": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_cond_mrf",
+      "problem": "a line of the conditions page that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_cond_mrf",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          },
+          {
+            "id": "cond-2",
+            "answer": "bo",
+            "note": "Loose cable.",
+            "mrfId": {}
+          }
+        ]
+      }
+    },
+    {
+      "kind": "exam",
+      "id": "ex_bad_single",
+      "problem": "a sheet that is not the shape the app writes",
+      "data": {
+        "id": "ex_bad_single",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1796007200000,
+        "submittedAt": 1796007800000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "cond-1",
+            "answer": "ok"
+          }
+        ],
+        "single": "true"
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_number",
+      "problem": "no number, date, status or person",
+      "data": {
+        "id": "mrf_bad_number",
+        "number": "1101",
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_number_infinite",
+      "problem": "no number, date, status or person",
+      "data": {
+        "id": "mrf_bad_number_infinite",
+        "number": 179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_created",
+      "problem": "no number, date, status or person",
+      "data": {
+        "id": "mrf_bad_created",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_status_type",
+      "problem": "no number, date, status or person",
+      "data": {
+        "id": "mrf_bad_status_type",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": 3,
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_person",
+      "problem": "no number, date, status or person",
+      "data": {
+        "id": "mrf_bad_person",
+        "number": 1101,
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_badnum_4",
+      "problem": "a request number that is not a whole number from 1 to 9,999,999",
+      "data": {
+        "id": "mrf_badnum_4",
+        "number": 0.9999999999999999,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_badnum_5",
+      "problem": "a request number that is not a whole number from 1 to 9,999,999",
+      "data": {
+        "id": "mrf_badnum_5",
+        "number": 1.0000000000000002,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_badnum_6",
+      "problem": "a request number that is not a whole number from 1 to 9,999,999",
+      "data": {
+        "id": "mrf_badnum_6",
+        "number": 9999999.9999999999,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_badnum_7",
+      "problem": "a request number that is not a whole number from 1 to 9,999,999",
+      "data": {
+        "id": "mrf_badnum_7",
+        "number": 9999999.000000002,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_badnum_8",
+      "problem": "a request number that is not a whole number from 1 to 9,999,999",
+      "data": {
+        "id": "mrf_badnum_8",
+        "number": -5,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_badnum_9",
+      "problem": "a request number that is not a whole number from 1 to 9,999,999",
+      "data": {
+        "id": "mrf_badnum_9",
+        "number": 0.5,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_event",
+      "problem": "a history that is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_event",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          "open"
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_event_at",
+      "problem": "a history that is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_event_at",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": "1796010800000",
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_event_by",
+      "problem": "a history that is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_event_by",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_event_status",
+      "problem": "a history that is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_event_status",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1796018000000,
+            "by": "emp_riley",
+            "status": "closed"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_event_note",
+      "problem": "a history that is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_event_note",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "in_progress",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1796018000000,
+            "by": "emp_riley",
+            "status": "in_progress",
+            "note": null
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_event_assigned",
+      "problem": "a history that is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_event_assigned",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1796018000000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": 7
+          }
+        ],
+        "assignedTo": "emp_lee"
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_item",
+      "problem": "a line it was sent for that is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_item",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Seat belt",
+            "note": "Frayed",
+            "cfr": "56.14130"
+          },
+          "Mirrors"
+        ],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_item_label",
+      "problem": "a line it was sent for that is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_item_label",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [
+          {
+            "note": "Frayed",
+            "cfr": "56.14130"
+          }
+        ],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_item_note",
+      "problem": "a line it was sent for that is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_item_note",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Seat belt",
+            "note": 5,
+            "cfr": "56.14130"
+          }
+        ],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_item_cfr",
+      "problem": "a line it was sent for that is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_item_cfr",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Seat belt",
+            "note": "Frayed",
+            "cfr": null
+          }
+        ],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_description",
+      "problem": "a problem, location or red tag that is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_description",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": null,
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_location",
+      "problem": "a problem, location or red tag that is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_location",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ],
+        "location": 12
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_meter",
+      "problem": "a problem, location or red tag that is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_meter",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ],
+        "equipmentId": "eq_t14",
+        "meter": "1216"
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_meter_infinite",
+      "problem": "a problem, location or red tag that is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_meter_infinite",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ],
+        "equipmentId": "eq_t14",
+        "meter": -179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_unit",
+      "problem": "what it points at, or how it was completed, is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_unit",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ],
+        "equipmentId": null
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_checklist",
+      "problem": "what it points at, or how it was completed, is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_checklist",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ],
+        "equipmentId": "eq_t14",
+        "inspectionId": 5
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_exam",
+      "problem": "what it points at, or how it was completed, is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_exam",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ],
+        "examId": {},
+        "findingKey": "row:row-2"
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_finding",
+      "problem": "what it points at, or how it was completed, is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_finding",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ],
+        "examId": "ex_quinn_1",
+        "findingKey": [
+          "row-2"
+        ]
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_assigned",
+      "problem": "what it points at, or how it was completed, is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_assigned",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ],
+        "assignedTo": false
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_completed_by",
+      "problem": "what it points at, or how it was completed, is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_completed_by",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ],
+        "completedAt": 1796032400000,
+        "completedBy": null,
+        "remarks": "Belt replaced."
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_remarks",
+      "problem": "what it points at, or how it was completed, is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_remarks",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ],
+        "completedAt": 1796032400000,
+        "completedBy": "emp_lee",
+        "remarks": 0
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_completed_at",
+      "problem": "what it points at, or how it was completed, is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_completed_at",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ],
+        "completedAt": "1796032400000",
+        "completedBy": "emp_lee",
+        "remarks": "Belt replaced."
+      }
+    },
+    {
+      "kind": "mrf",
+      "id": "mrf_bad_time_spent",
+      "problem": "what it points at, or how it was completed, is not the shape the app writes",
+      "data": {
+        "id": "mrf_bad_time_spent",
+        "number": 1101,
+        "requestedBy": "emp_sam",
+        "createdAt": 1796010800000,
+        "description": "Seat belt frayed.",
+        "priority": "routine",
+        "items": [],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1796010800000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ],
+        "completedAt": 1796032400000,
+        "completedBy": "emp_lee",
+        "remarks": "Belt replaced.",
+        "timeSpent": "1.5 h"
       }
     }
   ],

@@ -20,7 +20,8 @@ after(async () => {
 
 const ROLES = ['anon', 'authenticated', 'service_role'];
 
-// Who may call each function in schema public. Everything else is private.
+// Who may call each function in schema public. Everything else is private, and a function listed with nobody
+// is a private one named here on purpose.
 const CALLABLE_BY = {
   // Signed in only (migration 20261122000100): before anyone is signed in, the app looks a code up through
   // the crew-auth function, under its limit on tries (crew_lookup).
@@ -37,6 +38,9 @@ const CALLABLE_BY = {
   push_records: ['authenticated'],
   // The phones read the company's settings, roster, fleet and area sheets (migration 20261120000100).
   read_shared_records: ['authenticated'],
+  // The shape of the seven kinds a person makes, as phones read them (migration 20261130000100): push_records
+  // asks it from 20261130000300 on, and no API role calls it.
+  record_problem: [],
   // Deleting an account (migration 20261120000200): what deleting it means in each of the caller's
   // companies, and a last supervisor closing a company nobody else can take over. Neither takes an
   // account id: the delete-account function asks them with the person's own token.
