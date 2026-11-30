@@ -85,6 +85,12 @@ function change(kind, id, record, base) {
   return { key: `${kind}:${id}`, kind, id, rev: record === null ? DELETED : revOf(record), ...(base ? { base } : null), record };
 }
 
+/** An exam with no line fixed and no request pointed at: the fixture's links name records a test did not make. */
+function unlinked(exam) {
+  const bare = ({ fixed, mrfId, ...line }) => line;
+  return { ...exam, rows: exam.rows.map(bare), conditions: exam.conditions.map(bare) };
+}
+
 /** A made-up record of a kind. */
 function recordOf(kind, id, extra = {}) {
   const shapes = {
@@ -98,9 +104,9 @@ function recordOf(kind, id, extra = {}) {
     shift: sampleRecord('shift', id, { clockOut: undefined }),
     denied: sampleRecord('denied', id),
     leave: sampleRecord('leave', id),
-    inspection: sampleRecord('inspection', id),
+    inspection: sampleRecord('inspection', id, { mrfId: undefined }),
     opLog: sampleRecord('opLog', id),
-    exam: sampleRecord('exam', id),
+    exam: unlinked(sampleRecord('exam', id)),
     mrf: sampleRecord('mrf', id, {
       status: 'open',
       assignedTo: undefined,

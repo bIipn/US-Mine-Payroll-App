@@ -34,8 +34,11 @@ export function sampleRecord(kind, id, patch = {}) {
   fixture ??= JSON.parse(readFileSync(FIXTURE, 'utf8'));
   const found = fixture.good.find((c) => c.kind === kind);
   if (!found) throw new Error(`records.json has no good case of kind "${kind}"; it has ${[...new Set(fixture.good.map((c) => c.kind))].join(', ')}`);
-  const record = Object.assign(structuredClone(found.data), patch, { id });
-  for (const [field, value] of Object.entries(patch)) if (value === undefined) delete record[field];
+  const record = structuredClone(found.data);
+  for (const [field, value] of Object.entries({ ...patch, id })) {
+    if (value === undefined) delete record[field];
+    else record[field] = value;
+  }
   return record;
 }
 

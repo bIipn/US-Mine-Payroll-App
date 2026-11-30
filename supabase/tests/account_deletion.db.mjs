@@ -70,7 +70,7 @@ let made = 0;
 /** A shift as a phone sends it, with push_records, as this account. */
 async function sendShift(account, companyId) {
   const id = `sh-del-${(made += 1)}`;
-  const record = sampleRecord('shift', id, { employeeId: 'emp-1', clockOut: undefined });
+  const record = sampleRecord('shift', id, { employeeId: 'emp-1', clockIn: { at: 1763300000000 + made }, clockOut: undefined });
   const answer = await db
     .as(account)
     .call('push_records', { company_id: companyId, changes: JSON.stringify([{ key: `shift:${id}`, kind: 'shift', id, rev: revOf(record), record }]) });
