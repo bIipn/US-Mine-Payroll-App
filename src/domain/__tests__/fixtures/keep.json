@@ -1,0 +1,1654 @@
+{
+  "about": "What a phone keeps of the records it receives (trimReceived, src/domain/keep.ts) and what the company's server sends each reader (read_company_records), held together case by case at `now`. The reader is the person `reader`, reading once on a supervisor's phone and once on a crew phone. `mine` means both senses at once: the record's person (employeeId, or requestedBy for a request) is the reader's person, and the reader's own account sent it first. `with` lists records the server holds too, pushed before the case's record; one marked `mine` is the reader's own in both senses. `supervisorKeeps` and `crewKeeps` say whether that reader's phone holds the record after a trim: other people's closed records are kept 70 days on a supervisor's phone and 7 on a crew phone, from the start of the day. A crew phone never reads another person's shift or turned-down punch, nor paid leave before stage D (spec section 1), so for those `crewKeeps` is false. No case is kept only because a kept request names it (the checklist or exam a request was made from), which the server need not send; nor a request kept only because another person's kept exam names it on another line. Those are in keep.test.ts alone. Every record is in the strict shape, ids are unique across the file, and the people, units and areas are made up.",
+  "now": 1796061600000,
+  "reader": "emp_bo",
+  "cases": [
+    {
+      "name": "the reader’s own shift, long past both windows",
+      "kind": "shift",
+      "record": {
+        "id": "sh_bo_200d",
+        "employeeId": "emp_bo",
+        "clockIn": {
+          "at": 1778738400000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1778752800000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1778754600000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [],
+        "clockOut": {
+          "at": 1778774400000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        }
+      },
+      "mine": true,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "another person’s shift from this week, which a crew phone never reads",
+      "kind": "shift",
+      "record": {
+        "id": "sh_sam_3d",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1795759200000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1795773600000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1795775400000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [],
+        "clockOut": {
+          "at": 1795795200000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        }
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": false
+    },
+    {
+      "name": "another person’s shift inside a supervisor’s window, past a crew phone’s",
+      "kind": "shift",
+      "record": {
+        "id": "sh_sam_40d",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1792562400000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1792576800000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1792578600000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [],
+        "clockOut": {
+          "at": 1792598400000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        }
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": false
+    },
+    {
+      "name": "another person’s shift past both windows",
+      "kind": "shift",
+      "record": {
+        "id": "sh_sam_100d",
+        "employeeId": "emp_sam",
+        "clockIn": {
+          "at": 1787378400000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1787392800000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1787394600000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": [],
+        "clockOut": {
+          "at": 1787414400000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        }
+      },
+      "mine": false,
+      "supervisorKeeps": false,
+      "crewKeeps": false
+    },
+    {
+      "name": "another person’s shift with no clock-out, long past both windows",
+      "kind": "shift",
+      "record": {
+        "id": "sh_avery_100d_open",
+        "employeeId": "emp_avery",
+        "clockIn": {
+          "at": 1787378400000,
+          "geo": {
+            "lat": 40.001,
+            "lng": -105.001,
+            "accuracyM": 10,
+            "distanceM": 120,
+            "inside": true,
+            "source": "gps"
+          }
+        },
+        "lunches": [
+          {
+            "start": {
+              "at": 1787392800000,
+              "geo": {
+                "lat": 40.001,
+                "lng": -105.001,
+                "accuracyM": 10,
+                "distanceM": 120,
+                "inside": true,
+                "source": "gps"
+              }
+            },
+            "end": {
+              "at": 1787394600000,
+              "auto": true
+            }
+          }
+        ],
+        "breaks": []
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": false
+    },
+    {
+      "name": "another person’s turned-down punch inside a supervisor’s window",
+      "kind": "denied",
+      "record": {
+        "id": "dn_lee_40d",
+        "employeeId": "emp_lee",
+        "at": 1792562400000,
+        "action": "clock_in",
+        "reason": "outside",
+        "geo": {
+          "lat": 40.02,
+          "lng": -105.02,
+          "accuracyM": 15,
+          "distanceM": 2400,
+          "inside": false,
+          "source": "gps"
+        }
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": false
+    },
+    {
+      "name": "another person’s turned-down punch past both windows",
+      "kind": "denied",
+      "record": {
+        "id": "dn_lee_100d",
+        "employeeId": "emp_lee",
+        "at": 1787378400000,
+        "action": "clock_in",
+        "reason": "outside",
+        "geo": {
+          "lat": 40.02,
+          "lng": -105.02,
+          "accuracyM": 15,
+          "distanceM": 2400,
+          "inside": false,
+          "source": "gps"
+        }
+      },
+      "mine": false,
+      "supervisorKeeps": false,
+      "crewKeeps": false
+    },
+    {
+      "name": "the reader’s own turned-down punch, long past both windows",
+      "kind": "denied",
+      "record": {
+        "id": "dn_bo_200d",
+        "employeeId": "emp_bo",
+        "at": 1778738400000,
+        "action": "clock_in",
+        "reason": "outside",
+        "geo": {
+          "lat": 40.02,
+          "lng": -105.02,
+          "accuracyM": 15,
+          "distanceM": 2400,
+          "inside": false,
+          "source": "gps"
+        }
+      },
+      "mine": true,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "paid leave for another person this week, which a crew phone never reads",
+      "kind": "leave",
+      "record": {
+        "id": "lv_ana_3d",
+        "employeeId": "emp_ana",
+        "day": 1795737600000,
+        "type": "pto",
+        "hours": 800,
+        "enteredBy": "emp_riley",
+        "at": 1795564800000
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": false
+    },
+    {
+      "name": "paid leave for another person inside a supervisor’s window",
+      "kind": "leave",
+      "record": {
+        "id": "lv_ana_40d",
+        "employeeId": "emp_ana",
+        "day": 1792540800000,
+        "type": "pto",
+        "hours": 800,
+        "enteredBy": "emp_riley",
+        "at": 1792368000000
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": false
+    },
+    {
+      "name": "paid leave for another person past both windows",
+      "kind": "leave",
+      "record": {
+        "id": "lv_ana_100d",
+        "employeeId": "emp_ana",
+        "day": 1787356800000,
+        "type": "pto",
+        "hours": 800,
+        "enteredBy": "emp_riley",
+        "at": 1787184000000
+      },
+      "mine": false,
+      "supervisorKeeps": false,
+      "crewKeeps": false
+    },
+    {
+      "name": "another person’s checklist that passed, this week",
+      "kind": "inspection",
+      "record": {
+        "id": "in_sam_3d",
+        "equipmentId": "eq_t14",
+        "category": "haul_truck",
+        "employeeId": "emp_sam",
+        "templateId": "operator_equipment_checklist",
+        "templateVersion": 1,
+        "startedAt": 1795762440000,
+        "submittedAt": 1795762800000,
+        "meter": 1200,
+        "answers": [
+          {
+            "itemId": "tires",
+            "answer": "ok"
+          },
+          {
+            "itemId": "lights",
+            "answer": "ok"
+          },
+          {
+            "itemId": "windows_mirrors",
+            "answer": "ok"
+          }
+        ],
+        "result": "pass"
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "another person’s checklist that passed, inside a supervisor’s window only",
+      "kind": "inspection",
+      "record": {
+        "id": "in_sam_40d",
+        "equipmentId": "eq_t14",
+        "category": "haul_truck",
+        "employeeId": "emp_sam",
+        "templateId": "operator_equipment_checklist",
+        "templateVersion": 1,
+        "startedAt": 1792565640000,
+        "submittedAt": 1792566000000,
+        "meter": 1200,
+        "answers": [
+          {
+            "itemId": "tires",
+            "answer": "ok"
+          },
+          {
+            "itemId": "lights",
+            "answer": "ok"
+          },
+          {
+            "itemId": "windows_mirrors",
+            "answer": "ok"
+          }
+        ],
+        "result": "pass"
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": false
+    },
+    {
+      "name": "another person’s checklist that passed, past both windows",
+      "kind": "inspection",
+      "record": {
+        "id": "in_sam_100d",
+        "equipmentId": "eq_t14",
+        "category": "haul_truck",
+        "employeeId": "emp_sam",
+        "templateId": "operator_equipment_checklist",
+        "templateVersion": 1,
+        "startedAt": 1787381640000,
+        "submittedAt": 1787382000000,
+        "meter": 1200,
+        "answers": [
+          {
+            "itemId": "tires",
+            "answer": "ok"
+          },
+          {
+            "itemId": "lights",
+            "answer": "ok"
+          },
+          {
+            "itemId": "windows_mirrors",
+            "answer": "ok"
+          }
+        ],
+        "result": "pass"
+      },
+      "mine": false,
+      "supervisorKeeps": false,
+      "crewKeeps": false
+    },
+    {
+      "name": "another person’s checklist with a Bad Order sent on no request, past both windows",
+      "kind": "inspection",
+      "record": {
+        "id": "in_sam_100d_bo",
+        "equipmentId": "eq_t14",
+        "category": "haul_truck",
+        "employeeId": "emp_sam",
+        "templateId": "operator_equipment_checklist",
+        "templateVersion": 1,
+        "startedAt": 1787381640000,
+        "submittedAt": 1787382000000,
+        "meter": 1200,
+        "answers": [
+          {
+            "itemId": "tires",
+            "answer": "ok"
+          },
+          {
+            "itemId": "lights",
+            "answer": "bo",
+            "note": "Left headlight out."
+          },
+          {
+            "itemId": "windows_mirrors",
+            "answer": "ok"
+          }
+        ],
+        "result": "defect"
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "another person’s checklist with a Bad Order whose request is still open, past both windows",
+      "kind": "inspection",
+      "record": {
+        "id": "in_avery_100d_bo",
+        "equipmentId": "eq_t14",
+        "category": "haul_truck",
+        "employeeId": "emp_avery",
+        "templateId": "operator_equipment_checklist",
+        "templateVersion": 1,
+        "startedAt": 1787381640000,
+        "submittedAt": 1787382000000,
+        "meter": 1200,
+        "answers": [
+          {
+            "itemId": "tires",
+            "answer": "ok"
+          },
+          {
+            "itemId": "lights",
+            "answer": "bo",
+            "note": "Left headlight out."
+          },
+          {
+            "itemId": "windows_mirrors",
+            "answer": "ok"
+          }
+        ],
+        "result": "defect",
+        "mrfId": "mrf_avery_100d_open"
+      },
+      "with": [
+        {
+          "kind": "mrf",
+          "id": "mrf_avery_100d_open",
+          "record": {
+            "id": "mrf_avery_100d_open",
+            "number": 1101,
+            "requestedBy": "emp_avery",
+            "createdAt": 1787385600000,
+            "equipmentId": "eq_t14",
+            "description": "Left headlight out.",
+            "priority": "routine",
+            "items": [
+              {
+                "label": "Lights",
+                "note": "Left headlight out."
+              }
+            ],
+            "taggedOut": false,
+            "status": "open",
+            "history": [
+              {
+                "at": 1787385600000,
+                "by": "emp_avery",
+                "status": "open"
+              }
+            ],
+            "inspectionId": "in_avery_100d_bo"
+          }
+        }
+      ],
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "another person’s checklist with a Bad Order whose request was completed, past both windows",
+      "kind": "inspection",
+      "record": {
+        "id": "in_avery_120d_bo",
+        "equipmentId": "eq_t14",
+        "category": "haul_truck",
+        "employeeId": "emp_avery",
+        "templateId": "operator_equipment_checklist",
+        "templateVersion": 1,
+        "startedAt": 1785653640000,
+        "submittedAt": 1785654000000,
+        "meter": 1200,
+        "answers": [
+          {
+            "itemId": "tires",
+            "answer": "ok"
+          },
+          {
+            "itemId": "lights",
+            "answer": "bo",
+            "note": "Left headlight out."
+          },
+          {
+            "itemId": "windows_mirrors",
+            "answer": "ok"
+          }
+        ],
+        "result": "defect",
+        "mrfId": "mrf_avery_120d_done"
+      },
+      "with": [
+        {
+          "kind": "mrf",
+          "id": "mrf_avery_120d_done",
+          "record": {
+            "id": "mrf_avery_120d_done",
+            "number": 1102,
+            "requestedBy": "emp_avery",
+            "createdAt": 1785657600000,
+            "equipmentId": "eq_t14",
+            "description": "Left headlight out.",
+            "priority": "routine",
+            "items": [
+              {
+                "label": "Lights",
+                "note": "Left headlight out."
+              }
+            ],
+            "taggedOut": false,
+            "status": "completed",
+            "history": [
+              {
+                "at": 1785657600000,
+                "by": "emp_avery",
+                "status": "open"
+              },
+              {
+                "at": 1785661200000,
+                "by": "emp_riley",
+                "status": "open",
+                "assignedTo": "emp_lee"
+              },
+              {
+                "at": 1786525200000,
+                "by": "emp_lee",
+                "status": "completed",
+                "note": "Headlight replaced."
+              }
+            ],
+            "inspectionId": "in_avery_120d_bo",
+            "assignedTo": "emp_lee",
+            "completedAt": 1786525200000,
+            "timeSpent": 50,
+            "completedBy": "emp_lee",
+            "remarks": "Headlight replaced."
+          }
+        }
+      ],
+      "mine": false,
+      "supervisorKeeps": false,
+      "crewKeeps": false
+    },
+    {
+      "name": "another person’s checklist with a Bad Order whose request says completed but has no date completed, past both windows",
+      "kind": "inspection",
+      "record": {
+        "id": "in_lee_100d_bo",
+        "equipmentId": "eq_t14",
+        "category": "haul_truck",
+        "employeeId": "emp_lee",
+        "templateId": "operator_equipment_checklist",
+        "templateVersion": 1,
+        "startedAt": 1787381640000,
+        "submittedAt": 1787382000000,
+        "meter": 1200,
+        "answers": [
+          {
+            "itemId": "tires",
+            "answer": "ok"
+          },
+          {
+            "itemId": "lights",
+            "answer": "bo",
+            "note": "Left headlight out."
+          },
+          {
+            "itemId": "windows_mirrors",
+            "answer": "ok"
+          }
+        ],
+        "result": "defect",
+        "mrfId": "mrf_lee_100d_nodate"
+      },
+      "with": [
+        {
+          "kind": "mrf",
+          "id": "mrf_lee_100d_nodate",
+          "record": {
+            "id": "mrf_lee_100d_nodate",
+            "number": 1103,
+            "requestedBy": "emp_lee",
+            "createdAt": 1787385600000,
+            "equipmentId": "eq_t14",
+            "description": "Left headlight out.",
+            "priority": "routine",
+            "items": [
+              {
+                "label": "Lights",
+                "note": "Left headlight out."
+              }
+            ],
+            "taggedOut": false,
+            "status": "completed",
+            "history": [
+              {
+                "at": 1787385600000,
+                "by": "emp_lee",
+                "status": "open"
+              },
+              {
+                "at": 1787392800000,
+                "by": "emp_lee",
+                "status": "completed"
+              }
+            ],
+            "inspectionId": "in_lee_100d_bo"
+          }
+        }
+      ],
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "a request another person made and completed long ago, named by the reader’s own checklist",
+      "kind": "mrf",
+      "record": {
+        "id": "mrf_ana_100d",
+        "number": 1104,
+        "requestedBy": "emp_ana",
+        "createdAt": 1787385600000,
+        "equipmentId": "eq_t14",
+        "description": "Left headlight out.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Lights",
+            "note": "Left headlight out."
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1787385600000,
+            "by": "emp_ana",
+            "status": "open"
+          },
+          {
+            "at": 1787389200000,
+            "by": "emp_ana",
+            "status": "open",
+            "assignedTo": "emp_ana"
+          },
+          {
+            "at": 1787472000000,
+            "by": "emp_ana",
+            "status": "completed",
+            "note": "Headlight replaced."
+          }
+        ],
+        "inspectionId": "in_bo_100d_bo",
+        "assignedTo": "emp_ana",
+        "completedAt": 1787472000000,
+        "timeSpent": 50,
+        "completedBy": "emp_ana",
+        "remarks": "Headlight replaced."
+      },
+      "with": [
+        {
+          "kind": "inspection",
+          "id": "in_bo_100d_bo",
+          "record": {
+            "id": "in_bo_100d_bo",
+            "equipmentId": "eq_t14",
+            "category": "haul_truck",
+            "employeeId": "emp_bo",
+            "templateId": "operator_equipment_checklist",
+            "templateVersion": 1,
+            "startedAt": 1787381640000,
+            "submittedAt": 1787382000000,
+            "meter": 1200,
+            "answers": [
+              {
+                "itemId": "tires",
+                "answer": "ok"
+              },
+              {
+                "itemId": "lights",
+                "answer": "bo",
+                "note": "Left headlight out."
+              },
+              {
+                "itemId": "windows_mirrors",
+                "answer": "ok"
+              }
+            ],
+            "result": "defect",
+            "mrfId": "mrf_ana_100d"
+          },
+          "mine": true
+        }
+      ],
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "a request another person made and completed long ago, named by a line of the reader’s own exam",
+      "kind": "mrf",
+      "record": {
+        "id": "mrf_riley_100d",
+        "number": 1105,
+        "requestedBy": "emp_riley",
+        "createdAt": 1787385600000,
+        "description": "Guard off the belt.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Line two",
+            "note": "Guard off the belt."
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1787385600000,
+            "by": "emp_riley",
+            "status": "open"
+          },
+          {
+            "at": 1787389200000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1787472000000,
+            "by": "emp_lee",
+            "status": "completed",
+            "note": "Guard put back on."
+          }
+        ],
+        "location": "Area A",
+        "examId": "ex_bo_100d",
+        "findingKey": "row:row-2",
+        "assignedTo": "emp_lee",
+        "completedAt": 1787472000000,
+        "timeSpent": 50,
+        "completedBy": "emp_lee",
+        "remarks": "Guard put back on."
+      },
+      "with": [
+        {
+          "kind": "exam",
+          "id": "ex_bo_100d",
+          "record": {
+            "id": "ex_bo_100d",
+            "sheetId": "area-a",
+            "area": "Area A",
+            "employeeId": "emp_bo",
+            "shift": "day",
+            "startedAt": 1787380800000,
+            "submittedAt": 1787382000000,
+            "rows": [
+              {
+                "id": "row-1",
+                "label": "Line one",
+                "guarding": "ok",
+                "electrical": "ok",
+                "access": "ok"
+              },
+              {
+                "id": "row-2",
+                "label": "Line two",
+                "guarding": "bo",
+                "electrical": "ok",
+                "access": "ok",
+                "note": "Guard off the belt.",
+                "fixed": {
+                  "at": 1787472000000,
+                  "by": "emp_lee",
+                  "note": "Guard put back on."
+                },
+                "mrfId": "mrf_riley_100d"
+              }
+            ],
+            "conditions": [
+              {
+                "id": "ground",
+                "answer": "ok"
+              },
+              {
+                "id": "berms",
+                "answer": "ok"
+              },
+              {
+                "id": "walkways",
+                "answer": "ok"
+              }
+            ]
+          },
+          "mine": true
+        }
+      ],
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "the reader’s own request, completed long ago",
+      "kind": "mrf",
+      "record": {
+        "id": "mrf_bo_200d",
+        "number": 1106,
+        "requestedBy": "emp_bo",
+        "createdAt": 1778745600000,
+        "equipmentId": "eq_t14",
+        "description": "Left headlight out.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Lights",
+            "note": "Left headlight out."
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1778745600000,
+            "by": "emp_bo",
+            "status": "open"
+          },
+          {
+            "at": 1778749200000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1778832000000,
+            "by": "emp_lee",
+            "status": "completed",
+            "note": "Headlight replaced."
+          }
+        ],
+        "assignedTo": "emp_lee",
+        "completedAt": 1778832000000,
+        "timeSpent": 50,
+        "completedBy": "emp_lee",
+        "remarks": "Headlight replaced."
+      },
+      "mine": true,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "another person’s request still open, past both windows",
+      "kind": "mrf",
+      "record": {
+        "id": "mrf_sam_100d_open",
+        "number": 1107,
+        "requestedBy": "emp_sam",
+        "createdAt": 1787385600000,
+        "equipmentId": "eq_t14",
+        "description": "Left headlight out.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Lights",
+            "note": "Left headlight out."
+          }
+        ],
+        "taggedOut": false,
+        "status": "open",
+        "history": [
+          {
+            "at": 1787385600000,
+            "by": "emp_sam",
+            "status": "open"
+          }
+        ]
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "another person’s request with work started, past both windows",
+      "kind": "mrf",
+      "record": {
+        "id": "mrf_sam_100d_started",
+        "number": 1108,
+        "requestedBy": "emp_sam",
+        "createdAt": 1787385600000,
+        "equipmentId": "eq_t14",
+        "description": "Left headlight out.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Lights",
+            "note": "Left headlight out."
+          }
+        ],
+        "taggedOut": false,
+        "status": "in_progress",
+        "history": [
+          {
+            "at": 1787385600000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1787389200000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1787392800000,
+            "by": "emp_lee",
+            "status": "in_progress",
+            "note": "Waiting on a bulb."
+          }
+        ],
+        "assignedTo": "emp_lee"
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "another person’s request made long ago and completed this week",
+      "kind": "mrf",
+      "record": {
+        "id": "mrf_sam_100d_done3d",
+        "number": 1109,
+        "requestedBy": "emp_sam",
+        "createdAt": 1787385600000,
+        "equipmentId": "eq_t14",
+        "description": "Left headlight out.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Lights",
+            "note": "Left headlight out."
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1787385600000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1787389200000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1795770000000,
+            "by": "emp_lee",
+            "status": "completed",
+            "note": "Headlight replaced."
+          }
+        ],
+        "assignedTo": "emp_lee",
+        "completedAt": 1795770000000,
+        "timeSpent": 50,
+        "completedBy": "emp_lee",
+        "remarks": "Headlight replaced."
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "another person’s request completed inside a supervisor’s window only",
+      "kind": "mrf",
+      "record": {
+        "id": "mrf_sam_60d_done40d",
+        "number": 1110,
+        "requestedBy": "emp_sam",
+        "createdAt": 1790841600000,
+        "equipmentId": "eq_t14",
+        "description": "Left headlight out.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Lights",
+            "note": "Left headlight out."
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1790841600000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1790845200000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1792573200000,
+            "by": "emp_lee",
+            "status": "completed",
+            "note": "Headlight replaced."
+          }
+        ],
+        "assignedTo": "emp_lee",
+        "completedAt": 1792573200000,
+        "timeSpent": 50,
+        "completedBy": "emp_lee",
+        "remarks": "Headlight replaced."
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": false
+    },
+    {
+      "name": "another person’s request made and completed past both windows",
+      "kind": "mrf",
+      "record": {
+        "id": "mrf_sam_120d_done100d",
+        "number": 1111,
+        "requestedBy": "emp_sam",
+        "createdAt": 1785657600000,
+        "equipmentId": "eq_t14",
+        "description": "Left headlight out.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Lights",
+            "note": "Left headlight out."
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1785657600000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1785661200000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_lee"
+          },
+          {
+            "at": 1787389200000,
+            "by": "emp_lee",
+            "status": "completed",
+            "note": "Headlight replaced."
+          }
+        ],
+        "assignedTo": "emp_lee",
+        "completedAt": 1787389200000,
+        "timeSpent": 50,
+        "completedBy": "emp_lee",
+        "remarks": "Headlight replaced."
+      },
+      "mine": false,
+      "supervisorKeeps": false,
+      "crewKeeps": false
+    },
+    {
+      "name": "a request another person made, assigned to the reader and completed by them past both windows",
+      "kind": "mrf",
+      "record": {
+        "id": "mrf_sam_120d_bo_did",
+        "number": 1112,
+        "requestedBy": "emp_sam",
+        "createdAt": 1785657600000,
+        "equipmentId": "eq_t14",
+        "description": "Left headlight out.",
+        "priority": "routine",
+        "items": [
+          {
+            "label": "Lights",
+            "note": "Left headlight out."
+          }
+        ],
+        "taggedOut": false,
+        "status": "completed",
+        "history": [
+          {
+            "at": 1785657600000,
+            "by": "emp_sam",
+            "status": "open"
+          },
+          {
+            "at": 1785661200000,
+            "by": "emp_riley",
+            "status": "open",
+            "assignedTo": "emp_bo"
+          },
+          {
+            "at": 1787389200000,
+            "by": "emp_bo",
+            "status": "completed",
+            "note": "Headlight replaced."
+          }
+        ],
+        "assignedTo": "emp_bo",
+        "completedAt": 1787389200000,
+        "timeSpent": 50,
+        "completedBy": "emp_bo",
+        "remarks": "Headlight replaced."
+      },
+      "mine": false,
+      "supervisorKeeps": false,
+      "crewKeeps": false
+    },
+    {
+      "name": "another person’s use of a unit that has not ended, past both windows",
+      "kind": "opLog",
+      "record": {
+        "id": "op_sam_100d_open",
+        "equipmentId": "eq_l7",
+        "employeeId": "emp_sam",
+        "inspectionId": "in_for_op_sam_100d_open",
+        "startAt": 1787382000000,
+        "startMeter": 3400
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "another person’s ended use, this week",
+      "kind": "opLog",
+      "record": {
+        "id": "op_sam_3d",
+        "equipmentId": "eq_l7",
+        "employeeId": "emp_sam",
+        "inspectionId": "in_for_op_sam_3d",
+        "startAt": 1795762800000,
+        "startMeter": 3400,
+        "endAt": 1795791600000,
+        "endMeter": 3408,
+        "parkedSafely": true
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "another person’s ended use inside a supervisor’s window only",
+      "kind": "opLog",
+      "record": {
+        "id": "op_sam_40d",
+        "equipmentId": "eq_l7",
+        "employeeId": "emp_sam",
+        "inspectionId": "in_for_op_sam_40d",
+        "startAt": 1792566000000,
+        "startMeter": 3400,
+        "endAt": 1792594800000,
+        "endMeter": 3408,
+        "parkedSafely": true
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": false
+    },
+    {
+      "name": "another person’s ended use past both windows",
+      "kind": "opLog",
+      "record": {
+        "id": "op_sam_100d",
+        "equipmentId": "eq_l7",
+        "employeeId": "emp_sam",
+        "inspectionId": "in_for_op_sam_100d",
+        "startAt": 1787382000000,
+        "startMeter": 3400,
+        "endAt": 1787410800000,
+        "endMeter": 3408,
+        "parkedSafely": true
+      },
+      "mine": false,
+      "supervisorKeeps": false,
+      "crewKeeps": false
+    },
+    {
+      "name": "the reader’s own ended use, long past both windows",
+      "kind": "opLog",
+      "record": {
+        "id": "op_bo_200d",
+        "equipmentId": "eq_l7",
+        "employeeId": "emp_bo",
+        "inspectionId": "in_for_op_bo_200d",
+        "startAt": 1778742000000,
+        "startMeter": 3400,
+        "endAt": 1778770800000,
+        "endMeter": 3408,
+        "parkedSafely": true
+      },
+      "mine": true,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "another person’s exam with a line of the area sheet not fixed, past both windows",
+      "kind": "exam",
+      "record": {
+        "id": "ex_riley_100d_row",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1787377200000,
+        "submittedAt": 1787378400000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          },
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "bo",
+            "electrical": "ok",
+            "access": "ok",
+            "note": "Guard off the belt."
+          }
+        ],
+        "conditions": [
+          {
+            "id": "ground",
+            "answer": "ok"
+          },
+          {
+            "id": "berms",
+            "answer": "ok"
+          },
+          {
+            "id": "walkways",
+            "answer": "ok"
+          }
+        ]
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "another person’s exam with a condition not fixed, past both windows",
+      "kind": "exam",
+      "record": {
+        "id": "ex_riley_100d_cond",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1787377200000,
+        "submittedAt": 1787378400000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          },
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "ground",
+            "answer": "ok"
+          },
+          {
+            "id": "berms",
+            "answer": "bo",
+            "note": "Loose cable."
+          },
+          {
+            "id": "walkways",
+            "answer": "ok"
+          }
+        ]
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "another person’s one-column exam with a Bad Order not fixed, past both windows",
+      "kind": "exam",
+      "record": {
+        "id": "ex_riley_100d_single",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1787377200000,
+        "submittedAt": 1787378400000,
+        "single": true,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "bo",
+            "electrical": "bo",
+            "access": "bo",
+            "note": "Guard off the belt."
+          },
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "ground",
+            "answer": "ok"
+          },
+          {
+            "id": "berms",
+            "answer": "ok"
+          },
+          {
+            "id": "walkways",
+            "answer": "ok"
+          }
+        ]
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "another person’s exam with every Bad Order fixed, past both windows",
+      "kind": "exam",
+      "record": {
+        "id": "ex_riley_100d_fixed",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1787377200000,
+        "submittedAt": 1787378400000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          },
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "bo",
+            "electrical": "ok",
+            "access": "ok",
+            "note": "Guard off the belt.",
+            "fixed": {
+              "at": 1787472000000,
+              "by": "emp_riley",
+              "note": "Guard back on."
+            }
+          }
+        ],
+        "conditions": [
+          {
+            "id": "ground",
+            "answer": "ok"
+          },
+          {
+            "id": "berms",
+            "answer": "bo",
+            "note": "Loose cable.",
+            "fixed": {
+              "at": 1787472000000,
+              "by": "emp_riley"
+            }
+          },
+          {
+            "id": "walkways",
+            "answer": "ok"
+          }
+        ]
+      },
+      "mine": false,
+      "supervisorKeeps": false,
+      "crewKeeps": false
+    },
+    {
+      "name": "another person’s clear exam, this week",
+      "kind": "exam",
+      "record": {
+        "id": "ex_riley_3d",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1795758000000,
+        "submittedAt": 1795759200000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          },
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "ground",
+            "answer": "ok"
+          },
+          {
+            "id": "berms",
+            "answer": "ok"
+          },
+          {
+            "id": "walkways",
+            "answer": "ok"
+          }
+        ]
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    },
+    {
+      "name": "another person’s clear exam inside a supervisor’s window only",
+      "kind": "exam",
+      "record": {
+        "id": "ex_riley_40d",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_riley",
+        "shift": "day",
+        "startedAt": 1792561200000,
+        "submittedAt": 1792562400000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          },
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "ground",
+            "answer": "ok"
+          },
+          {
+            "id": "berms",
+            "answer": "ok"
+          },
+          {
+            "id": "walkways",
+            "answer": "ok"
+          }
+        ]
+      },
+      "mine": false,
+      "supervisorKeeps": true,
+      "crewKeeps": false
+    },
+    {
+      "name": "the reader’s own exam, long past both windows",
+      "kind": "exam",
+      "record": {
+        "id": "ex_bo_200d",
+        "sheetId": "area-a",
+        "area": "Area A",
+        "employeeId": "emp_bo",
+        "shift": "day",
+        "startedAt": 1778737200000,
+        "submittedAt": 1778738400000,
+        "rows": [
+          {
+            "id": "row-1",
+            "label": "Line one",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          },
+          {
+            "id": "row-2",
+            "label": "Line two",
+            "guarding": "ok",
+            "electrical": "ok",
+            "access": "ok"
+          }
+        ],
+        "conditions": [
+          {
+            "id": "ground",
+            "answer": "ok"
+          },
+          {
+            "id": "berms",
+            "answer": "ok"
+          },
+          {
+            "id": "walkways",
+            "answer": "ok"
+          }
+        ]
+      },
+      "mine": true,
+      "supervisorKeeps": true,
+      "crewKeeps": true
+    }
+  ]
+}
