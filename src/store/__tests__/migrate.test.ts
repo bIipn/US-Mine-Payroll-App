@@ -177,14 +177,134 @@ describe('migratePersisted', () => {
       connectedCompany: { id: 'c-a', name: 'Test Pit A', role: 'supervisor', userId: 'u1' },
     };
     const next = migratePersisted(v9, 9, false, COMPANY);
-    expect(next.receiving).toEqual(freshReceiving('c-a', 'supervisor'));
+    // Version 11 then reads from the start under the next epoch, and what an older build noted as sent is not yet proof.
+    const from9 = { epoch: 2, unconfirmed: { 'shift:s1': true } };
+    expect(next.receiving).toEqual({ ...freshReceiving('c-a', 'supervisor'), ...from9 });
     expect(next.synced).toEqual({ 'shift:s1': 'abc' });
     expect(next.shifts).toEqual([{ id: 's1' }]);
     expect(next.employees).toEqual(v1.employees);
     // A crew role is never carried over: the first answer from the company decides, and takes payroll IDs off.
     const crew = migratePersisted({ ...v9, connectedCompany: { ...v9.connectedCompany, role: 'employee' } }, 9, false, COMPANY);
-    expect(crew.receiving).toEqual(freshReceiving('c-a', null));
+    expect(crew.receiving).toEqual({ ...freshReceiving('c-a', null), ...from9 });
     expect(migratePersisted({ ...v9, connectedCompany: null }, 9, false, COMPANY).receiving).toBeNull();
+  });
+
+  describe('from before a phone received every kind', () => {
+    /** What version 10 kept about receiving: no reads, wholeAt, keptFrom or unconfirmed. */
+    const receiving10 = {
+      company: 'c-a',
+      epoch: 3,
+      cursor: 412,
+      caughtUpAt: 1_700_000_500_000,
+      pageSize: 100,
+      role: 'employee',
+      name: { firstName: 'Ana', lastName: 'Diaz' },
+      // A unit's change sent with no answer read yet, and the deletion of a cut punch on its way.
+      sent: { 'equipment:q1': 'r-q2', 'denied:d-cut': 'deleted' },
+      units: { q1: { status: 'ready', meter: 12 } },
+      unreadable: ['areaSheet:a9'],
+      // The company would not take a crew sign-in's deletions: the cut punch's, and paid leave taken off.
+      held: { 'denied:d-cut': { rev: 'deleted', reason: 'supervisor_only' }, 'leave:lv-off': { rev: 'deleted', reason: 'supervisor_only', seen: true } },
+      gone: {},
+      notices: [{ id: 'n1', at: 1_700_000_400_000, words: 'Something' }],
+    };
+    const v10 = {
+      ...v1,
+      leave: [{ id: 'lv1' }],
+      payRates: { e1: 2500 },
+      exams: [{ id: 'x1' }],
+      areaSheets: [{ id: 'a1' }],
+      // The last punches kept: an earlier build cut d-cut, the oldest past 200, off the phone.
+      denied: [{ id: 'd-kept', employeeId: 'e1', at: 5 }],
+      settings: { lunchReminders: false, company: COMPANY },
+      synced: {
+        'settings:company': 'r-set',
+        'employee:e1': 'r-e1',
+        'equipment:q1': 'r-q1',
+        'areaSheet:a1': 'r-a1',
+        'shift:s1': 'r-s1',
+        'denied:d-kept': 'r-d1',
+        'denied:d-cut': 'r-d2',
+        'leave:lv1': 'r-l1',
+        'leave:lv-off': 'r-l2',
+        'inspection:i1': 'r-i1',
+        'opLog:o1': 'r-o1',
+        'exam:x1': 'r-x1',
+        'mrf:m1': 'r-m1',
+      },
+      syncedWith: 'c-a',
+      connectedCompany: { id: 'c-a', name: 'Test Pit A', role: 'employee', userId: 'u1' },
+      joinAsked: null,
+      receiving: receiving10,
+    };
+    const { 'denied:d-cut': _cut, ...syncedLeft } = v10.synced;
+
+    it('version 11 reads every kind again from the start, keeps caughtUpAt, marks the seven kinds unconfirmed, and cancels a cut punch’s waiting deletion, its mark and its hold', () => {
+      const next = migratePersisted(v10, 10, false, COMPANY);
+      expect(next.receiving).toEqual({
+        ...receiving10,
+        epoch: 4,
+        cursor: 0,
+        // It had read the four kinds to the end, so the account stays open and it reads every kind.
+        caughtUpAt: 1_700_000_500_000,
+        reads: 2,
+        wholeAt: null,
+        keptFrom: null,
+        // Every synced key of the seven kinds: an older build's entry is no proof the company holds that version.
+        unconfirmed: {
+          'shift:s1': true,
+          'denied:d-kept': true,
+          'leave:lv1': true,
+          'leave:lv-off': true,
+          'inspection:i1': true,
+          'opLog:o1': true,
+          'exam:x1': true,
+          'mrf:m1': true,
+        },
+        sent: { 'equipment:q1': 'r-q2' },
+        held: { 'leave:lv-off': { rev: 'deleted', reason: 'supervisor_only', seen: true } },
+      });
+      // The cut punch's entry is gone, so no deletion is sent for it. Paid leave taken off still goes as one.
+      expect(next.synced).toEqual(syncedLeft);
+      expect(next.synced).toHaveProperty(['leave:lv-off'], 'r-l2');
+      // Every record, the account open on the phone and the company it sends to stay as they were.
+      const { receiving: _r, synced: _s, ...rest } = v10;
+      expect(next).toMatchObject(rest);
+    });
+
+    it('reads the four kinds first on a phone that had not read them to the end', () => {
+      const next = migratePersisted({ ...v10, receiving: { ...receiving10, caughtUpAt: null, cursor: 40 } }, 10, false, COMPANY);
+      expect(next.receiving).toMatchObject({ epoch: 4, cursor: 0, caughtUpAt: null, reads: 1, wholeAt: null, keptFrom: null });
+    });
+
+    it('changes nothing on a phone never connected', () => {
+      const never = { ...v10, denied: [], synced: {}, syncedWith: null, connectedCompany: null, receiving: null };
+      expect(migratePersisted(never, 10, false, COMPANY)).toEqual(never);
+    });
+
+    it('cancels a cut punch’s deletion on a phone that left its company before it kept anything about receiving', () => {
+      const left = { ...v10, connectedCompany: null, receiving: null };
+      const next = migratePersisted(left, 10, false, COMPANY);
+      expect(next.receiving).toBeNull();
+      expect(next.synced).toEqual(syncedLeft);
+    });
+
+    it('copes with a preview’s sample store, and with one that never kept turned-down punches or what was sent', () => {
+      const preview = { ...v1, leave: [], payRates: {}, exams: [], areaSheets: [], settings: { lunchReminders: false, company: COMPANY }, synced: {}, syncedWith: null, connectedCompany: null, joinAsked: null, receiving: null };
+      // The samples are loaded again, as at every change of the saved shape, and nothing is made up about receiving.
+      expect(migratePersisted(preview, 10, true, COMPANY)).toEqual({ ...preview, seededAt: null, session: null });
+      const bare = { session: null, settings: { lunchReminders: true, company: COMPANY } };
+      expect(migratePersisted(bare, 10, false, COMPANY)).toEqual(bare);
+    });
+
+    it('leaves a state already at version 11 alone', () => {
+      const at11 = {
+        ...v10,
+        receiving: { ...receiving10, reads: 2, wholeAt: 1_700_000_600_000, keptFrom: 1_690_000_000_000, unconfirmed: { 'shift:s1': true } },
+      };
+      expect(migratePersisted(at11, 11, false, COMPANY)).toEqual(at11);
+      expect(STATE_VERSION).toBe(11);
+    });
   });
 
   it('leaves data from the current version alone', () => {

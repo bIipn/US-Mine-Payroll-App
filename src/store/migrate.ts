@@ -1,11 +1,12 @@
 import type { Company } from '../domain/company';
-import { freshReceiving } from '../domain/receive';
+import { freshReceiving, RECEIVE_READS } from '../domain/receive';
+import { REFERENCE_KINDS, SYNC_KINDS } from '../domain/sync';
 import { startedLunch } from '../domain/time';
 import type { Lunch, SiteConfig } from '../domain/types';
 import { sha256 } from '../util/hash';
 
 /** Version of the saved app state. Raise it when the shape of the data changes. */
-export const STATE_VERSION = 10;
+export const STATE_VERSION = 11;
 
 type Saved = Record<string, unknown>;
 type SavedEvent = { at?: number; by?: string; status?: string; note?: string };
@@ -45,6 +46,19 @@ type SavedMrf = { status?: string; completedAt?: number; completedBy?: string; r
  * its powers until the company first answers who its sign-in is. A crew role
  * is never carried over: the first answer decides, and takes payroll IDs off.
  * Every record and what the server has of it stay as they were.
+ * Version 11 gets a connected phone ready to receive every kind of record, not
+ * only those four (`reads`, `wholeAt`, `keptFrom` and `unconfirmed` on
+ * `receiving`). It reads again from the start under a new epoch: every kind
+ * when it had read the four to the end, which it stays caught up on, so the
+ * account on it stays open; the four first when it had not. Every shift,
+ * turned-down punch, paid leave, checklist, use, exam and request that an older
+ * build noted as sent is unconfirmed: those builds counted some of the
+ * company's refusals as sent, so the note is no proof the company holds that
+ * version. And a turned-down punch that an older build cut off the phone, past
+ * the last 200, is no longer sent as taken off: the note of what the company
+ * has of it goes, with its sent mark and its hold. Paid leave a supervisor took
+ * off still goes as taken off. A phone never connected keeps nothing about
+ * receiving, as before.
  *
  * A build keeps every record that people entered. A preview that holds the
  * sample crew (`samples`) clears its "sample data loaded" marker instead, so
@@ -57,6 +71,11 @@ type SavedMrf = { status?: string; completedAt?: number; completedBy?: string; r
  * "lat,lng", so no mine's location is written here.
  */
 const OLD_BUILT_IN_PIN = '8d87cf641bd4931e8b096f87c8add6cc9e11c774a996b25810bce875d50d1244';
+
+const isSaved = (value: unknown): value is Saved => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** The seven kinds of record a person makes: every kind but the four every phone works from. */
+const MADE_KINDS: readonly string[] = SYNC_KINDS.filter((kind) => !(REFERENCE_KINDS as readonly string[]).includes(kind));
 
 export function migratePersisted(
   saved: unknown,
@@ -113,6 +132,38 @@ export function migratePersisted(
     const linked = state.connectedCompany as { id?: string; role?: string } | null | undefined;
     const company = (typeof state.syncedWith === 'string' && state.syncedWith) || linked?.id;
     state.receiving = linked && company ? freshReceiving(company, linked.role === 'supervisor' ? 'supervisor' : null) : null;
+  }
+  if (fromVersion < 11) {
+    const synced = isSaved(state.synced) ? state.synced : {};
+    // A turned-down punch an older build cut off the phone: its entry goes, so no deletion is sent for it.
+    const here = new Set((Array.isArray(state.denied) ? state.denied : []).map((punch: { id?: unknown }) => `denied:${punch?.id}`));
+    const cut = Object.keys(synced).filter((key) => key.startsWith('denied:') && !here.has(key));
+    const without = (entries: unknown): Saved => {
+      const left = { ...(isSaved(entries) ? entries : null) };
+      for (const key of cut) delete left[key];
+      return left;
+    };
+    const confirmed = cut.length ? without(synced) : synced;
+    if (cut.length) state.synced = confirmed;
+    const r = state.receiving;
+    if (isSaved(r)) {
+      const unconfirmed: Record<string, true> = {};
+      for (const key of Object.keys(confirmed)) {
+        if (MADE_KINDS.includes(key.slice(0, key.indexOf(':')))) unconfirmed[key] = true;
+      }
+      state.receiving = {
+        ...r,
+        epoch: (typeof r.epoch === 'number' ? r.epoch : 0) + 1,
+        cursor: 0,
+        // The four kinds read to the end: every kind next. Else the four first, as on a new phone.
+        reads: r.caughtUpAt != null ? RECEIVE_READS : 1,
+        wholeAt: null,
+        keptFrom: null,
+        unconfirmed,
+        sent: without(r.sent),
+        held: without(r.held),
+      };
+    }
   }
   if (fromVersion < STATE_VERSION && samples && 'seededAt' in state) {
     state.seededAt = null;

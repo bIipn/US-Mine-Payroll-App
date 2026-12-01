@@ -4,8 +4,8 @@
 // settings, and the sent, held and floored marks of a send. The rules themselves are
 // src/domain/receive.ts; these hold the store to applying them. Made-up company and people.
 import { freshReceiving } from '../../domain/receive';
-import { revOf, sharedSettings, type ReceivedRow } from '../../domain/sync';
-import type { Equipment } from '../../domain/types';
+import { DELETED, revOf, sharedSettings, SYNC_KINDS, type ReceivedRow } from '../../domain/sync';
+import type { DeniedPunch, Employee, Equipment, LeaveEntry, Shift } from '../../domain/types';
 import { useStore } from '../useStore';
 
 const s = () => useStore.getState();
@@ -93,6 +93,26 @@ describe('applyReceived', () => {
     s().applyReceived(ctx(), []);
     expect(s().receiving!.caughtUpAt).toBe(at(6, 15));
   });
+
+  it('leaves a row of the seven kinds out: it is not merged, does not move the cursor, and is not an empty page', () => {
+    connect();
+    const shift = { id: 'sh_from_company', employeeId: 'emp_ana', clockIn: { at: at(5) }, lunches: [], breaks: [] };
+    const page = [row('areaSheet', sheet.id, sheet), row('shift', shift.id, shift)];
+    const shifts = s().shifts;
+    expect(s().applyReceived(ctx(), page)).toBe(true);
+    // The sheet is merged as on any page, and the cursor is where the sheet put it.
+    expect(s().areaSheets.find((a) => a.id === sheet.id)).toEqual(sheet);
+    expect(s().receiving!.cursor).toBe(page[0].seq);
+    expect(s().shifts).toBe(shifts);
+    expect(s().synced['shift:sh_from_company']).toBeUndefined();
+    expect(s().receiving!.unreadable).toEqual([]);
+    // A page of such rows alone is not the end of the company's records: nothing changes, and the phone is not caught up.
+    const before = s().receiving;
+    expect(s().applyReceived(ctx(), [row('shift', shift.id, shift)])).toBe(true);
+    expect(s().receiving).toBe(before);
+    expect(s().receiving!.caughtUpAt).toBeNull();
+    expect(s().shifts).toBe(shifts);
+  });
 });
 
 describe('applyStanding', () => {
@@ -119,6 +139,108 @@ describe('applyStanding', () => {
     connect('employee');
     expect(s().applyStanding({ ...ctx(), account: 'u-other' }, null)).toBe(false);
     expect(s().receiving!.role).toBe('employee');
+  });
+});
+
+describe('other people’s hours, when the phone’s sign-in may no longer read them', () => {
+  const HOUR = 3_600_000;
+  const lee: Employee = { id: 'emp_lee', firstName: 'Lee', lastName: 'Park', role: 'supervisor', active: true };
+  const ana: Employee = { id: 'emp_ana', firstName: 'Ana', lastName: 'Diaz', role: 'employee', active: true };
+  const shift = (id: string, employeeId: string): Shift => ({ id, employeeId, clockIn: { at: at(5) - 24 * HOUR }, clockOut: { at: at(13) - 24 * HOUR }, lunches: [], breaks: [] });
+  const punch = (id: string, employeeId: string): DeniedPunch => ({ id, employeeId, at: at(5) - 24 * HOUR, action: 'clock_in', reason: 'outside' });
+  const paidLeave = (id: string, employeeId: string): LeaveEntry => ({ id, employeeId, day: at(0) - 48 * HOUR, type: 'pto', hours: 800, enteredBy: 'emp_lee', at: at(9) - 48 * HOUR });
+  const leeShift = shift('sh_lee', 'emp_lee');
+  const leeOpen: Shift = { id: 'sh_lee_open', employeeId: 'emp_lee', clockIn: { at: at(6) }, lunches: [], breaks: [] };
+  const anaShift = shift('sh_ana', 'emp_ana');
+  const anaNew = shift('sh_ana_new', 'emp_ana');
+  const leePunch = punch('dn_lee', 'emp_lee');
+  const anaPunch = punch('dn_ana', 'emp_ana');
+  const leeLeave = paidLeave('lv_lee', 'emp_lee');
+  const anaLeave = paidLeave('lv_ana', 'emp_ana');
+  const IN_STEP = {
+    'shift:sh_lee': revOf(leeShift),
+    'shift:sh_lee_open': revOf(leeOpen),
+    'shift:sh_ana': revOf(anaShift),
+    'denied:dn_lee': revOf(leePunch),
+    'denied:dn_ana': revOf(anaPunch),
+    'leave:lv_lee': revOf(leeLeave),
+    'leave:lv_ana': revOf(anaLeave),
+  };
+
+  /** Lee's and Ana's hours on the phone, each as the company has it, but one shift of Ana's that has not been sent. */
+  function withHours() {
+    useStore.setState({
+      employees: [...s().employees, lee, ana],
+      shifts: [leeShift, leeOpen, anaShift, anaNew],
+      denied: [leePunch, anaPunch],
+      leave: [leeLeave, anaLeave],
+      synced: { ...s().synced, ...IN_STEP },
+    });
+  }
+  const hours = () => ({ shifts: s().shifts.map((x) => x.id), denied: s().denied.map((x) => x.id), leave: s().leave.map((x) => x.id) });
+  const LEES_AND_UNSENT = { shifts: ['sh_lee', 'sh_lee_open', 'sh_ana_new'], denied: ['dn_lee'], leave: ['lv_lee'] };
+  const ANAS_AND_UNSENT = { shifts: ['sh_ana', 'sh_ana_new'], denied: ['dn_ana'], leave: ['lv_ana'] };
+  const EVERYONES = { shifts: ['sh_lee', 'sh_lee_open', 'sh_ana', 'sh_ana_new'], denied: ['dn_lee', 'dn_ana'], leave: ['lv_lee', 'lv_ana'] };
+  const hoursKeys = () => Object.keys(s().synced).filter((key) => /^(shift|denied|leave):/.test(key)).sort();
+
+  it('come off a phone made crew when they are in step, going by the person its sign-in is for', () => {
+    connect('supervisor');
+    withHours();
+    expect(s().applyStanding(ctx(), { role: 'employee', name: { firstName: 'Lee', lastName: 'Park' } })).toBe(true);
+    expect(hours()).toEqual(LEES_AND_UNSENT);
+    // With their synced entries, in the same write, so nothing is sent as taken off.
+    expect(hoursKeys()).toEqual(['denied:dn_lee', 'leave:lv_lee', 'shift:sh_lee', 'shift:sh_lee_open']);
+    expect(s().receiving).toMatchObject({ role: 'employee', cursor: 0, wholeAt: null });
+  });
+
+  it('come off a phone whose sign-in is off the roster, which keeps its person’s open shift', () => {
+    connect('employee');
+    withHours();
+    s().applyStanding(ctx(), null);
+    expect(s().receiving!.role).toBe('none');
+    expect(hours()).toEqual(LEES_AND_UNSENT);
+    expect(s().shifts).toContain(leeOpen);
+  });
+
+  it('go by the person signed in while the company has not said whose sign-in it is', () => {
+    connect(null);
+    withHours();
+    useStore.setState({ session: { accountId: 'acc_ana', employeeId: 'emp_ana' } });
+    s().applyStanding(ctx(), null);
+    expect(hours()).toEqual(ANAS_AND_UNSENT);
+  });
+
+  it('stay, every one, while the phone’s person is not known', () => {
+    // The first answer, made crew or off the roster, on a phone with nobody signed in.
+    for (const standing of [{ role: 'employee' as const, name: { firstName: 'Lee', lastName: 'Park' } }, null]) {
+      s().resetDemo();
+      connect(null);
+      withHours();
+      useStore.setState({ session: null });
+      const before = s();
+      expect(s().applyStanding(ctx(), standing)).toBe(true);
+      expect(hours()).toEqual(EVERYONES);
+      expect(s().shifts).toBe(before.shifts);
+      expect(s().synced).toBe(before.synced);
+    }
+  });
+
+  it('stay while the sign-in’s role stays, the lists the same objects, so a standing read starts no send', () => {
+    connect('employee');
+    withHours();
+    const before = s();
+    s().applyStanding(ctx(), { role: 'employee', name: { firstName: 'Lee', lastName: 'Park' } });
+    expect(hours()).toEqual(EVERYONES);
+    for (const part of ['shifts', 'denied', 'leave', 'synced', 'employees'] as const) expect(s()[part]).toBe(before[part]);
+  });
+
+  it('come off when the phone’s own sign-in is deleted, going by whose it was', () => {
+    connect('employee');
+    withHours();
+    s().signInDeleted();
+    expect(s().receiving).toMatchObject({ role: 'none', name: null });
+    expect(hours()).toEqual(LEES_AND_UNSENT);
+    expect(hoursKeys()).toEqual(['denied:dn_lee', 'leave:lv_lee', 'shift:sh_lee', 'shift:sh_lee_open']);
   });
 });
 
@@ -181,16 +303,29 @@ describe('ensureSeeded on a connected phone', () => {
 describe('the marks of a send', () => {
   const unitChange = (unit: Equipment) => ({ key: `equipment:${unit.id}`, kind: 'equipment' as const, id: unit.id, rev: revOf(unit), record: unit });
 
-  it('saves a sent mark for the four kinds before the call, and drops it with the answer', () => {
+  it('saves a sent mark before the call, and drops it with the answer', () => {
     connect('supervisor');
     const unit = { ...s().equipment[0], status: 'defect' as const, meter: 9999 };
     const shift = { key: 'shift:s1', kind: 'shift' as const, id: 's1', rev: 'r1', record: { id: 's1' } };
     s().markSending([unitChange(unit), shift], COMPANY);
-    expect(s().receiving!.sent).toEqual({ [`equipment:${unit.id}`]: revOf(unit) });
+    expect(s().receiving!.sent).toEqual({ [`equipment:${unit.id}`]: revOf(unit), 'shift:s1': 'r1' });
     s().markSynced([{ key: `equipment:${unit.id}`, rev: revOf(unit) }], COMPANY, [unitChange(unit)]);
-    expect(s().receiving!.sent).toEqual({});
+    expect(s().receiving!.sent).toEqual({ 'shift:s1': 'r1' });
     expect(s().receiving!.units[unit.id]).toEqual({ status: 'defect', meter: 9999 });
     expect(s().synced[`equipment:${unit.id}`]).toBe(revOf(unit));
+    s().markSynced([{ key: 'shift:s1', rev: 'r1' }], COMPANY, [shift]);
+    expect(s().receiving!.sent).toEqual({});
+  });
+
+  it('marks every kind it sends', () => {
+    connect('supervisor');
+    const kinds = ['settings', 'employee', 'equipment', 'areaSheet', 'shift', 'denied', 'leave', 'inspection', 'opLog', 'exam', 'mrf'] as const;
+    expect([...kinds].sort()).toEqual([...SYNC_KINDS].sort());
+    const changes = kinds.map((kind, i) => ({ key: `${kind}:x${i}`, kind, id: `x${i}`, rev: `r${i}`, record: { id: `x${i}` } }));
+    // One taken off the phone is marked too, by the version a deletion goes as.
+    const removed = { key: 'leave:taken-off', kind: 'leave' as const, id: 'taken-off', rev: DELETED, base: 'r-old', record: null };
+    s().markSending([...changes, removed], COMPANY);
+    expect(s().receiving!.sent).toEqual({ ...Object.fromEntries(changes.map((c) => [c.key, c.rev])), 'leave:taken-off': DELETED });
   });
 
   it('notes nothing for another company', () => {

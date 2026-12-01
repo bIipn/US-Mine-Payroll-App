@@ -9,18 +9,23 @@ import {
   notTakenWords,
   EQUIPMENT_CATEGORIES,
   freshReceiving,
+  isReferenceRow,
   listed,
   mergeRows,
   mergeStatus,
   readRecord,
+  RECEIVE_READS,
+  signInGone,
   standingChange,
   statusFromRequests,
   worseStatus,
   type ReceivedRow,
   type ReceiveState,
+  type ReferenceRow,
+  type StandingState,
 } from '../receive';
 import { changesToSend, revOf, sharedSettings, type SyncData } from '../sync';
-import type { AreaSheet, Employee, Equipment, Mrf, OperatingLog, Role, Settings } from '../types';
+import type { AreaSheet, DeniedPunch, Employee, Equipment, LeaveEntry, Mrf, OperatingLog, Role, Settings, Shift } from '../types';
 
 const NOW = 1763300000000;
 const DAY = 86_400_000;
@@ -51,9 +56,9 @@ const settings = (extra: Partial<Settings> = {}): Settings => ({
 const PIN = { name: 'Test Pit A', center: { lat: 39.5, lng: -118.25 }, radiusM: 800 };
 
 let seq = 100;
-type Kind = ReceivedRow['kind'];
+type Kind = ReferenceRow['kind'];
 /** A row as read_shared_records hands it over: the server's version of the whole record. */
-function row(kind: Kind, id: string, data: object | null): ReceivedRow {
+function row(kind: Kind, id: string, data: object | null): ReferenceRow {
   seq += 1;
   return data === null ? { kind, id, rev: 'deleted', seq, deleted: true, data: {} } : { kind, id, rev: revOf(data), seq, deleted: false, data };
 }
@@ -443,6 +448,18 @@ describe('changedFields', () => {
 // ---- A page --------------------------------------------------------------------------------------------
 
 describe('a page', () => {
+  it('a fresh receiving reads the four kinds first', () => {
+    expect(RECEIVE_READS).toBe(2);
+    expect(freshReceiving(COMPANY)).toMatchObject({ reads: 1, wholeAt: null, keptFrom: null, unconfirmed: {}, cursor: 0, caughtUpAt: null });
+    expect(freshReceiving(COMPANY, 'supervisor')).toMatchObject({ reads: 1, role: 'supervisor' });
+  });
+
+  it('is merged only of the four kinds: the guard tells them from the seven a person makes', () => {
+    const of = (kind: ReceivedRow['kind']): ReceivedRow => ({ kind, id: 'x1', rev: 'r1', seq: 1, deleted: false, data: {} });
+    expect((['settings', 'employee', 'equipment', 'areaSheet'] as const).map((kind) => isReferenceRow(of(kind)))).toEqual([true, true, true, true]);
+    expect((['shift', 'denied', 'leave', 'inspection', 'opLog', 'exam', 'mrf'] as const).map((kind) => isReferenceRow(of(kind)))).toEqual([false, false, false, false, false, false, false]);
+  });
+
   it('moves the cursor to its last row, and an empty page marks the phone caught up', () => {
     const fresh = { ...phone('employee'), receiving: freshReceiving(COMPANY, 'employee') };
     const a = row('areaSheet', 'wash-bay', sheet());
@@ -484,27 +501,30 @@ describe('a page', () => {
 
 // ---- Who the phone is to the company --------------------------------------------------------------------
 
+/** No hours on the phone: what a change of standing reads besides the people. */
+const NO_HOURS = { shifts: [], denied: [], leave: [] };
+
 describe('standingChange', () => {
   const withPay = [person({ payrollId: '004417' }), person({ id: 'emp_dana', firstName: 'Dana', lastName: 'Fry', role: 'supervisor', payrollId: '1100' })];
   const held = { 'leave:l1': { rev: 'r1', reason: 'supervisor_only' as const } };
   const dana = { firstName: 'Dana', lastName: 'Fry' };
 
   it('the same role: only the name is taken', () => {
-    const before = phone('supervisor', { employees: withPay });
-    const after = standingChange(before, { role: 'supervisor', name: dana });
+    const before = { ...phone('supervisor', { employees: withPay }), ...NO_HOURS };
+    const after = standingChange(before, { role: 'supervisor', name: dana }, 'emp_dana');
     expect(after.receiving).toEqual({ ...before.receiving, name: dana });
     expect(after.employees).toBe(before.employees);
   });
 
   it('not on the roster: none, and every payroll ID off', () => {
-    const after = standingChange(phone('supervisor', { employees: withPay }), null);
+    const after = standingChange({ ...phone('supervisor', { employees: withPay }), ...NO_HOURS }, null, 'emp_dana');
     expect(after.receiving.role).toBe('none');
     expect(after.employees.map((e) => e.payrollId)).toEqual([undefined, undefined]);
   });
 
   it('made crew: payroll IDs off, what was held still held, and everything read again', () => {
-    const before = phone('supervisor', { employees: withPay });
-    const after = standingChange({ ...before, receiving: { ...before.receiving, held } }, { role: 'employee', name: dana });
+    const before = { ...phone('supervisor', { employees: withPay }), ...NO_HOURS };
+    const after = standingChange({ ...before, receiving: { ...before.receiving, held } }, { role: 'employee', name: dana }, 'emp_dana');
     expect(after.receiving).toMatchObject({ role: 'employee', name: dana, held, cursor: 0, epoch: before.receiving.epoch + 1 });
     expect(after.employees.map((e) => e.payrollId)).toEqual([undefined, undefined]);
     // Read again, the company's sheet goes back over the supervisor's edit not yet sent, with its notice.
@@ -515,19 +535,193 @@ describe('standingChange', () => {
   });
 
   it('made a supervisor: what was held goes again, and everything is read again', () => {
-    const before = phone('employee', { employees: [person()] });
-    const after = standingChange({ ...before, receiving: { ...before.receiving, held } }, { role: 'supervisor', name: dana });
+    const before = { ...phone('employee', { employees: [person()] }), ...NO_HOURS };
+    const after = standingChange({ ...before, receiving: { ...before.receiving, held } }, { role: 'supervisor', name: dana }, 'emp_dana');
     expect(after.receiving).toMatchObject({ role: 'supervisor', held: {}, cursor: 0, epoch: before.receiving.epoch + 1 });
   });
 
   it('back on the roster from none, or the first read from nothing: a change of role', () => {
-    const none = standingChange(phone('none', { employees: withPay }), { role: 'employee', name: dana });
+    const none = standingChange({ ...phone('none', { employees: withPay }), ...NO_HOURS }, { role: 'employee', name: dana }, 'emp_dana');
     expect(none.receiving).toMatchObject({ role: 'employee', cursor: 0 });
-    const first = standingChange(phone(null, { employees: withPay }), { role: 'employee', name: dana });
+    const first = standingChange({ ...phone(null, { employees: withPay }), ...NO_HOURS }, { role: 'employee', name: dana }, null);
     expect(first.receiving.role).toBe('employee');
     expect(first.employees.map((e) => e.payrollId)).toEqual([undefined, undefined]);
-    const firstBoss = standingChange(phone(null, { employees: withPay }), { role: 'supervisor', name: dana });
+    const firstBoss = standingChange({ ...phone(null, { employees: withPay }), ...NO_HOURS }, { role: 'supervisor', name: dana }, null);
     expect(firstBoss.employees).toEqual(withPay);
+  });
+
+  it('a role change reads again from 0 and resets wholeAt', () => {
+    const lee = { firstName: 'Lee', lastName: 'Park' };
+    const read = { ...freshReceiving(COMPANY), reads: RECEIVE_READS, epoch: 4, cursor: 340, caughtUpAt: NOW - DAY, wholeAt: NOW - DAY, keptFrom: NOW - 30 * DAY };
+    const as = (role: Role | 'none'): StandingState => ({ employees: [person()], ...NO_HOURS, synced: {}, receiving: { ...read, role, name: lee } });
+    for (const [from, to] of [['employee', 'supervisor'], ['supervisor', 'employee'], ['none', 'employee'], ['none', 'supervisor']] as const) {
+      const after = standingChange(as(from), { role: to, name: lee }, 'emp_lee');
+      expect(after.receiving).toMatchObject({ role: to, epoch: 5, cursor: 0, wholeAt: null });
+      // The read in use, when the four kinds last came and where the phone's records start are not the role's.
+      expect(after.receiving).toMatchObject({ reads: RECEIVE_READS, caughtUpAt: NOW - DAY, keptFrom: NOW - 30 * DAY });
+    }
+    // The same role reads on from where it was.
+    expect(standingChange(as('employee'), { role: 'employee', name: lee }, 'emp_lee').receiving).toMatchObject({ epoch: 4, cursor: 340, wholeAt: NOW - DAY });
+    // Off the roster nothing is read, as before: it is read again from 0 once the sign-in is back.
+    expect(standingChange(as('supervisor'), null, 'emp_lee').receiving).toMatchObject({ role: 'none', epoch: 4, cursor: 340 });
+  });
+});
+
+// ---- Other people's hours, when the reader changes ---------------------------------------------------
+
+describe('other people’s hours, when the phone may no longer read them', () => {
+  const HOUR = 3_600_000;
+  const lee = { firstName: 'Lee', lastName: 'Park' };
+  const shift = (id: string, employeeId: string, extra: Partial<Shift> = {}): Shift => ({
+    id,
+    employeeId,
+    clockIn: { at: NOW - DAY },
+    clockOut: { at: NOW - DAY + 8 * HOUR },
+    lunches: [],
+    breaks: [],
+    ...extra,
+  });
+  const openShift = (id: string, employeeId: string): Shift => ({ id, employeeId, clockIn: { at: NOW - HOUR }, lunches: [], breaks: [] });
+  const punch = (id: string, employeeId: string): DeniedPunch => ({ id, employeeId, at: NOW - DAY, action: 'clock_in', reason: 'outside' });
+  const paidLeave = (id: string, employeeId: string): LeaveEntry => ({ id, employeeId, day: NOW - 2 * DAY, type: 'pto', hours: 800, enteredBy: 'emp_ana', at: NOW - 2 * DAY });
+
+  // Lee's phone, with Ana's and Bo's hours on it from when its sign-in was a supervisor's.
+  const leeDone = shift('sh_lee_done', 'emp_lee');
+  const leeOpen = openShift('sh_lee_open', 'emp_lee');
+  const anaSent = shift('sh_ana_sent', 'emp_ana');
+  const anaChanged = shift('sh_ana_changed', 'emp_ana', { clockOut: { at: NOW - DAY + 9 * HOUR } });
+  const boNew = shift('sh_bo_new', 'emp_bo');
+  const boHeld = shift('sh_bo_held', 'emp_bo');
+  const boUnconfirmed = shift('sh_bo_unconfirmed', 'emp_bo');
+  const boOpen = openShift('sh_bo_open', 'emp_bo');
+  const leePunch = punch('dn_lee', 'emp_lee');
+  const anaPunch = punch('dn_ana_sent', 'emp_ana');
+  const boPunchNew = punch('dn_bo_new', 'emp_bo');
+  const leeLeave = paidLeave('lv_lee', 'emp_lee');
+  const anaLeave = paidLeave('lv_ana_sent', 'emp_ana');
+  const boLeaveNew = paidLeave('lv_bo_new', 'emp_bo');
+
+  /** What the company has confirmed: each record in step, but the ones never sent and the one changed since. */
+  const SYNCED = {
+    'shift:sh_lee_done': revOf(leeDone),
+    'shift:sh_lee_open': revOf(leeOpen),
+    'shift:sh_ana_sent': revOf(anaSent),
+    'shift:sh_ana_changed': revOf(shift('sh_ana_changed', 'emp_ana')),
+    'shift:sh_bo_held': revOf(boHeld),
+    'shift:sh_bo_unconfirmed': revOf(boUnconfirmed),
+    'shift:sh_bo_open': revOf(boOpen),
+    'denied:dn_lee': revOf(leePunch),
+    'denied:dn_ana_sent': revOf(anaPunch),
+    'leave:lv_lee': revOf(leeLeave),
+    'leave:lv_ana_sent': revOf(anaLeave),
+    // Not hours: nothing here takes these off.
+    'employee:emp_ana': 'r-person',
+    'inspection:in_ana': 'r-checklist',
+    'opLog:op_ana': 'r-use',
+    'exam:ex_ana': 'r-exam',
+    'mrf:mr_ana': 'r-request',
+  };
+  const HELD = { 'shift:sh_bo_held': { rev: revOf(boHeld), reason: 'not_yours' as const } };
+  const SENT = { 'shift:sh_ana_sent': revOf(anaSent), 'shift:sh_ana_changed': revOf(anaChanged) };
+
+  const onLeesPhone = (role: Role | 'none' | null): StandingState => ({
+    employees: [person()],
+    shifts: [leeDone, leeOpen, anaSent, anaChanged, boNew, boHeld, boUnconfirmed, boOpen],
+    denied: [leePunch, anaPunch, boPunchNew],
+    leave: [leeLeave, anaLeave, boLeaveNew],
+    synced: SYNCED,
+    receiving: {
+      ...freshReceiving(COMPANY),
+      role,
+      name: lee,
+      caughtUpAt: NOW - DAY,
+      cursor: 100,
+      held: HELD,
+      sent: SENT,
+      unconfirmed: { 'shift:sh_bo_unconfirmed': true },
+    },
+  });
+  const ids = (list: readonly { id: string }[]) => list.map((r) => r.id);
+
+  /** Ana's and Bo's hours in step are gone with their synced entries and sent marks; everything else is as it was. */
+  function expectOthersInStepGone(after: StandingState) {
+    // Ana's sent shift and Bo's open one, sent too, go. What waits (changed since, never sent), is held or is unconfirmed stays, and all of Lee's.
+    expect(ids(after.shifts)).toEqual(['sh_lee_done', 'sh_lee_open', 'sh_ana_changed', 'sh_bo_new', 'sh_bo_held', 'sh_bo_unconfirmed']);
+    expect(ids(after.denied)).toEqual(['dn_lee', 'dn_bo_new']);
+    expect(ids(after.leave)).toEqual(['lv_lee', 'lv_bo_new']);
+    // With its synced entry, so no deletion is worked out for it.
+    const gone = ['shift:sh_ana_sent', 'shift:sh_bo_open', 'denied:dn_ana_sent', 'leave:lv_ana_sent'];
+    expect(after.synced).toEqual(Object.fromEntries(Object.entries(SYNCED).filter(([key]) => !gone.includes(key))));
+    expect(after.receiving.sent).toEqual({ 'shift:sh_ana_changed': revOf(anaChanged) });
+    expect(after.receiving.held).toEqual(HELD);
+    expect(after.receiving.unconfirmed).toEqual({ 'shift:sh_bo_unconfirmed': true });
+  }
+
+  /** The keys the phone would send as deletions: a synced entry whose record is gone. */
+  const deletions = (state: StandingState) => {
+    const data = { employees: [], equipment: [], areaSheets: [], inspections: [], opLogs: [], exams: [], mrfs: [], settings: settings(), shifts: state.shifts, denied: state.denied, leave: state.leave };
+    return changesToSend(data as unknown as SyncData, state.synced, new Set())
+      .filter((c) => c.record === null && (c.kind === 'shift' || c.kind === 'denied' || c.kind === 'leave'))
+      .map((c) => c.key);
+  };
+
+  it('a phone made crew loses other people’s hours that are in step, and keeps what is not sent', () => {
+    const before = onLeesPhone('supervisor');
+    const after = standingChange(before, { role: 'employee', name: lee }, 'emp_lee');
+    expect(after.receiving).toMatchObject({ role: 'employee', cursor: 0, epoch: before.receiving.epoch + 1 });
+    expectOthersInStepGone(after);
+    // What went is not sent as taken off: the company keeps it.
+    expect(deletions(after)).toEqual([]);
+    // The first answer on a phone that never heard is a change to crew too.
+    expectOthersInStepGone(standingChange(onLeesPhone(null), { role: 'employee', name: lee }, 'emp_lee'));
+  });
+
+  it('a phone whose sign-in is off the roster loses other people’s hours in step and keeps its person’s open shift', () => {
+    const after = standingChange(onLeesPhone('employee'), null, 'emp_lee');
+    expect(after.receiving.role).toBe('none');
+    expectOthersInStepGone(after);
+    expect(after.shifts).toContain(leeOpen);
+    expect(after.synced['shift:sh_lee_open']).toBe(revOf(leeOpen));
+    expect(deletions(after)).toEqual([]);
+    // A second answer that it is off the roster changes nothing more.
+    const again = standingChange(after, null, 'emp_lee');
+    expect(again.shifts).toBe(after.shifts);
+    expect(again.synced).toBe(after.synced);
+  });
+
+  it('a deleted sign-in lets go of other people’s hours in step', () => {
+    const after = signInGone(onLeesPhone('supervisor'), 'emp_lee');
+    expect(after.receiving).toMatchObject({ role: 'none', name: null });
+    expectOthersInStepGone(after);
+    expect(deletions(after)).toEqual([]);
+  });
+
+  it('with its person unknown, a standing change takes no hours off', () => {
+    const before = onLeesPhone('supervisor');
+    for (const after of [standingChange(before, { role: 'employee', name: lee }, null), standingChange(before, null, null), signInGone(before, null)]) {
+      expect(after.shifts).toBe(before.shifts);
+      expect(after.denied).toBe(before.denied);
+      expect(after.leave).toBe(before.leave);
+      expect(after.synced).toBe(before.synced);
+      expect(after.receiving.sent).toEqual(SENT);
+    }
+  });
+
+  it('takes no hours off while the role stays, or when the sign-in is made a supervisor’s: the lists are the same objects', () => {
+    const before = onLeesPhone('employee');
+    for (const after of [standingChange(before, { role: 'employee', name: lee }, 'emp_lee'), standingChange(before, { role: 'supervisor', name: lee }, 'emp_lee')]) {
+      expect(after.shifts).toBe(before.shifts);
+      expect(after.denied).toBe(before.denied);
+      expect(after.leave).toBe(before.leave);
+      expect(after.synced).toBe(before.synced);
+    }
+    // A phone with nobody else's hours in step keeps its lists as they are, so nothing looks changed.
+    const own: StandingState = { ...onLeesPhone('supervisor'), shifts: [leeDone, leeOpen, boNew], denied: [leePunch], leave: [leeLeave] };
+    const crew = standingChange(own, { role: 'employee', name: lee }, 'emp_lee');
+    expect(crew.shifts).toBe(own.shifts);
+    expect(crew.denied).toBe(own.denied);
+    expect(crew.leave).toBe(own.leave);
+    expect(crew.synced).toBe(own.synced);
   });
 });
 

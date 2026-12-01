@@ -1,8 +1,8 @@
 import { checkCompany } from './company';
 import { isReading } from './reading';
 import type { PersonName } from './roster';
-import { revOf, sharedSettings, stableJson, type HeldReason, type ReceivedRow, type ReferenceKind, type SharedSettings, type Standing, type Synced } from './sync';
-import type { AreaSheet, Employee, Equipment, EquipmentCategory, EquipmentStatus, Mrf, OperatingLog, Role, Settings } from './types';
+import { REFERENCE_KINDS, revOf, sharedSettings, stableJson, type HeldReason, type ReceivedRow, type ReferenceKind, type SharedSettings, type Standing, type Synced } from './sync';
+import type { AreaSheet, DeniedPunch, Employee, Equipment, EquipmentCategory, EquipmentStatus, LeaveEntry, Mrf, OperatingLog, Role, Settings, Shift } from './types';
 import { fmtDate } from '../util/format';
 
 export { REFERENCE_KINDS } from './sync';
@@ -39,6 +39,12 @@ export interface UnitBase {
   meter: number;
 }
 
+/**
+ * The read that hands over every kind of record, as `Receiving.reads` numbers
+ * them: 1 is the read of the four kinds (read_shared_records), 2 every kind's.
+ */
+export const RECEIVE_READS = 2;
+
 /** What a connected phone keeps about receiving from its company. */
 export interface Receiving {
   /** The company this is about. Equals syncedWith. */
@@ -47,15 +53,21 @@ export interface Receiving {
   epoch: number;
   /** Every row of the four kinds with a seq up to here is merged. */
   cursor: number;
+  /** Which read the cursor was built with: 1 the four kinds', `RECEIVE_READS` every kind's. A fresh one starts at 1. */
+  reads: number;
   /** The last time a read reached an empty page; null until the first. */
   caughtUpAt: number | null;
+  /** When the phone first read every kind to an empty page under `reads` 2; null before, and null again when a change of role reads everything from 0. */
+  wholeAt: number | null;
+  /** Where the phone's records of other people now start, as the last trim left them (src/domain/keep.ts); null until one has run. */
+  keptFrom: number | null;
   /** Rows a page asks for: 200 to start, halved after a page that timed out, doubled after a quick one. */
   pageSize: number;
   /** Who this phone's sign-in is to the company, as the last standing read found. Written only by standingChange and signInGone. */
   role: Role | 'none' | null;
   /** The name on this phone's sign-in row, from the same read. */
   name: PersonName | null;
-  /** A change of the four kinds sent whose answer has not been read: key -> the rev sent. */
+  /** A change sent, of any kind, whose answer has not been read: key -> the rev sent. */
   sent: Readonly<Record<string, string>>;
   /** Each unit's status and reading as the server last had them, in step with synced: the base of the status merge. */
   units: Readonly<Record<string, UnitBase>>;
@@ -63,14 +75,38 @@ export interface Receiving {
   unreadable: readonly string[];
   /** Changes the server would not take from this phone's sign-in: key -> the rev it refused and why; `seen` once Done was tapped. */
   held: Readonly<Record<string, { rev: string; reason: HeldReason; seen?: true }>>;
+  /**
+   * Keys of the seven kinds a person makes whose `synced` entry is no proof the company holds that
+   * version: builds before version 11 counted some refusals of those kinds as sent.
+   */
+  unconfirmed: Readonly<Record<string, true>>;
   /** Units taken out of the fleet while this phone has one checked out: kept to end the use, never sent. */
   gone: Readonly<Record<string, Equipment>>;
   /** What of a person's change the company did not take, newest first, at most 20, none older than 30 days. */
   notices: readonly ReceiveNotice[];
 }
 
+/** Where a phone starts: the four kinds first (`reads` 1), which open the account, and nothing read yet. */
 export function freshReceiving(company: string, role: Role | null = null): Receiving {
-  return { company, epoch: 1, cursor: 0, caughtUpAt: null, pageSize: 200, role, name: null, sent: {}, units: {}, unreadable: [], held: {}, gone: {}, notices: [] };
+  return {
+    company,
+    epoch: 1,
+    cursor: 0,
+    reads: 1,
+    caughtUpAt: null,
+    wholeAt: null,
+    keptFrom: null,
+    pageSize: 200,
+    role,
+    name: null,
+    sent: {},
+    units: {},
+    unreadable: [],
+    held: {},
+    unconfirmed: {},
+    gone: {},
+    notices: [],
+  };
 }
 
 // ---- Reading a row --------------------------------------------------------------------------------------
@@ -330,14 +366,22 @@ const REMOVAL_OVERTAKEN = (unit: string) =>
   `Taking unit ${unit} out was not sent: the unit changed after this phone last had it (a checklist, a request or the office). It is back; take it out again if it should go.`;
 const REMOVAL_NOT_A_SUPERVISOR = (unit: string) => `Taking unit ${unit} out was not sent: this phone’s company sign-in is not a supervisor’s. It is back.`;
 
+/** A row of one of the four kinds every phone works from: what mergeRows takes. */
+export type ReferenceRow = ReceivedRow & { kind: ReferenceKind };
+
+/** Whether a row is of the four kinds. A row of the seven kinds a person makes is not for mergeRows. */
+export function isReferenceRow(row: ReceivedRow): row is ReferenceRow {
+  return (REFERENCE_KINDS as readonly string[]).includes(row.kind);
+}
+
 /**
- * Merges one page of rows into the phone's records, on the state as it is at
- * that moment, and moves the cursor past the page. An empty page marks the
- * phone caught up. A row this version cannot read is passed over: its key goes
- * on the unreadable list, and the phone's copy and version stay as they were.
- * Applying the same page twice changes nothing the second time.
+ * Merges one page of rows of the four kinds into the phone's records, on the
+ * state as it is at that moment, and moves the cursor past the page. An empty
+ * page marks the phone caught up. A row this version cannot read is passed
+ * over: its key goes on the unreadable list, and the phone's copy and version
+ * stay as they were. Applying the same page twice changes nothing the second time.
  */
-export function mergeRows(state: ReceiveState, rows: readonly ReceivedRow[], now: number): Received {
+export function mergeRows(state: ReceiveState, rows: readonly ReferenceRow[], now: number): Received {
   const r = state.receiving;
   const supervisor = r.role === 'supervisor';
   const people = new Map(state.employees.map((e) => [e.id, e]));
@@ -517,34 +561,86 @@ function withoutPayrollIds(people: readonly Employee[]): readonly Employee[] {
   return people.some((p) => p.payrollId !== undefined || has(p as unknown as Obj, 'payrollId')) ? people.map(withoutPayrollId) : people;
 }
 
+/** What of the store a change of standing reads, and what it hands back. A list nothing was taken from is the same object as before. */
+export interface StandingState {
+  employees: readonly Employee[];
+  shifts: readonly Shift[];
+  denied: readonly DeniedPunch[];
+  leave: readonly LeaveEntry[];
+  synced: Synced;
+  receiving: Receiving;
+}
+
+/**
+ * The hours a phone may no longer read, taken off it: the shifts, turned-down
+ * punches and paid leave of anyone but the phone's person (`me`), each only
+ * when it is in step with the company. In step: the version here is the one the
+ * company confirmed, the change is not held, and its key is not unconfirmed.
+ * Anything else stays, because it waits to be sent, is held, or the phone cannot
+ * tell yet whether the company has it. A record goes with its synced entry and
+ * its sent mark, so no deletion is worked out for it: the company keeps it. The
+ * person's own stay, an open shift among them, and with the phone's person not
+ * known nothing goes. Checklists, uses, exams and requests are not touched here.
+ */
+function withoutOthersHours(state: StandingState, me: string | null): Pick<StandingState, 'shifts' | 'denied' | 'leave' | 'synced' | 'receiving'> {
+  const { shifts, denied, leave, synced, receiving } = state;
+  if (me === null) return { shifts, denied, leave, synced, receiving };
+  const gone = new Set<string>();
+  const left = <T extends { id: string; employeeId: string }>(kind: 'shift' | 'denied' | 'leave', list: readonly T[]): readonly T[] => {
+    const kept = list.filter((record) => {
+      if (record.employeeId === me) return true;
+      const key = `${kind}:${record.id}`;
+      const inStep = revOf(record) === synced[key] && receiving.held[key] === undefined && receiving.unconfirmed[key] === undefined;
+      if (inStep) gone.add(key);
+      return !inStep;
+    });
+    return kept.length === list.length ? list : kept;
+  };
+  const next = { shifts: left('shift', shifts), denied: left('denied', denied), leave: left('leave', leave) };
+  if (!gone.size) return { ...next, synced, receiving };
+  const confirmed = { ...synced };
+  const sent = { ...receiving.sent };
+  for (const key of gone) {
+    delete confirmed[key];
+    delete sent[key];
+  }
+  return { ...next, synced: confirmed, receiving: { ...receiving, sent } };
+}
+
 /**
  * What a phone does with the standing it read: its sign-in's own row of the
  * roster (null: not on the roster). The only writer of receiving.role and
  * receiving.name. Made crew or taken off the roster, every payroll ID comes
- * off; a change of role reads everything again under a new epoch, so the
- * crew-phone rule puts the company's version back over a supervisor's edit not
- * yet sent, and a new supervisor's phone gets the people whole. A new
- * supervisor's held changes go again.
+ * off, and so do other people's hours that are in step with the company
+ * (withoutOthersHours; `me` is the phone's person, null when not known). A
+ * change of role reads everything again under a new epoch, so the crew-phone
+ * rule puts the company's version back over a supervisor's edit not yet sent,
+ * and a new supervisor's phone gets the people whole; the phone has then not
+ * read every kind to the end (wholeAt). A new supervisor's held changes go again.
  */
-export function standingChange(
-  state: { employees: readonly Employee[]; receiving: Receiving },
-  standing: Standing | null,
-): { employees: readonly Employee[]; receiving: Receiving } {
+export function standingChange(state: StandingState, standing: Standing | null, me: string | null): StandingState {
   const r = state.receiving;
-  if (standing === null) return { employees: withoutPayrollIds(state.employees), receiving: { ...r, role: 'none' } };
-  if (standing.role === r.role) return { employees: state.employees, receiving: { ...r, name: standing.name } };
-  const again = { ...r, role: standing.role, name: standing.name, epoch: r.epoch + 1, cursor: 0 };
-  if (standing.role === 'employee') return { employees: withoutPayrollIds(state.employees), receiving: again };
-  return { employees: state.employees, receiving: { ...again, held: {} } };
+  if (standing === null) {
+    const left = withoutOthersHours(state, me);
+    return { ...left, employees: withoutPayrollIds(state.employees), receiving: { ...left.receiving, role: 'none' } };
+  }
+  const { employees, shifts, denied, leave, synced } = state;
+  if (standing.role === r.role) return { employees, shifts, denied, leave, synced, receiving: { ...r, name: standing.name } };
+  const again: Receiving = { ...r, role: standing.role, name: standing.name, epoch: r.epoch + 1, cursor: 0, wholeAt: null };
+  if (standing.role === 'employee') return { ...withoutOthersHours({ ...state, receiving: again }, me), employees: withoutPayrollIds(employees) };
+  return { employees, shifts, denied, leave, synced, receiving: { ...again, held: {} } };
 }
 
 /**
  * The phone's own company sign-in was deleted: who it was to the company is forgotten, as for a sign-in
  * taken off the roster, and its name with it, so nothing on the phone goes by the name of a sign-in that
  * is gone (the next account made here among it). Payroll IDs go too: no sign-in here is a supervisor's.
+ * So do other people's hours that are in step with the company, as for a sign-in off the roster; `me` is
+ * who the phone's person was.
  */
-export function signInGone(state: { employees: readonly Employee[]; receiving: Receiving }): { employees: readonly Employee[]; receiving: Receiving } {
-  return { employees: withoutPayrollIds(state.employees), receiving: { ...state.receiving, role: 'none', name: null } };
+export function signInGone(state: StandingState, me: string | null): StandingState {
+  const left = withoutOthersHours(state, me);
+  return { ...left, employees: withoutPayrollIds(state.employees), receiving: { ...left.receiving, role: 'none', name: null } };
 }
 
 // ---- What the company did not take, in words ------------------------------------------------------------

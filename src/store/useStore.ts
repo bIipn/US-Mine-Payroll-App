@@ -7,7 +7,7 @@ import { accountHere, offTheRosterHere, ownPersonHere, signInPerson, supervisorH
 import { clockBlocker, signOutBlockers, type Blocker } from '../domain/accountDeletion';
 import { checkCompany, savedCompany, type Company } from '../domain/company';
 import { checkPaySchedule, type PaySchedule } from '../domain/payPeriod';
-import { floorWords, freshReceiving, mergeRows, signInGone, standingChange, withNotices, worseStatus, type Receiving } from '../domain/receive';
+import { floorWords, freshReceiving, isReferenceRow, mergeRows, signInGone, standingChange, withNotices, worseStatus, type Receiving } from '../domain/receive';
 import { newUnit, newUnitId, unitsCheckedOut, withoutUnit, type UnitInput } from '../domain/fleet';
 import { gallonsProblem, isReading, leaveHoursProblem, rateProblem, readingProblem, timeSpentProblem } from '../domain/reading';
 import { clockInTurnDown, type ClockInTurnDown } from '../domain/geofence';
@@ -380,7 +380,10 @@ interface Actions {
   ensureReceiving: () => Receiving | null;
   /** Merge a page of the company's records, and move past it. False when it was read for another company, account or reading. */
   applyReceived: (ctx: ReceiveContext, rows: readonly ReceivedRow[]) => boolean;
-  /** Who this phone's company sign-in is to the company: its role and name, or null for not on the roster. */
+  /**
+   * Who this phone's company sign-in is to the company: its role and name, or null for not on the roster.
+   * Made crew or off the roster, other people's hours that are in step with the company come off the phone (`standingChange`).
+   */
   applyStanding: (ctx: ReceiveContext, standing: Standing | null) => boolean;
   /** A company that never sent its settings: fill a blank company from the company's own row. */
   takeCompanyRow: (ctx: ReceiveContext, row: CompanyRow) => boolean;
@@ -388,7 +391,7 @@ interface Actions {
   readUnreadableAgain: () => void;
   /** The rows the next page asks for: halved after a page that had no answer in time, doubled after a quick full one. */
   setReceivePageSize: (ctx: ReceiveContext, size: number) => void;
-  /** Before a call goes: note the versions of the four kinds it carries, so their own write is known when it comes back. */
+  /** Before a call goes: note the version of each change it carries, of every kind, so the phone's own write is known when it comes back. */
   markSending: (changes: readonly Change[], companyId: string) => void;
   /** Changes the server would not take from this phone's sign-in: kept, not sent again at that version, and not counted as sent. */
   holdRefused: (held: PushAnswer['held'], companyId: string) => void;
@@ -408,7 +411,10 @@ interface Actions {
   confirmConnection: (found: { userId: string; email: string; role: Role; name: string }) => void;
   /** Stop sending. The records stay on the phone, and what the server has is remembered for when it connects again. */
   disconnectCompany: () => void;
-  /** The phone's own company sign-in was deleted: who it was to the company is forgotten (`signInGone`). */
+  /**
+   * The phone's own company sign-in was deleted: who it was to the company is forgotten, and other people's
+   * hours that are in step with the company come off the phone (`signInGone`).
+   */
   signInDeleted: () => void;
   /** Remember a request to join a company, or forget it. */
   setJoinAsked: (asked: JoinAsked | null) => void;
@@ -624,6 +630,26 @@ export const useStore = create<Store>()(
       const openWhenReady = () => {
         if (!get().session) get().openOwnAccount();
       };
+      /** The phone's person: the one its company sign-in is for (signInPerson), else the one signed in. Null while neither is known. */
+      const phonesPerson = (r: Receiving): string | null => {
+        const own = signInPerson(get().employees, r);
+        return own.ok ? own.person.id : (get().session?.employeeId ?? null);
+      };
+      /** What a change of the sign-in's standing reads, as the store has it now. */
+      const standingState = (receiving: Receiving) => {
+        const { employees, shifts, denied, leave, synced } = get();
+        return { employees, shifts, denied, leave, synced, receiving };
+      };
+      /** Writes what a change of standing left, in one write: a record that went takes its synced entry with it. */
+      const putStanding = (next: ReturnType<typeof standingChange>) =>
+        set({
+          employees: next.employees as Employee[],
+          shifts: next.shifts as Shift[],
+          denied: next.denied as DeniedPunch[],
+          leave: next.leave as Data['leave'],
+          synced: next.synced,
+          receiving: next.receiving,
+        });
       /**
        * Whether everything this phone holds has reached the company it was joined to, by the sort the
        * round sends by (sortedChanges): nothing waiting, and nothing the company would not take from its
@@ -1601,7 +1627,11 @@ export const useStore = create<Store>()(
         applyReceived: (ctx, rows) => {
           const r = receivingFor(ctx);
           if (!r) return false;
-          const merged = mergeRows({ ...get(), receiving: r }, rows, Date.now());
+          // Only the four kinds are merged yet. A row of another kind is left out: it is not merged, and it does not move the cursor.
+          const four = rows.filter(isReferenceRow);
+          // A page of such rows alone is not an empty page, which marks the phone caught up: it changes nothing.
+          if (rows.length && !four.length) return true;
+          const merged = mergeRows({ ...get(), receiving: r }, four, Date.now());
           set(merged);
           openWhenReady();
           return true;
@@ -1610,8 +1640,7 @@ export const useStore = create<Store>()(
         applyStanding: (ctx, standing) => {
           const r = receivingFor(ctx);
           if (!r) return false;
-          const next = standingChange({ employees: get().employees, receiving: r }, standing);
-          set({ employees: next.employees as Employee[], receiving: next.receiving });
+          putStanding(standingChange(standingState(r), standing, phonesPerson(r)));
           openWhenReady();
           return true;
         },
@@ -1644,7 +1673,6 @@ export const useStore = create<Store>()(
           const marks = { ...r.sent };
           let marked = false;
           for (const c of changes) {
-            if (!(REFERENCE_KINDS as readonly string[]).includes(c.kind)) continue;
             marks[c.key] = c.rev;
             marked = true;
           }
@@ -1722,10 +1750,10 @@ export const useStore = create<Store>()(
         disconnectCompany: () => set({ connectedCompany: null }),
 
         signInDeleted: () => {
-          const { receiving, employees } = get();
+          const { receiving } = get();
           if (!receiving) return;
-          const next = signInGone({ employees, receiving });
-          set({ employees: next.employees as Employee[], receiving: next.receiving });
+          // Whose the sign-in was is worked out before its name is forgotten.
+          putStanding(signInGone(standingState(receiving), phonesPerson(receiving)));
         },
 
         setJoinAsked: (joinAsked) => set({ joinAsked }),

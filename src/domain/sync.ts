@@ -63,9 +63,13 @@ export const REFERENCE_KINDS = ['settings', 'employee', 'equipment', 'areaSheet'
 export type ReferenceKind = (typeof REFERENCE_KINDS)[number];
 const isReference = (kind: string): kind is ReferenceKind => (REFERENCE_KINDS as readonly string[]).includes(kind);
 
-/** A row as read_shared_records hands it over: the server's version of the whole record. */
+/**
+ * A row as a read hands it over: the server's version of the whole record. Of
+ * any kind; the merge of the four kinds takes only theirs (`isReferenceRow` in
+ * src/domain/receive.ts).
+ */
 export interface ReceivedRow {
-  kind: ReferenceKind;
+  kind: SyncKind;
   id: string;
   /** The server's version, or 'deleted'. */
   rev: string;
