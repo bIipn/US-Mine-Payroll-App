@@ -813,6 +813,37 @@ describe('the Roster page and the link from a row to its person', () => {
     expect(before).not.toMatch(/linked|Link to/i);
   });
 
+  const TAKEN_OFF_SAME_NAME = 'Someone taken off the app’s roster also has this name, so a phone joined on this row cannot tell who it is, and it cannot be linked.';
+
+  it('says why a row cannot be linked where a phone joined on it would take the sign-in for someone taken off, in place of Link to', () => {
+    // Sam Ortiz was taken off the app’s roster, and Sam Ortiz Jr is in the app: the page’s own matching gives the row
+    // the son, and a phone joined on it takes the sign-in for the father, by his exact name.
+    const father = person('emp_ortiz', 'Sam', 'Ortiz', { active: false });
+    const son = person('emp_son', 'Sam', 'Ortiz Jr');
+    const { html, text } = draw([father, son], [unlinked]);
+    // In the Account column where Link to would be: after how the row is held, before its Change button.
+    expect(text).toContain(`Ortiz, Sam None Crew Joined Nov 2, 2026 ${TAKEN_OFF_SAME_NAME} Change Ortiz, Sam`);
+    expect(text).not.toContain('Link to');
+    // Plain words, in the style of a row's other lines, and in no button.
+    expect(html).toContain(`<span class="under">${TAKEN_OFF_SAME_NAME}</span>`);
+    expect(buttonsIn(html).filter((button) => button.includes(TAKEN_OFF_SAME_NAME))).toEqual([]);
+    // A new Sam Ortiz beside the one taken off: a phone cannot tell which of the two a sign-in on the row is.
+    expect(draw([father, person('emp_new', 'Sam', 'Ortiz')], [nobodyOn]).text).toContain(`Not joined yet ${TAKEN_OFF_SAME_NAME}`);
+    // With the son alone in the app, the row is his by both, and offers Link to instead.
+    const alone = draw([son], [unlinked]).text;
+    expect(alone).toContain('Link to Sam Ortiz Jr');
+    expect(alone).not.toContain(TAKEN_OFF_SAME_NAME);
+  });
+
+  it('goes by a row’s link for the person beside it, not by the row’s name', () => {
+    // The row “Sam Ortiz” is linked to Sam Ortiz, who is a supervisor in the app and was taken off it; by its name
+    // alone it would be Sam Ortiz Jr’s, who is crew. The row is crew, and says the person it is linked to differs.
+    const father = person('emp_ortiz', 'Sam', 'Ortiz', { active: false, role: 'supervisor' });
+    const son = person('emp_son', 'Sam', 'Ortiz Jr');
+    expect(draw([father, son], [claimed]).text).toContain('Sign-in roster: Crew. In the app: Supervisor. Make both crew');
+    expect(draw([{ ...father, role: 'employee' }, { ...son, role: 'supervisor' }], [claimed]).text).not.toContain('Make both');
+  });
+
   it('a linked row that was taken off shows its link and Unlink beside Put back on', async () => {
     // Sam Ortiz's old row was taken off and still names them. The server keeps one row to a person, rows taken off
     // included, so the row Sam Ortiz is on now cannot be linked while the old one is.

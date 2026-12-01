@@ -1,3 +1,4 @@
+import { signInPerson } from '@app/domain/access';
 import { keepsTime, type Company } from '@app/domain/company';
 import { listed } from '@app/domain/receive';
 import { addedPerson, findOnRoster, payrollIdProblem, sameName, type PersonName } from '@app/domain/roster';
@@ -25,9 +26,10 @@ import type { RosterRow } from './server';
  * the phones who cannot join; a change or a taking off writes the person first,
  * from the version the page loaded (the server refuses one made from an older
  * version), and the row after. Whatever is left half done is said, with what
- * finishes it. Which person a row is for is `matchRows` (one person to a row);
- * the rules for a person are the app's own (`addedPerson`, `payrollIdProblem`
- * in src/domain/roster.ts).
+ * finishes it. Which person a row is for is the person it is linked to, where
+ * the page holds them (`linkedPerson`), and otherwise the page's own matching
+ * (`matchRows`, one person to a row); the rules for a person are the app's own
+ * (`addedPerson`, `payrollIdProblem` in src/domain/roster.ts).
  *
  * A row also says which person it is for, by their id (`employee_id`): the
  * server goes by the account that sent a record, so only through that link
@@ -35,8 +37,10 @@ import type { RosterRow } from './server';
  * request assigned to them. The page writes it wherever it knows it, in a
  * write of its own after the person and the row, through one gate (`linkRows`),
  * offers Link to where it is missing, and shows it, with Unlink, among the
- * row's changes. A server from before the column sends rows without it, and the
- * page then writes and says nothing of it.
+ * row's changes. The gate writes a link only where the phone's own rule
+ * (`signInPerson`) takes a sign-in on the row for that same person, since the
+ * link gives the row's account that person's records. A server from before the
+ * column sends rows without it, and the page then writes and says nothing of it.
  */
 
 // ---- The words ---------------------------------------------------------------------------------------
@@ -174,6 +178,14 @@ export const WRITTEN_ALIKE =
   'Another row has exactly this name, so this row cannot be linked. Take off the one that is a mistake, or add both people again under fuller names.';
 
 /**
+ * Said in place of Link to beside an active row whose person, by the page's own matching, is not the one a phone
+ * joined on it would take its sign-in for (`takenOffSameName`): someone taken off the app's roster has the row's name
+ * too, and the phone's rule (`signInPerson`) goes over them as well. The gate links no such row.
+ */
+export const TAKEN_OFF_SAME_NAME =
+  'Someone taken off the app’s roster also has this name, so a phone joined on this row cannot tell who it is, and it cannot be linked.';
+
+/**
  * Said in place of Link to beside an active row whose one person a row taken off is linked to (`linkHeldOff`): `name`
  * is the person as Link to names them.
  */
@@ -261,6 +273,17 @@ const NONE: RowMatch = { kind: 'none' };
 /** Who in the app a row is for, one person to a row (`matchRows`). */
 export function matchOf(rosters: Pick<Rosters, 'people' | 'rows'>, rowId: string): RowMatch {
   return matchRows(rosters.rows, rosters.people).get(rowId) ?? NONE;
+}
+
+/**
+ * The person a row is linked to (`employee_id`), when the page holds them, someone taken off the app's roster
+ * included. The server goes by the link, so where a row has one, the page does too: Put back on brings back this
+ * person, a change of role or job title is theirs, and Take off takes them off, whatever the row's name gives it by
+ * the page's own matching. Undefined for a row that names nobody, comes from a server without the column, or names
+ * a person the page does not hold.
+ */
+export function linkedPerson(people: readonly Employee[], row: Pick<RosterRow, 'employee_id'>): Employee | undefined {
+  return row.employee_id ? people.find((e) => e.id === row.employee_id) : undefined;
 }
 
 /** The active sign-in rows nobody in the app is for: they can join, and no phone has them. */
@@ -547,7 +570,8 @@ function halfAdded(missed: readonly Adding[], why: string | undefined, finishabl
  * and for one the app had already. The list's rows are linked in one pass once
  * its people are saved, through the one gate (`linkRows`): over the rows as
  * they now are and the people really saved, a row is linked only to the person
- * the page's own matching gives it. Each name's plan was made alone
+ * the page's own matching gives it, where a phone joined on it would take its
+ * sign-in for them too. Each name's plan was made alone
  * (`planAdd`), so two names of one list can both be for one person; the pass
  * links only the row that is theirs, and also a row that is its person's only
  * once a later name of the list is saved. Any other row is left with no link,
@@ -675,7 +699,8 @@ export async function addToApp(io: PeopleWrites, rosters: Rosters, row: RosterRo
  * now, and its person is worked out again from the app's roster as it is,
  * with the answer given before. What is still not done is said again. Once
  * the people are in the app, the rows are linked in one pass, as a list's are:
- * a row only to the person the page's own matching gives it then.
+ * a row only to the person the page's own matching gives it then, where a phone
+ * joined on it would take its sign-in for them too.
  */
 export async function finishAdding(io: PeopleWrites, rosters: Rosters, adds: readonly Answered[], ids: Ids): Promise<Told> {
   const missed: Adding[] = [];
@@ -782,7 +807,9 @@ async function rowAlone(io: PeopleWrites, row: RosterRow, patch: RowPatch, text:
  * Change a row's role, job title, or put it back on the sign-in roster. The
  * person first, from the version the page loaded, then the row. A row put back
  * brings back the person taken off whom it fits, with the row's role and title.
- * `done` is what to say when it is done.
+ * A row linked to a person the page holds (`linkedPerson`) is theirs whatever
+ * its name: put back, it brings back that person, and a change of role or job
+ * title is theirs. `done` is what to say when it is done.
  *
  * With `rosters` null, the app's roster is not loaded, and only making a
  * supervisor crew goes ahead, on the sign-in roster alone: it takes away what
@@ -799,27 +826,37 @@ export async function changeRow(io: PeopleWrites, rosters: Rosters | null, row: 
   if (!rosters) return makingCrew ? rowAlone(io, row, patch, `${done} ${notLoadedCrewWords(name)}`) : PEOPLE_NOT_LOADED;
 
   let next: Employee | undefined;
-  // The person the row is for once the change is made: the one the page's matching gives it, or the one a row put back on brings back.
+  // The person the row is for once the change is made: the one it is linked to, the one the page's matching gives it, or the one a row put back on brings back.
   let whose: Employee | undefined;
-  if (patch.active === true) {
+  // A row linked to a person the page holds is theirs, whatever its name: the server goes by the link.
+  const linked = linkedPerson(rosters.people, row);
+  /** Someone taken off, brought back with the row's role and title, none included: their id, payroll ID and records stay theirs. */
+  const bringBack = (off: Employee): Employee | undefined => {
+    const role = patch.role ?? row.role;
+    const title = patch.title !== undefined ? patch.title : row.title;
+    const back = addedPerson([off], off.firstName, off.lastName, role, title ?? undefined, off.id);
+    return back.ok ? withTitle(back.employee, title) : undefined;
+  };
+  if (patch.active === true && linked) {
+    // Put back on brings back the person the row is linked to, whoever else its name fits.
+    next = linked.active ? undefined : bringBack(linked);
+    whose = next ?? linked;
+  } else if (patch.active === true) {
     const match = matchOf({ people: rosters.people, rows: rosters.rows.map((r) => (r.id === row.id ? { ...r, active: true } : r)) }, row.id);
     if (match.kind === 'two') return { tone: 'bo', text: twoPeopleWords(match.name) };
     if (match.kind === 'person') whose = match.person;
     const fit = match.kind === 'none' ? takenOffFit(rosters.people, rowPerson(row)) : undefined;
     if (fit && 'several' in fit) return { tone: 'bo', text: twoOffWords(name) };
     if (fit) {
-      const off = fit.person;
-      const role = patch.role ?? row.role;
-      const title = patch.title !== undefined ? patch.title : row.title;
-      const back = addedPerson([off], off.firstName, off.lastName, role, title ?? undefined, off.id);
-      if (back.ok) next = withTitle(back.employee, title);
+      next = bringBack(fit.person);
       whose = next;
     }
   } else {
-    const match = matchOf(rosters, row.id);
-    if (match.kind === 'two') return makingCrew ? rowAlone(io, row, patch, `${done} ${twoNotChangedWords(match.name)}`) : { tone: 'bo', text: twoPeopleWords(match.name) };
-    if (match.kind === 'person') {
-      const person = match.person;
+    // A change of role or job title is the linked person's; for a row with no such link, the one the page's matching gives it.
+    const match = linked ? undefined : matchOf(rosters, row.id);
+    if (match?.kind === 'two') return makingCrew ? rowAlone(io, row, patch, `${done} ${twoNotChangedWords(match.name)}`) : { tone: 'bo', text: twoPeopleWords(match.name) };
+    const person = linked ?? (match?.kind === 'person' ? match.person : undefined);
+    if (person) {
       whose = person;
       let changed = person;
       if (patch.role) changed = { ...changed, role: patch.role };
@@ -851,7 +888,9 @@ export async function changeRow(io: PeopleWrites, rosters: Rosters | null, row: 
  * Take someone off the roster: the person off the app's roster first (never
  * deleted: their records stay theirs), then the row, removed, or switched off
  * when an account joined on it. A person another active row is for too stays
- * on the app's roster.
+ * on the app's roster. A row linked to a person the page holds
+ * (`linkedPerson`) takes off that person, whatever its name, and nobody when
+ * they are off the app's roster already.
  *
  * With `rosters` null, the app's roster is not loaded: the row goes on its own,
  * since what a sign-in can see must not wait, and the page says the person is
@@ -860,8 +899,11 @@ export async function changeRow(io: PeopleWrites, rosters: Rosters | null, row: 
  */
 export async function takeOff(io: PeopleWrites, rosters: Rosters | null, row: RosterRow, done: string): Promise<Told> {
   const name = rowName(row);
-  const match = rosters ? matchOf(rosters, row.id) : NONE;
-  const person = match.kind === 'person' && !match.shared ? match.person : undefined;
+  const linked = rosters ? linkedPerson(rosters.people, row) : undefined;
+  const match = rosters && !linked ? matchOf(rosters, row.id) : NONE;
+  // The linked person stays when another active row is theirs too by the page's own matching, as for two rows written alike.
+  const alsoTheirs = !!linked && !!rosters && otherRowFor(rosters, row, linked);
+  const person = linked ? (linked.active && !alsoTheirs ? linked : undefined) : match.kind === 'person' && !match.shared ? match.person : undefined;
   if (person) {
     const result = await io.savePerson({ ...person, active: false }, personName(person));
     if (!result.ok) return notSaved(result, personName(person));
@@ -874,9 +916,19 @@ export async function takeOff(io: PeopleWrites, rosters: Rosters | null, row: Ro
     return { tone: 'warn', text: rowStillOnWords(name), why: messageOf(e) };
   }
   if (!rosters) return { tone: 'warn', text: `${done} ${notLoadedOffWords(name)}` };
+  if (alsoTheirs) return { tone: 'ok', text: `${done} ${sharedRowWords(name)}` };
   if (match.kind === 'two') return { tone: 'warn', text: `${done} ${twoNotChangedWords(match.name)}` };
   if (match.kind === 'person' && match.shared) return { tone: 'ok', text: `${done} ${sharedRowWords(name)}` };
   return { tone: 'ok', text: person ? `${done} ${PEOPLE_SAVED}` : done };
+}
+
+/** Whether an active row other than `row` is this person's by the page's own matching (`matchRows`). */
+function otherRowFor(rosters: Pick<Rosters, 'people' | 'rows'>, row: Pick<RosterRow, 'id'>, person: Employee): boolean {
+  const matches = matchRows(rosters.rows, rosters.people);
+  return rosters.rows.some((r) => {
+    const m = r.id !== row.id && r.active ? matches.get(r.id) : undefined;
+    return m?.kind === 'person' && m.person.id === person.id;
+  });
 }
 
 /** Take someone off the app's roster alone: a person no active row is for. Never deleted: their records stay theirs. */
@@ -927,14 +979,26 @@ interface Wanted {
 type LinkOutcome = 'linked' | 'passed' | 'taken' | 'no_person' | { failed: string };
 
 /**
+ * Whether a phone joined on the row would take its sign-in for this person: the phone's own rule (`signInPerson`),
+ * over everyone in the app, people taken off included, finds that person by the row's name. A link gives the row's
+ * account its person's records, so it is written only where the phone opens that same person's account.
+ */
+function phoneTakes(people: readonly Employee[], row: Pick<RosterRow, 'role' | 'first_name' | 'last_name'>, person: Employee): boolean {
+  const own = signInPerson(people, { role: row.role, name: rowPerson(row) });
+  return own.ok && own.person.id === person.id;
+}
+
+/**
  * The one gate every link from a sign-in row to its person is written through, in a write of its own after the
  * person and the row are saved: what was saved before it stays saved whatever comes of it. The page's own matcher
- * (`matchRows`, the phone's rule) runs once, over the sign-in rows and the people as they are when the links are
- * written (`now`), and a row is linked to a person only when it gives that row exactly that person, and no other
- * active row is written exactly like the row: the matcher marks each of two rows written alike `shared`, and the
- * page cannot tell which of them, or which account on them, is the person's. Otherwise nothing is written, and the
- * row is left for Link to. Link to goes through here like every other link, so of two rows written alike neither is
- * linked until one of them is taken off.
+ * (`matchRows`, which leaves people taken off the app's roster out) runs once, over the sign-in rows and the people
+ * as they are when the links are written (`now`), and a row is linked to a person only when it gives that row
+ * exactly that person, no other active row is written exactly like the row, and the phone's own rule
+ * (`signInPerson`, over everyone, people taken off included) takes a sign-in on the row for that same person
+ * (`phoneTakes`). The matcher marks each of two rows written alike `shared`, and the page cannot tell which of them,
+ * or which account on them, is the person's; and where someone taken off has the row's name too, the phone takes the
+ * sign-in for them, or cannot tell. Otherwise nothing is written, and the row is left for Link to. Link to goes
+ * through here like every other link, so of two rows written alike neither is linked until one of them is taken off.
  *
  * Nothing is written over a link, nothing on a row a server without the column sent (it has no `employee_id` key),
  * and a row is tried once in a pass. Whether another row of the company names the person already is the server's
@@ -948,7 +1012,7 @@ async function linkRows(io: PeopleWrites, now: Pick<Rosters, 'people' | 'rows'>,
   const out: LinkOutcome[] = [];
   for (const { row, person } of wanted) {
     const match = matches.get(row.id);
-    const gives = match?.kind === 'person' && match.person.id === person.id && !match.shared;
+    const gives = match?.kind === 'person' && match.person.id === person.id && !match.shared && phoneTakes(now.people, row, person);
     if (!gives || row.employee_id !== null || tried.has(row.id)) {
       out.push('passed');
       continue;
@@ -1005,17 +1069,40 @@ function addedWithLink(told: Told, link: LinkDone | undefined, row: Pick<RosterR
 }
 
 /**
- * The person Link to is offered for beside a row, or null. It is offered on every row that names nobody yet, with or
- * without an account (the link is about the row, and a row linked before anyone joins is ready for the person who
- * does), when exactly one person fits it by the page's own matching (`match`, from `matchRows`: the phone's rule),
- * and no other row of the company names that person. It is offered only where the one gate would write the link: of
- * two rows written alike (`shared`) neither offers it, since the page cannot tell which is the person's, until one of
- * them is taken off. A row taken off, and a row from a server without the column, offer nothing.
+ * The person Link to would name beside a row by the page's own matching, before the phone's own rule is asked, or
+ * null: a row that names nobody yet (`employee_id` null), which the matching (`match`, from `matchRows`) gives one
+ * person and does not mark `shared`, when no other row of the company names that person.
  */
-export function linkOffer(rows: readonly RosterRow[], row: RosterRow, match: RowMatch | undefined): Employee | null {
+function offerable(rows: readonly RosterRow[], row: RosterRow, match: RowMatch | undefined): Employee | null {
   if (!row.active || row.employee_id !== null) return null;
   if (match?.kind !== 'person' || match.shared) return null;
   return linkedTo(rows, match.person.id, row.id) ? null : match.person;
+}
+
+/**
+ * The person Link to is offered for beside a row, or null. It is offered on every row that names nobody yet, with or
+ * without an account (the link is about the row, and a row linked before anyone joins is ready for the person who
+ * does), when exactly one person fits it by the page's own matching (`match`, from `matchRows`), no other row of the
+ * company names that person, and a phone joined on the row would take its sign-in for that same person (`phoneTakes`,
+ * the phone's own rule over `people`, everyone in the app, people taken off included). It is offered only where the
+ * one gate would write the link: of two rows written alike (`shared`) neither offers it, since the page cannot tell
+ * which is the person's, until one of them is taken off. A row taken off, and a row from a server without the column,
+ * offer nothing.
+ */
+export function linkOffer(rows: readonly RosterRow[], row: RosterRow, match: RowMatch | undefined, people: readonly Employee[]): Employee | null {
+  const person = offerable(rows, row, match);
+  return person && phoneTakes(people, row, person) ? person : null;
+}
+
+/**
+ * Whether a row says why it cannot be linked because of someone taken off the app's roster (`TAKEN_OFF_SAME_NAME`),
+ * where Link to would be: Link to would be offered on it (`offerable`), but a phone joined on it would not take its
+ * sign-in for that person (`phoneTakes`, over `people`, everyone in the app): it takes it for someone taken off who
+ * has the row's name, or cannot tell. A row Link to would not be offered on anyway says nothing of it.
+ */
+export function takenOffSameName(rows: readonly RosterRow[], row: RosterRow, match: RowMatch | undefined, people: readonly Employee[]): boolean {
+  const person = offerable(rows, row, match);
+  return !!person && !phoneTakes(people, row, person);
 }
 
 /**
@@ -1049,7 +1136,8 @@ export function linkHeldOff(rows: readonly RosterRow[], row: RosterRow, match: R
  * Link to, pressed: the row's link alone is written, through the gate, over the rosters as the page holds them. On a
  * row an account holds, phones get it; on one nobody has joined on, it counts once someone does. Null when nothing
  * was written and there is nothing to say: the server has no such column, the page's own matching does not give the
- * row this person, or another active row is written exactly like it; the page draws the row again as it now is.
+ * row this person, another active row is written exactly like it, or a phone joined on it would not take its sign-in
+ * for them; the page draws the row again as it now is.
  */
 export async function linkTo(io: PeopleWrites, rosters: Pick<Rosters, 'people' | 'rows'>, row: RosterRow, person: Employee): Promise<Told | null> {
   const [outcome] = await linkRows(io, rosters, [{ row, person }]);
@@ -1063,8 +1151,9 @@ export async function linkTo(io: PeopleWrites, rosters: Pick<Rosters, 'people' |
 /**
  * Link rows just put on the sign-in roster for people the app has already (`made`, the rows as the server made
  * them), each to its own person: the page made each row from its person. They go through the gate in one pass, so a
- * row is linked only when the page's own matching gives it that person: two people of one name, and two rows written
- * alike, are left unlinked. Null when there is nothing to say: every link was written or passed over.
+ * row is linked only when the page's own matching gives it that person and a phone joined on it would take its
+ * sign-in for them: two people of one name, two rows written alike, and a row someone taken off has the name of too,
+ * are left unlinked. Null when there is nothing to say: every link was written or passed over.
  */
 export async function linkNewRows(io: PeopleWrites, rosters: Pick<Rosters, 'people' | 'rows'>, made: readonly RosterRow[], people: readonly Employee[]): Promise<Told | null> {
   const madeIds = new Set(made.map((m) => m.id));

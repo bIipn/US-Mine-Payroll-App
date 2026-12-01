@@ -43,6 +43,7 @@ import {
   keptIds,
   letInOnNewRow,
   linkedLine,
+  linkedPerson,
   linkHeldOff,
   linkHeldOffWords,
   linkLabel,
@@ -67,7 +68,9 @@ import {
   showEarlier,
   takeOff,
   takeOffApp,
+  TAKEN_OFF_SAME_NAME,
   takenOffQuestion,
+  takenOffSameName,
   unlink,
   UNLINK,
   UNLINK_ANSWERS,
@@ -519,12 +522,16 @@ function RosterTable() {
               const me = !!row.user_id && row.user_id === ctx.me;
               const isOpen = open === row.id;
               const match = row.active ? app.matches.get(row.id) : undefined;
-              const person = match?.kind === 'person' ? match.person : undefined;
+              // The person the row is for: the one it is linked to, where the page holds them, else the one its name gives it.
+              const linked = row.active && app.known ? linkedPerson(app.people, row) : undefined;
+              const person = linked ?? (match?.kind === 'person' ? match.person : undefined);
               const differs = roleMismatch(row, person);
               // The one person the row can be linked to, while it names nobody.
-              const link = linkOffer(ctx.roster, row, match);
+              const link = linkOffer(ctx.roster, row, match, app.people);
               // Of two active rows written exactly alike the gate links neither: each says why, where Link to would be.
               const alike = writtenAlike(row, match);
+              // Nor a row a phone joined on would take for someone taken off with its name, or could not tell: it says so too.
+              const unsure = takenOffSameName(ctx.roster, row, match, app.people);
               // A row taken off that is linked to this row's one person keeps this row from being linked: it says so, and how to free them.
               const heldOff = linkHeldOff(ctx.roster, row, match);
               const out = [
@@ -574,6 +581,7 @@ function RosterTable() {
                       </span>
                     ) : null}
                     {alike ? <span className="under">{WRITTEN_ALIKE}</span> : null}
+                    {unsure ? <span className="under">{TAKEN_OFF_SAME_NAME}</span> : null}
                     {/* It names a person, so a long name breaks where it must, as in Link to. */}
                     {heldOff ? <span className="under" style={{ overflowWrap: 'anywhere' }}>{linkHeldOffWords(personName(heldOff))}</span> : null}
                   </AccountCell>

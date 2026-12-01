@@ -28,16 +28,20 @@ const NONE: RowMatch = { kind: 'none' };
 
 /**
  * Which person in the app each active sign-in row is for, one person to a row,
- * matched the way a phone matches a sign-in to a person: the row's name, as if
- * typed, against the people (`personForRow`: their name exactly, else the one
- * person it fits). So a row "Riley Quinn" is the person "Riley J Quinn", and a
- * row "Riley J Quinn" is never the person "Riley Quinn": a phone joined on that
- * row would not take that sign-in for them. A row that only fits someone may
- * not have a person another row names exactly, or fits as well ("Sam Ortiz" is
- * not "Sam Ortiz Jr" while the son has a row of his own), nor one whose own
- * row, by their exact name, was taken off. Rows written exactly alike are all
- * the one person's. Only people on the app's roster are matched, never one
- * taken off.
+ * by the row's name, as if typed, against the people on the app's roster
+ * (`personForRow`: their name exactly, else the one person it fits). So a row
+ * "Riley Quinn" is the person "Riley J Quinn", and a row "Riley J Quinn" is
+ * never the person "Riley Quinn": a phone joined on that row would not take
+ * that sign-in for them. A row that only fits someone may not have a person
+ * another row names exactly, or fits as well ("Sam Ortiz" is not "Sam Ortiz Jr"
+ * while the son has a row of his own), nor one whose own row, by their exact
+ * name, was taken off. Rows written exactly alike are all the one person's.
+ * Only people on the app's roster are matched, never one taken off. That is
+ * not the phone's own rule (`signInPerson` in src/domain/access.ts), which goes
+ * over everyone, people taken off included: where someone taken off has a
+ * row's name too, a phone joined on it takes the sign-in for them, or cannot
+ * tell, so a row is linked only where the two agree (`linkRows` in
+ * rosterPeople.ts).
  */
 export function matchRows(rows: readonly RosterRow[], people: readonly Employee[]): Map<string, RowMatch> {
   const active = people.filter((e) => e.active);
