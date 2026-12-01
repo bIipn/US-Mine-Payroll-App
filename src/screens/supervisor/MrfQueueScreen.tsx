@@ -1,8 +1,9 @@
 import { Wrench } from '../../components/icons';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Divider, EmptyState, Page, Panel, Row, Segmented, Tag, UnitPlate } from '../../components/ui';
+import { repeatedNumbers } from '../../domain/openItems';
 import type { MrfStatus } from '../../domain/types';
 import type { ScreenProps } from '../../navigation/types';
 import { employeeName, useStore } from '../../store/useStore';
@@ -21,6 +22,8 @@ export function MrfQueueScreen({ navigation }: ScreenProps<'MrfQueue'>) {
   const equipment = useStore((s) => s.equipment);
   const employees = useStore((s) => s.employees);
   const [status, setStatus] = useState<MrfStatus>('open');
+  // Each phone numbers its own requests, so two phones can give out the same number: whichever list each is on, both say so.
+  const repeated = useMemo(() => repeatedNumbers(mrfs), [mrfs]);
 
   const count = (s: MrfStatus) => mrfs.filter((m) => m.status === s).length;
   const rank = { safety: 0, high: 1, routine: 2 } as const;
@@ -60,6 +63,7 @@ export function MrfQueueScreen({ navigation }: ScreenProps<'MrfQueue'>) {
                     <>
                       <Tag label={tagged ? 'Red tagged' : `${priority.label} priority`} tone={priority.tone} solid={tagged} />
                       {m.assignedTo && m.status !== 'completed' ? <Tag label={`Assigned to ${employeeName(employees, m.assignedTo)}`} tone="neutral" /> : null}
+                      {repeated.has(m.number) ? <Tag label="Number given twice" tone="warn" /> : null}
                     </>
                   }
                   chevron

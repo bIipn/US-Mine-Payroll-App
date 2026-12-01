@@ -1,6 +1,6 @@
 import { openFindings, type Finding } from '@app/domain/areaExam';
-import { checklistSignedOn, findItem, isHazard, onTheCard } from '@app/domain/templates';
-import type { AreaExam, Equipment, Inspection, InspectionAnswer, Mrf, MrfPriority } from '@app/domain/types';
+import { openBadOrders, type OpenBadOrder } from '@app/domain/openItems';
+import type { AreaExam, Equipment, Inspection, Mrf, MrfPriority } from '@app/domain/types';
 import { addDays, DAY, startOfDay } from '@app/util/format';
 
 import type { Shaped } from './records';
@@ -10,47 +10,9 @@ import type { Shaped } from './records';
  * supervisor reads first. A danger comes ahead of anything else that is open.
  */
 
-export interface OpenBadOrder {
-  key: string;
-  inspection: Inspection;
-  answer: InspectionAnswer;
-  /** The line of the card, or "Earlier checklist" for one made before the card. */
-  label: string;
-  unit?: Equipment;
-  mrf?: Mrf;
-  /** A safety item, or one the operator marked unsafe: the unit is red tagged. */
-  hazard: boolean;
-}
-
-/**
- * Each Bad Order on an equipment checklist that is not corrected yet: its
- * maintenance request is not completed, or it was never sent on one. The same
- * rule as the PDF for an inspector, so the two always agree.
- */
-export function openBadOrders(data: Pick<Shaped['data'], 'inspections' | 'equipment' | 'mrfs'>): OpenBadOrder[] {
-  const unitOf = new Map(data.equipment.map((e) => [e.id, e]));
-  const mrfOf = new Map(data.mrfs.map((m) => [m.id, m]));
-  return data.inspections
-    .flatMap((inspection) => {
-      const mrf = inspection.mrfId ? mrfOf.get(inspection.mrfId) : undefined;
-      if (mrf?.status === 'completed' && mrf.completedAt != null) return [];
-      const unit = unitOf.get(inspection.equipmentId);
-      const template = checklistSignedOn(inspection, unit);
-      const earlier = !onTheCard(inspection);
-      return inspection.answers
-        .filter((a) => a.answer === 'bo')
-        .map((answer): OpenBadOrder => ({
-          key: `${inspection.id}:${answer.itemId}`,
-          inspection,
-          answer,
-          label: earlier ? 'Earlier checklist' : (findItem(template, answer.itemId)?.label ?? answer.itemId),
-          unit,
-          mrf,
-          hazard: earlier ? inspection.result === 'bad_order' : isHazard(template, answer),
-        }));
-    })
-    .sort((a, b) => Number(b.hazard) - Number(a.hazard) || b.inspection.submittedAt - a.inspection.submittedAt);
-}
+// The open Bad Orders on equipment checklists, and the request numbers given out twice, are the app's own
+// rules (src/domain/openItems.ts), so a supervisor's phone and these pages list the same ones.
+export { openBadOrders, repeatedNumbers, type OpenBadOrder } from '@app/domain/openItems';
 
 const PRIORITY_ORDER: Record<MrfPriority, number> = { safety: 0, high: 1, routine: 2 };
 
@@ -112,16 +74,6 @@ export function redTagSource(unit: Equipment, data: Pick<Shaped['data'], 'inspec
     .filter((i) => i.equipmentId === unit.id && i.result === 'bad_order' && (!i.mrfId || mrfOf.get(i.mrfId)?.status !== 'completed'))
     .sort((a, b) => b.submittedAt - a.submittedAt)[0];
   return check ? { at: check.submittedAt, inspectionId: check.id, ...(check.mrfId ? { mrfId: check.mrfId } : null) } : {};
-}
-
-/**
- * Request numbers given to more than one request. Each phone numbers its own
- * requests from its own count, so two phones can give out the same number.
- */
-export function repeatedNumbers(mrfs: Mrf[]): Map<number, Mrf[]> {
-  const byNumber = new Map<number, Mrf[]>();
-  for (const m of mrfs) byNumber.set(m.number, [...(byNumber.get(m.number) ?? []), m]);
-  return new Map([...byNumber].filter(([, list]) => list.length > 1).sort((a, b) => a[0] - b[0]));
 }
 
 /**

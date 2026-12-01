@@ -1,0 +1,387 @@
+// The Crew board's Needs you now, and the request queue, on a supervisor's phone that holds what every
+// phone in the company made. A danger from any work area comes first, whoever found it: ahead of the red-tag
+// requests, the lunch alerts and the missing clock-outs. The other open conditions come after those, and
+// then the Bad Orders on equipment checklists that are not corrected yet, a hazard first: five of them,
+// and a row that opens the safety log for the rest. A boundary that is not set is one of the time clock's
+// rows, so it comes with them. A company that keeps no time has no lunch alerts and no missing clock-outs,
+// and nothing about safety is hidden by that. The request queue marks a request number that two phones gave
+// out. Everyone and everything here is made up.
+import type { ConditionMark, ExamDraft, RowMark } from '../../../domain/areaExam';
+import type { AreaExam, AreaSheet, Employee, Equipment, Inspection, InspectionAnswer, Mrf, Shift } from '../../../domain/types';
+
+jest.mock('../../../components/icons', () => new Proxy({}, { get: (_t, name) => (name === '__esModule' ? true : () => null) }));
+jest.mock('../../../services/haptics', () => ({ haptic: new Proxy({}, { get: () => () => undefined }) }));
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+const mockNavigate = jest.fn();
+jest.mock('@react-navigation/native', () => ({
+  ...jest.requireActual('@react-navigation/native'),
+  useNavigation: () => ({ navigate: mockNavigate }),
+  useIsFocused: () => true,
+}));
+
+// A store build: it connects, holds nobody made up and names nobody. Set before anything below is required.
+const savedEnv = { ...process.env };
+afterAll(() => {
+  process.env = savedEnv;
+});
+for (const key of ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_KEY', 'EXPO_PUBLIC_ROSTER', 'EXPO_PUBLIC_ROSTER_OWNER', 'EXPO_PUBLIC_AREA_SHEETS', 'EXPO_PUBLIC_COMPANY']) delete process.env[key];
+Object.assign(process.env, { EXPO_PUBLIC_DEMO: '0', EXPO_PUBLIC_SAMPLE_CREW: '0' });
+
+type Fiber = { return: Fiber | null; memoizedProps?: Record<string, unknown> } | null;
+type Node = { props: Record<string, unknown>; children: (Node | string)[]; unstable_fiber: unknown; queryAll(p: (n: Node) => boolean): Node[] };
+type Root = { render(e: unknown): void; unmount(): void; container: Node };
+const React: typeof import('react') = require('react');
+const { createRoot } = require('test-renderer') as { createRoot: () => Root };
+const { CrewScreen } = require('../CrewScreen') as typeof import('../CrewScreen');
+const { MrfQueueScreen } = require('../MrfQueueScreen') as typeof import('../MrfQueueScreen');
+const { useStore } = require('../../../store/useStore') as typeof import('../../../store/useStore');
+const { AREA_CONDITIONS, buildExam, SAMPLE_AREA_SHEETS } = require('../../../domain/areaExam') as typeof import('../../../domain/areaExam');
+const { CHECKLIST_ID } = require('../../../domain/templates') as typeof import('../../../domain/templates');
+const { SAMPLE_SITE } = require('../../../domain/site') as typeof import('../../../domain/site');
+const { freshReceiving } = require('../../../domain/receive') as typeof import('../../../domain/receive');
+const act = (React as unknown as { act: (fn: () => Promise<void> | void) => Promise<void> }).act;
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+/** Half past two on a Monday afternoon, on the phone's own clock: what the screens take for now. */
+const NOW = new Date(2026, 10, 30, 14, 30).getTime();
+let clock: jest.SpyInstance | null = null;
+beforeEach(() => {
+  clock = jest.spyOn(Date, 'now').mockReturnValue(NOW);
+});
+
+const person = (id: string, firstName: string, lastName: string, role: Employee['role'] = 'employee'): Employee => ({ id, firstName, lastName, role, active: true });
+/** Sam is the supervisor whose phone this is. Everyone else made their records on a phone of their own. */
+const CREW: Employee[] = [
+  person('emp-sam', 'Sam', 'Ortiz', 'supervisor'),
+  person('emp-bo', 'Bo', 'Lark'),
+  person('emp-ana', 'Ana', 'Diaz'),
+  person('emp-lee', 'Lee', 'Park'),
+  person('emp-avery', 'Avery', 'Quill'),
+  person('emp-riley', 'Riley J', 'Quinn'),
+];
+const T14: Equipment = { id: 'eq-t14', unit: 'T-14', category: 'haul_truck', make: 'Made-up', model: 'HX 40', status: 'out_of_service', meter: 1200, meterUnit: 'hrs' };
+const L5: Equipment = { id: 'eq-l5', unit: 'L-5', category: 'loader', make: 'Made-up', model: 'LX 1', status: 'out_of_service', meter: 400, meterUnit: 'hrs' };
+
+/** Two of the repository's made-up work areas. */
+const sheetNamed = (title: string): AreaSheet => SAMPLE_AREA_SHEETS.find((s) => s.title === title)!;
+const CRUSHER = sheetNamed('Crusher');
+const BAGGING = sheetNamed('Bagging plant');
+const lineOf = (sheet: AreaSheet, label: string): string => sheet.rows.find((r) => r.label === label)!.id;
+
+/** A pre shift exam as the form signs it: every line OK but the ones marked here. */
+function exam(sheet: AreaSheet, id: string, by: string, at: number, bad: { rows?: Record<string, RowMark>; conditions?: Record<string, ConditionMark> }): AreaExam {
+  const draft: ExamDraft = {
+    sheetId: sheet.id,
+    shift: 'day',
+    startedAt: at - 10 * MIN,
+    rows: Object.fromEntries(sheet.rows.map((r) => [r.id, bad.rows?.[r.id] ?? { answer: 'ok' as const }])),
+    others: [],
+    conditions: Object.fromEntries(AREA_CONDITIONS.map((c) => [c.id, bad.conditions?.[c.id] ?? { answer: 'ok' as const }])),
+  };
+  const built = buildExam(sheet, draft, { id, employeeId: by, submittedAt: at });
+  if (!built.ok) throw new Error(built.error);
+  return built.exam;
+}
+
+/** An equipment checklist with these lines marked Bad Order. A Bad Order on a safety line, or one marked unsafe, red tagged the unit. */
+function checklist(id: string, by: string, unit: Equipment, at: number, answers: InspectionAnswer[], more: Partial<Inspection> = {}): Inspection {
+  return {
+    id,
+    equipmentId: unit.id,
+    category: unit.category,
+    employeeId: by,
+    templateId: CHECKLIST_ID,
+    templateVersion: 1,
+    startedAt: at - 6 * MIN,
+    submittedAt: at,
+    meter: unit.meter,
+    answers,
+    result: 'defect',
+    ...more,
+  };
+}
+const badOrder = (itemId: string, note: string, hazard?: true): InspectionAnswer => ({ itemId, answer: 'bo', note, ...(hazard ? { hazard } : null) });
+
+/** A maintenance request as createMrf makes it. */
+function request(id: string, number: number, by: string, at: number, more: Partial<Mrf> = {}): Mrf {
+  return {
+    id,
+    number,
+    requestedBy: by,
+    createdAt: at,
+    description: 'Tail light out',
+    priority: 'routine',
+    items: [],
+    taggedOut: false,
+    status: 'open',
+    history: [{ at, by, status: 'open' }],
+    ...more,
+  };
+}
+const shiftFrom = (id: string, employeeId: string, at: number): Shift => ({ id, employeeId, clockIn: { at, noLocation: 'off' }, lunches: [], breaks: [] });
+
+interface Held {
+  exams?: AreaExam[];
+  inspections?: Inspection[];
+  mrfs?: Mrf[];
+  shifts?: Shift[];
+  timeClock?: false;
+  /** No clock-in boundary has been set yet. */
+  noSite?: true;
+}
+/** Sam's phone, connected to Test Pit A, Sam signed in, holding these records from the company's phones. */
+function samsPhone(held: Held) {
+  useStore.getState().ensureSeeded();
+  const settings = useStore.getState().settings;
+  useStore.setState({
+    employees: CREW,
+    accounts: [{ id: 'acct-sam', employeeId: 'emp-sam', email: '', provider: 'company', createdAt: 1 }],
+    session: { accountId: 'acct-sam', employeeId: 'emp-sam' },
+    equipment: [T14, L5],
+    areaSheets: [CRUSHER, BAGGING],
+    exams: held.exams ?? [],
+    inspections: held.inspections ?? [],
+    mrfs: held.mrfs ?? [],
+    shifts: held.shifts ?? [],
+    opLogs: [],
+    settings: {
+      ...settings,
+      // California sets a time a lunch must start by, so there is a lunch to be due.
+      company: { name: 'Test Pit A', state: 'CA', pay: null, ...(held.timeClock === false ? { timeClock: false as const } : null) },
+      site: held.noSite ? null : SAMPLE_SITE,
+    },
+    connectedCompany: { id: 'c-test-a', name: 'Test Pit A', role: 'supervisor', userId: 'u-sam', email: 'sam@example.test' },
+    syncedWith: 'c-test-a',
+    receiving: freshReceiving('c-test-a', 'supervisor'),
+  });
+}
+
+/** The rows of Needs you now, top to bottom, by test ID. */
+const NEEDS = ['alert-', 'danger-', 'safety-mrf-', 'missing-', 'condition-', 'bad-order'];
+const needs = (root: Root): Node[] => root.container.queryAll((n) => typeof n.props.testID === 'string' && NEEDS.some((p) => (n.props.testID as string).startsWith(p)));
+const ids = (nodes: Node[]) => nodes.map((n) => n.props.testID);
+/** Every word shown inside a view, in reading order: a text's own pieces run together, and a space sets one text from the next. */
+const words = (n: Node | string): string => (typeof n === 'string' ? n : n.children.map(words).join(n.children.every((c) => typeof c === 'string') ? '' : ' '));
+/** What a tap on a view does: the onPress of the nearest component around it that has one (a Row's, through its Pressable). */
+function pressOf(n: Node): () => void {
+  let fiber = n.unstable_fiber as Fiber;
+  while (fiber && typeof fiber.memoizedProps?.onPress !== 'function') fiber = fiber.return;
+  if (!fiber) throw new Error('Nothing to press here.');
+  return fiber.memoizedProps!.onPress as () => void;
+}
+
+let root: Root | null = null;
+async function show(element: unknown): Promise<Root> {
+  root = createRoot();
+  await act(async () => root!.render(element));
+  return root;
+}
+afterEach(async () => {
+  const r = root;
+  root = null;
+  if (r) await act(async () => r.unmount());
+  mockNavigate.mockClear();
+  clock?.mockRestore();
+});
+
+/** Bo's exam of the crusher this morning: a guard off, a danger, and a handrail loose. */
+const bosExam = () =>
+  exam(CRUSHER, 'exam-bo', 'emp-bo', NOW - 6 * HOUR, {
+    rows: { [lineOf(CRUSHER, 'Jaw crusher')]: { answer: 'bo', columns: ['guarding'], note: 'Guard off the flywheel', danger: true } },
+    conditions: { handrails: { answer: 'bo', note: 'Top rail loose at the stairs' } },
+  });
+/** Riley's exam of the bagging plant two days ago: a danger still open, older than everything else here. */
+const rileysExam = () =>
+  exam(BAGGING, 'exam-riley', 'emp-riley', NOW - 2 * DAY, {
+    conditions: { electrical: { answer: 'bo', note: 'Panel door will not close', danger: true } },
+  });
+/** Ana's exam of the bagging plant an hour ago: spillage, the newest thing found. */
+const anasExam = () =>
+  exam(BAGGING, 'exam-ana', 'emp-ana', NOW - HOUR, {
+    rows: { [lineOf(BAGGING, 'Bag conveyor')]: { answer: 'bo', columns: ['access'], note: 'Spillage under the belt' } },
+  });
+/** Ana's red-tag request on T-14, Lee four and three quarter hours in with no lunch, and Avery's shift from yesterday with no clock-out. */
+const redTag = () => request('mrf-ana-1', 1101, 'emp-ana', NOW - 3 * HOUR, { equipmentId: T14.id, description: 'Steering pulls left', priority: 'safety', taggedOut: true });
+const leesShift = () => shiftFrom('shift-lee', 'emp-lee', NOW - 4 * HOUR - 45 * MIN);
+const averysShift = () => shiftFrom('shift-avery', 'emp-avery', NOW - 20 * HOUR);
+
+it('a danger found on another phone is the first row of Needs you now', async () => {
+  // None of it was made on this phone: Sam signed no exam, sent no request and is not on the clock.
+  samsPhone({ exams: [rileysExam(), bosExam(), anasExam()], mrfs: [redTag()], shifts: [leesShift(), averysShift()] });
+  const shown = await show(React.createElement(CrewScreen));
+  const jaw = `row:${lineOf(CRUSHER, 'Jaw crusher')}`;
+  const belt = `row:${lineOf(BAGGING, 'Bag conveyor')}`;
+
+  // The dangers, from any area and whoever found them, the newest first. Then the red-tag request, the lunch
+  // alert and the missing clock-out. Then the other open conditions, the newest first.
+  expect(ids(needs(shown))).toEqual([
+    `danger-${jaw}`,
+    'danger-cond:electrical',
+    'safety-mrf-1101',
+    'alert-emp-lee',
+    'missing-emp-avery',
+    `condition-${belt}`,
+    'condition-cond:handrails',
+  ]);
+
+  // Shown as a danger, with the area, the line, what is wrong and when it was found.
+  const [first, second] = needs(shown);
+  expect(words(first)).toContain('Crusher: Jaw crusher');
+  expect(words(first)).toContain('Guard off the flywheel. Found today.');
+  expect(words(first)).toContain('Danger');
+  expect(words(second)).toContain('Bagging plant: Electrical panels and cords');
+  expect(words(second)).toContain('Danger');
+  // A condition that is not a danger never says it is one.
+  expect(words(needs(shown)[5])).not.toContain('Danger');
+  expect(words(needs(shown)[6])).not.toContain('Danger');
+
+  // It opens the exam it was found on, as signed on the other phone.
+  await act(async () => pressOf(first)());
+  expect(mockNavigate).toHaveBeenLastCalledWith('AreaExamDetail', { examId: 'exam-bo' });
+});
+
+it('lists open Bad Orders on checklists from every phone, a hazard first, after the conditions', async () => {
+  const done = request('mrf-done', 1090, 'emp-bo', NOW - 5 * DAY, { equipmentId: T14.id, status: 'completed', completedAt: NOW - 4 * DAY, completedBy: 'emp-lee', remarks: 'Hose replaced' });
+  const open = request('mrf-open', 1102, 'emp-bo', NOW - 2 * HOUR, { equipmentId: T14.id, description: 'Hose weeping at the boom' });
+  samsPhone({
+    exams: [anasExam()],
+    mrfs: [done, open],
+    inspections: [
+      // Corrected: the request it was sent on is completed. It is not listed.
+      checklist('in-bo-old', 'emp-bo', T14, NOW - 5 * DAY, [badOrder('hyd_cyl_hoses', 'Hose burst')], { mrfId: 'mrf-done' }),
+      // Riley's, an hour ago: two lines, sent on no request.
+      checklist('in-riley', 'emp-riley', T14, NOW - HOUR, [badOrder('lights', 'Left headlight out'), badOrder('gauges', 'Fuel gauge stuck')]),
+      // Bo's, two hours ago, sent on a request that is still open.
+      checklist('in-bo', 'emp-bo', T14, NOW - 2 * HOUR, [badOrder('hyd_cyl_hoses', 'Hose weeping at the boom')], { mrfId: 'mrf-open' }),
+      // Lee's, yesterday, on the loader: a safety line, so a hazard. Older than the others, and still first.
+      checklist('in-lee', 'emp-lee', L5, NOW - DAY, [badOrder('steering', 'Loose, pulls left')], { result: 'bad_order' }),
+      // Avery's, three days ago: marked unsafe to run with, so a hazard too.
+      checklist('in-avery', 'emp-avery', T14, NOW - 3 * DAY, [badOrder('tires', 'Sidewall cut to the cord', true)], { result: 'bad_order' }),
+      // Ana's, four days ago: two more, past the five the board shows.
+      checklist('in-ana', 'emp-ana', L5, NOW - 4 * DAY, [badOrder('warning_lights', 'Beacon out'), badOrder('wheel_chocks', 'One chock missing')]),
+    ],
+  });
+  const shown = await show(React.createElement(CrewScreen));
+
+  // The open condition, then five of the seven open Bad Orders: the hazards first, then the newest. Then the rest, as one row.
+  expect(ids(needs(shown))).toEqual([
+    `condition-row:${lineOf(BAGGING, 'Bag conveyor')}`,
+    'bad-order-in-lee:steering',
+    'bad-order-in-avery:tires',
+    'bad-order-in-riley:lights',
+    'bad-order-in-riley:gauges',
+    'bad-order-in-bo:hyd_cyl_hoses',
+    'bad-orders-more',
+  ]);
+
+  // Each says the unit, the line of the card, what is wrong and when it was found. A hazard says the unit is red tagged.
+  const [, steering, , lights, , hose, more] = needs(shown);
+  expect(words(steering)).toContain('L-5');
+  expect(words(steering)).toContain('Steering');
+  expect(words(steering)).toContain('Loose, pulls left. Found yesterday.');
+  expect(words(steering)).toContain('Red tagged');
+  expect(words(lights)).toContain('T-14');
+  expect(words(lights)).toContain('Lights');
+  expect(words(lights)).toContain('Left headlight out. Found today.');
+  expect(words(lights)).toContain('Bad Order');
+  expect(words(lights)).not.toContain('Red tagged');
+  expect(words(lights)).not.toContain('With maintenance');
+  // One sent on a request that is still open says maintenance has it.
+  expect(words(hose)).toContain('With maintenance');
+
+  // A Bad Order opens the checklist it is on. The last row opens the safety log, where the rest are.
+  await act(async () => pressOf(steering)());
+  expect(mockNavigate).toHaveBeenLastCalledWith('InspectionDetail', { inspectionId: 'in-lee' });
+  expect(words(more)).toContain('And 2 more');
+  await act(async () => pressOf(more)());
+  expect(mockNavigate).toHaveBeenLastCalledWith('SafetyLog');
+});
+
+it('says nothing is waiting only when no Bad Order is open either, and adds no row for five or fewer', async () => {
+  samsPhone({});
+  const empty = await show(React.createElement(CrewScreen));
+  expect(needs(empty)).toEqual([]);
+  expect(words(empty.container)).toContain('Nothing is waiting on you.');
+  await act(async () => empty.unmount());
+
+  // Five Bad Orders on one checklist from Riley's phone, and nothing else open: all five, in the card's order, and no more.
+  const lines = ['lights', 'gauges', 'warning_lights', 'wheel_chocks', 'engine_oil'];
+  samsPhone({ inspections: [checklist('in-riley', 'emp-riley', T14, NOW - HOUR, lines.map((id) => badOrder(id, 'Needs a look')))] });
+  const five = await show(React.createElement(CrewScreen));
+  expect(ids(needs(five))).toEqual(lines.map((id) => `bad-order-in-riley:${id}`));
+  expect(words(five.container)).not.toContain('Nothing is waiting on you.');
+});
+
+it('puts the boundary that is not set at the head of the time clock’s rows, after the dangers and the red-tag requests', async () => {
+  samsPhone({ noSite: true, exams: [bosExam()], mrfs: [redTag()], shifts: [leesShift(), averysShift()] });
+  const shown = await show(React.createElement(CrewScreen));
+  expect(ids(needs(shown))).toEqual([
+    `danger-row:${lineOf(CRUSHER, 'Jaw crusher')}`,
+    'safety-mrf-1101',
+    'alert-no-site',
+    'alert-emp-lee',
+    'missing-emp-avery',
+    'condition-cond:handrails',
+  ]);
+});
+
+it('with time tracking off, keeps every danger, red tag, condition and Bad Order, and has no lunch alert or missing clock-out', async () => {
+  samsPhone({
+    timeClock: false,
+    // No boundary either: a company that keeps no time has none to set, and is not asked for one.
+    noSite: true,
+    exams: [bosExam()],
+    mrfs: [redTag()],
+    // Shifts an earlier setting left on the phone: a company that keeps no time is not told about them.
+    shifts: [leesShift(), averysShift()],
+    inspections: [checklist('in-lee', 'emp-lee', L5, NOW - DAY, [badOrder('steering', 'Loose, pulls left')], { result: 'bad_order' })],
+  });
+  const shown = await show(React.createElement(CrewScreen));
+  expect(ids(needs(shown))).toEqual([
+    `danger-row:${lineOf(CRUSHER, 'Jaw crusher')}`,
+    'safety-mrf-1101',
+    'condition-cond:handrails',
+    'bad-order-in-lee:steering',
+  ]);
+});
+
+it('marks a request number given out twice on the request queue', async () => {
+  samsPhone({
+    mrfs: [
+      // Ana's phone and Lee's each numbered a request 1101.
+      request('mrf-ana-1', 1101, 'emp-ana', NOW - 3 * HOUR, { equipmentId: T14.id, description: 'Steering pulls left', priority: 'safety', taggedOut: true }),
+      request('mrf-lee-1', 1101, 'emp-lee', NOW - 2 * HOUR, { location: 'Bagging plant', description: 'Dock light out' }),
+      // Bo's 1102 is the only one with that number.
+      request('mrf-bo-1', 1102, 'emp-bo', NOW - HOUR, { equipmentId: L5.id, description: 'Beacon out' }),
+      // Riley's 1103 is open; Avery's phone gave 1103 to one that is completed, on the Done list.
+      request('mrf-riley-1', 1103, 'emp-riley', NOW - 30 * MIN, { location: 'Crusher', description: 'Grease line leaking' }),
+      request('mrf-avery-1', 1103, 'emp-avery', NOW - 2 * DAY, {
+        location: 'Crusher', description: 'Walkway light out', status: 'completed', completedAt: NOW - DAY, completedBy: 'emp-lee', remarks: 'Lamp replaced',
+      }),
+    ],
+  });
+  const navigation = { navigate: mockNavigate, goBack: jest.fn() };
+  const shown = await show(React.createElement(MrfQueueScreen, { navigation, route: { key: 'MrfQueue', name: 'MrfQueue' } } as unknown as React.ComponentProps<typeof MrfQueueScreen>));
+  const rows = shown.container.queryAll((n) => typeof n.props.testID === 'string' && /^mrf-\d+$/.test(n.props.testID as string));
+
+  // The open list: the safety request first, then the oldest. Both 1101s say the number was given twice, and so
+  // does the 1103, though the other request with its number is on another list. The 1102 says nothing.
+  expect(rows.map((n) => [n.props.testID, words(n).includes('Number given twice')])).toEqual([
+    ['mrf-1101', true],
+    ['mrf-1101', true],
+    ['mrf-1102', false],
+    ['mrf-1103', true],
+  ]);
+  // Which is which is on each row: who sent it and what it says.
+  expect(words(rows[0])).toContain('Steering pulls left');
+  expect(words(rows[0])).toContain('Ana Diaz');
+  expect(words(rows[1])).toContain('Dock light out');
+  expect(words(rows[1])).toContain('Lee Park');
+
+  // Each still opens its own request.
+  await act(async () => pressOf(rows[1])());
+  expect(mockNavigate).toHaveBeenLastCalledWith('MrfDetail', { mrfId: 'mrf-lee-1' });
+});

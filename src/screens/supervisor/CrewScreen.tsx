@@ -6,11 +6,15 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { Avatar, Divider, Panel, Row, Stat, Tag, TopBar, Txt, UnitPlate } from '../../components/ui';
 import { foundLine, openFindings } from '../../domain/areaExam';
 import { keepsTime } from '../../domain/company';
+import { openBadOrders } from '../../domain/openItems';
 import { employeeName, useRules, useStore } from '../../store/useStore';
 import { color, radius, space } from '../../theme/theme';
 import { fmtDate, fmtDateLong, fmtRelativeDay, fmtTime, fullName, initials, peopleCount, startOfDay } from '../../util/format';
 import { useNow } from '../../util/hooks';
 import { crewNow, missingClockOuts } from './crewStatus';
+
+/** How many of the other open conditions, and of the open Bad Orders, Needs you now lists before it counts the rest. */
+const SHOWN = 5;
 
 /** The supervisor's board: who is here, who needs a lunch, what is broken. */
 export function CrewScreen() {
@@ -21,6 +25,7 @@ export function CrewScreen() {
   const equipment = useStore((s) => s.equipment);
   const mrfs = useStore((s) => s.mrfs);
   const exams = useStore((s) => s.exams);
+  const inspections = useStore((s) => s.inspections);
   const sheets = useStore((s) => s.areaSheets);
   // A company that uses the app for the safety forms only keeps no time: the board is safety alone.
   const time = useStore((s) => keepsTime(s.settings.company));
@@ -36,13 +41,147 @@ export function CrewScreen() {
   const openMrfs = mrfs.filter((m) => m.status !== 'completed');
   const safetyMrfs = openMrfs.filter((m) => m.taggedOut);
   const outOfService = equipment.filter((e) => e.status === 'out_of_service').length;
+  // The phone holds what every phone in the company signed, so what is open here is whatever anyone found, in any area.
   const conditions = useMemo(() => openFindings(exams), [exams]);
+  // A danger is not one more open condition: people stay out of the area, so each one comes ahead of everything else.
+  const dangers = conditions.filter((f) => f.danger);
+  const others = conditions.filter((f) => !f.danger);
+  const badOrders = useMemo(() => openBadOrders({ inspections, equipment, mrfs }), [inspections, equipment, mrfs]);
   const madeToday = new Set(exams.filter((x) => x.submittedAt >= startOfDay(now)).map((x) => x.sheetId));
   const areas = sheets.filter((s) => s.active);
   // Only the areas still on the list count, so a sheet taken off it cannot push the tally past the total.
   const examinedToday = areas.filter((s) => madeToday.has(s.id)).length;
   const unset = time && noSite;
-  const nothing = !unset && alerts.length === 0 && missing.length === 0 && safetyMrfs.length === 0 && conditions.length === 0;
+  const nothing = !unset && alerts.length === 0 && missing.length === 0 && safetyMrfs.length === 0 && conditions.length === 0 && badOrders.length === 0;
+  const found = (at: number) => fmtRelativeDay(at, now).toLowerCase();
+
+  // Needs you now, top to bottom: the open dangers; the red-tag requests; the time clock's rows, for a company
+  // that keeps time (the boundary, the lunch alerts, the missing clock-outs); the other open conditions; then
+  // the Bad Orders on equipment checklists that are not corrected yet, a hazard first.
+  const needs: { key: string; row: React.ReactNode; note?: true }[] = [
+    ...dangers.map((f) => ({
+      key: `danger-${f.examId}-${f.key}`,
+      row: (
+        <Row
+          testID={`danger-${f.key}`}
+          left={<View style={styles.danger}><Siren color={color.white} size={24} /></View>}
+          title={`${f.area}: ${f.label}`}
+          sub={foundLine(f.note ?? f.where, found(f.foundAt))}
+          below={<Tag label="Danger" tone="bo" solid icon={Siren} />}
+          onPress={() => navigation.navigate('AreaExamDetail', { examId: f.examId })}
+        />
+      ),
+    })),
+    ...safetyMrfs.map((mrf) => {
+      const unit = equipment.find((e) => e.id === mrf.equipmentId);
+      return {
+        key: `mrf-${mrf.id}`,
+        row: (
+          <Row
+            testID={`safety-mrf-${mrf.number}`}
+            left={unit ? <UnitPlate unit={unit.unit} /> : undefined}
+            title={`Request #${mrf.number}, red tagged`}
+            sub={mrf.description}
+            below={<Tag label={mrf.status === 'open' ? 'Open' : 'In progress'} tone={mrf.status === 'open' ? 'bo' : 'warn'} />}
+            onPress={() => navigation.navigate('MrfDetail', { mrfId: mrf.id })}
+          />
+        ),
+      };
+    }),
+    ...(unset
+      ? [
+          {
+            key: 'no-site',
+            row: (
+              <Row
+                testID="alert-no-site"
+                left={<MapPin color={color.red} size={28} />}
+                title="The mine boundary is not set"
+                sub="No one can clock in until it is. Put the pin on the mine."
+                right={<Tag label="Set it" tone="bo" solid />}
+                onPress={() => navigation.navigate('Site')}
+              />
+            ),
+          },
+        ]
+      : []),
+    ...alerts.map((line) => ({
+      key: `alert-${line.employee.id}`,
+      row: (
+        <Row
+          testID={`alert-${line.employee.id}`}
+          left={<Avatar initials={initials(line.employee.firstName, line.employee.lastName)} tone={line.tone} />}
+          title={fullName(line.employee)}
+          sub={line.shift ? `In at ${fmtTime(line.shift.clockIn.at)}` : undefined}
+          right={<Tag label={line.label} tone={line.tone} solid={line.solid} />}
+          onPress={() => line.shift && navigation.navigate('ShiftDetail', { shiftId: line.shift.id })}
+        />
+      ),
+    })),
+    ...missing.map((shift) => ({
+      key: `missing-${shift.id}`,
+      row: (
+        <Row
+          testID={`missing-${shift.employeeId}`}
+          left={<CalendarClock color={color.red} size={28} />}
+          title={employeeName(employees, shift.employeeId)}
+          sub={`${fmtDate(shift.clockIn.at)} has no clock-out. Set the time so it can be paid.`}
+          right={<Tag label="Fix" tone="bo" solid />}
+          onPress={() => navigation.navigate('ShiftDetail', { shiftId: shift.id })}
+        />
+      ),
+    })),
+    ...others.slice(0, SHOWN).map((f) => ({
+      key: `condition-${f.examId}-${f.key}`,
+      row: (
+        <Row
+          testID={`condition-${f.key}`}
+          left={<Factory color={color.red} size={28} />}
+          title={`${f.area}: ${f.label}`}
+          sub={foundLine(f.note ?? f.where, found(f.foundAt))}
+          below={<Tag label={f.mrfId ? 'With maintenance' : 'Open'} tone="bo" />}
+          onPress={() => navigation.navigate('AreaExamDetail', { examId: f.examId })}
+        />
+      ),
+    })),
+    ...(others.length > SHOWN
+      ? [
+          {
+            key: 'conditions-more',
+            note: true as const,
+            row: (
+              <View style={{ paddingHorizontal: space.lg, paddingBottom: space.md }}>
+                <Txt v="small" c={color.silica}>And {others.length - SHOWN} more open in the work areas.</Txt>
+              </View>
+            ),
+          },
+        ]
+      : []),
+    ...badOrders.slice(0, SHOWN).map((b) => ({
+      key: `bad-order-${b.key}`,
+      row: (
+        <Row
+          testID={`bad-order-${b.key}`}
+          left={<UnitPlate unit={b.unit?.unit ?? 'Removed'} />}
+          title={`Bad Order: ${b.label}`}
+          sub={b.answer.note ? foundLine(b.answer.note, found(b.inspection.submittedAt)) : `Found ${found(b.inspection.submittedAt)}.`}
+          below={
+            b.hazard || b.mrf ? (
+              <>
+                {b.hazard ? <Tag label="Red tagged" tone="bo" solid /> : null}
+                {b.mrf ? <Tag label="With maintenance" tone="bo" /> : null}
+              </>
+            ) : undefined
+          }
+          onPress={() => navigation.navigate('InspectionDetail', { inspectionId: b.inspection.id })}
+        />
+      ),
+    })),
+    // The rest are in the safety log, with every other checklist.
+    ...(badOrders.length > SHOWN
+      ? [{ key: 'bad-orders-more', row: <Row testID="bad-orders-more" title={`And ${badOrders.length - SHOWN} more`} chevron onPress={() => navigation.navigate('SafetyLog')} /> }]
+      : []),
+  ];
 
   return (
     <View style={styles.root}>
@@ -67,76 +206,12 @@ export function CrewScreen() {
               </Txt>
             </View>
           ) : null}
-          {unset ? (
-            <Row
-              testID="alert-no-site"
-              left={<MapPin color={color.red} size={28} />}
-              title="The mine boundary is not set"
-              sub="No one can clock in until it is. Put the pin on the mine."
-              right={<Tag label="Set it" tone="bo" solid />}
-              onPress={() => navigation.navigate('Site')}
-            />
-          ) : null}
-          {alerts.map((line, i) => (
-            <View key={line.employee.id}>
-              {i > 0 || unset ? <Divider inset={space.lg} /> : null}
-              <Row
-                testID={`alert-${line.employee.id}`}
-                left={<Avatar initials={initials(line.employee.firstName, line.employee.lastName)} tone={line.tone} />}
-                title={fullName(line.employee)}
-                sub={line.shift ? `In at ${fmtTime(line.shift.clockIn.at)}` : undefined}
-                right={<Tag label={line.label} tone={line.tone} solid={line.solid} />}
-                onPress={() => line.shift && navigation.navigate('ShiftDetail', { shiftId: line.shift.id })}
-              />
+          {needs.map((need, i) => (
+            <View key={need.key}>
+              {i > 0 && !need.note ? <Divider inset={space.lg} /> : null}
+              {need.row}
             </View>
           ))}
-          {missing.map((shift) => (
-            <View key={shift.id}>
-              <Divider inset={space.lg} />
-              <Row
-                testID={`missing-${shift.employeeId}`}
-                left={<CalendarClock color={color.red} size={28} />}
-                title={employeeName(employees, shift.employeeId)}
-                sub={`${fmtDate(shift.clockIn.at)} has no clock-out. Set the time so it can be paid.`}
-                right={<Tag label="Fix" tone="bo" solid />}
-                onPress={() => navigation.navigate('ShiftDetail', { shiftId: shift.id })}
-              />
-            </View>
-          ))}
-          {safetyMrfs.map((mrf) => {
-            const unit = equipment.find((e) => e.id === mrf.equipmentId);
-            return (
-              <View key={mrf.id}>
-                <Divider inset={space.lg} />
-                <Row
-                  testID={`safety-mrf-${mrf.number}`}
-                  left={unit ? <UnitPlate unit={unit.unit} /> : undefined}
-                  title={`Request #${mrf.number}, red tagged`}
-                  sub={mrf.description}
-                  below={<Tag label={mrf.status === 'open' ? 'Open' : 'In progress'} tone={mrf.status === 'open' ? 'bo' : 'warn'} />}
-                  onPress={() => navigation.navigate('MrfDetail', { mrfId: mrf.id })}
-                />
-              </View>
-            );
-          })}
-          {conditions.slice(0, 5).map((f) => (
-            <View key={`${f.examId}-${f.key}`}>
-              <Divider inset={space.lg} />
-              <Row
-                testID={`condition-${f.key}`}
-                left={f.danger ? <Siren color={color.red} size={28} /> : <Factory color={color.red} size={28} />}
-                title={`${f.area}: ${f.label}`}
-                sub={foundLine(f.note ?? f.where, fmtRelativeDay(f.foundAt, now).toLowerCase())}
-                below={<Tag label={f.danger ? 'Danger' : f.mrfId ? 'With maintenance' : 'Open'} tone="bo" solid={f.danger} />}
-                onPress={() => navigation.navigate('AreaExamDetail', { examId: f.examId })}
-              />
-            </View>
-          ))}
-          {conditions.length > 5 ? (
-            <View style={{ paddingHorizontal: space.lg, paddingBottom: space.md }}>
-              <Txt v="small" c={color.silica}>And {conditions.length - 5} more open in the work areas.</Txt>
-            </View>
-          ) : null}
         </Panel>
 
         {time ? (
@@ -197,5 +272,14 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: color.rule,
+  },
+  // The red box with the siren that marks a danger on the area list.
+  danger: {
+    width: 48,
+    height: 48,
+    borderRadius: radius.sm,
+    backgroundColor: color.red,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
