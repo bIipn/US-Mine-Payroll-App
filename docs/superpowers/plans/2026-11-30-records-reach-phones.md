@@ -620,7 +620,7 @@ export type MergePage = typeof mergePage;
   - `marks a request number given out twice on the request queue`
   - Also: `overview.test.ts` passes unchanged.
 - [ ] **Step 2:** Run the new and changed files. Expected: FAIL.
-- [ ] **Step 3: Implement.** The panel order is the spec's (section 8). Show up to 5 Bad Orders, then "And {n} more"; a tap lists the rest in place on the board, each opening its checklist (the safety log opens on today and cannot tell an open Bad Order from a corrected one). The list folds back to five when the board loses focus.
+- [ ] **Step 3: Implement.** The panel order is the spec's (section 8). Show up to 5 Bad Orders, then "And {n} more"; a tap lists the rest in place on the board, each opening its checklist (the safety log opens on today and cannot tell an open Bad Order from a corrected one). The list folds back to five when another tab comes to the front (the tab navigator's `state` event: a tab screen is sent `blur` also when a screen is opened over the tabs).
 - [ ] **Step 4:** Run `npm test`, `npm run typecheck` and `cd dashboard && npm test && npm run build`. Expected: PASS.
 - [ ] **Step 5: Commit** "Crew board: dangers from every phone first, then the open Bad Orders".
 
