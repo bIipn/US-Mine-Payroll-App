@@ -503,6 +503,16 @@ export function openLogs(opLogs: OperatingLog[]): Map<string, OperatingLog> {
 const URGENCY: Record<MrfPriority, number> = { routine: 0, high: 1, safety: 2 };
 
 /**
+ * The maintenance request a checklist is on, of those on this phone: the one the checklist names, else one
+ * that names the checklist. A request made on another phone can be here before the checklist that names it
+ * back. The one lookup for it: requestTargetProblem turns a second request back by it, and the checklist's
+ * detail screen links to the request it finds, so the link and the send button never disagree.
+ */
+export function checklistRequest(mrfs: readonly Mrf[], checklist: { id: string; mrfId?: string }): Mrf | undefined {
+  return mrfs.find((m) => m.id === checklist.mrfId) ?? mrfs.find((m) => m.inspectionId === checklist.id);
+}
+
+/**
  * Why no maintenance request can be made for this unit and checklist, whatever is typed on the form, in the
  * words createMrf turns one back with; undefined when one can be. A request points only at what is really
  * there: a unit in the fleet, and a checklist made on that unit with no request yet. A checklist has its
@@ -519,7 +529,7 @@ export function requestTargetProblem(
   if (target.inspectionId) {
     const checklist = data.inspections.find((i) => i.id === target.inspectionId);
     if (!checklist || checklist.equipmentId !== target.equipmentId) return 'That checklist is not on record for this unit.';
-    const sent = data.mrfs.find((m) => m.id === checklist.mrfId) ?? data.mrfs.find((m) => m.inspectionId === checklist.id);
+    const sent = checklistRequest(data.mrfs, checklist);
     if (sent) return `Maintenance request #${sent.number} is already in for this checklist.`;
     // The request it names is the company's, and not on this phone: there is no number to give.
     if (checklist.mrfId) return 'A maintenance request is already in for this checklist.';

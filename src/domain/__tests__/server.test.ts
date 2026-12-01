@@ -363,25 +363,48 @@ describe('what push_records answered', () => {
     }
 
     // The server gives one of the four kinds no such answer: a record of theirs it already holds is `copy`.
-    // A phone that receives the four kinds and no other counts it as sent and does not list it, as it always
-    // has. With any other list that holds the kind it is stale, and with one that does not, the kind's answers
-    // are read as before. The keys that are stale if refused change none of it.
+    // The four kinds always count as received. A phone that receives them and no other kind counts it as sent
+    // and does not list it, as it always has, whatever of the four the list names. With a list that names any of
+    // the seven it is stale. The keys that are stale if refused change none of it.
     type Kinds = readonly (typeof SYNC_KINDS)[number][];
     for (const kind of REFERENCE_KINDS) {
       const key = `${kind}:k1`;
       const one = [change(key, 'r1')];
       const taken = { accepted: [], ignored: [{ key, rev: 'r1', reason: 'taken' }] };
-      const theFour: (Kinds | undefined)[] = [undefined, REFERENCE_KINDS, [...REFERENCE_KINDS].reverse()];
-      const withTheKind: Kinds[] = [SYNC_KINDS, [...REFERENCE_KINDS, 'shift'], [kind], [kind, 'mrf']];
-      const withoutIt: Kinds[] = [[], ['shift'], ['shift', 'exam', 'mrf']];
+      const theFour: (Kinds | undefined)[] = [undefined, REFERENCE_KINDS, [...REFERENCE_KINDS].reverse(), [kind], []];
+      const withTheSeven: Kinds[] = [SYNC_KINDS, [...REFERENCE_KINDS, 'shift'], [kind, 'mrf'], ['shift'], ['shift', 'exam', 'mrf']];
       for (const named of [undefined, new Set([key])]) {
         for (const received of theFour) expect({ received, ...readPushAnswer(taken, one, received, named) }).toEqual({ received, ...nothing, took: [{ key, rev: 'r1' }] });
-        for (const received of withTheKind) expect({ received, ...readPushAnswer(taken, one, received, named) }).toEqual({ received, ...nothing, stale: [{ key, rev: 'r1' }] });
-        for (const received of withoutIt) {
-          expect({ received, ...readPushAnswer(taken, one, received, named) }).toEqual({ received, ...nothing, took: [{ key, rev: 'r1' }], unconfirmed: [{ key, rev: 'r1' }] });
-        }
+        for (const received of withTheSeven) expect({ received, ...readPushAnswer(taken, one, received, named) }).toEqual({ received, ...nothing, stale: [{ key, rev: 'r1' }] });
       }
     }
+  });
+
+  it('the four kinds’ answers are read as received whatever list is passed', () => {
+    // Lists that lack one of the four kinds, or all of them. Each of the four is still a kind the phone receives:
+    // stale on superseded, copy and deleted, held on malformed, private and too_large, and never listed as
+    // unconfirmed, as before a phone could receive the seven.
+    type Kinds = readonly (typeof SYNC_KINDS)[number][];
+    const lists: Kinds[] = [[], ['shift'], ['shift', 'exam', 'mrf'], ['settings', 'employee', 'areaSheet'], SYNC_KINDS.filter((k) => k !== 'equipment')];
+    const reasons = ['superseded', 'copy', 'deleted', 'malformed', 'private', 'too_large'] as const;
+    for (const kind of REFERENCE_KINDS) {
+      const batch = reasons.map((reason) => change(`${kind}:${reason}`, 'r1'));
+      const answer = { accepted: [], ignored: batch.map(({ key, id }) => ({ key, rev: 'r1', reason: id })) };
+      for (const received of lists) {
+        expect({ kind, received, ...readPushAnswer(answer, batch, received) }).toEqual({
+          kind,
+          received,
+          ...nothing,
+          stale: ['superseded', 'copy', 'deleted'].map((reason) => ({ key: `${kind}:${reason}`, rev: 'r1' })),
+          held: ['malformed', 'private', 'too_large'].map((reason) => ({ key: `${kind}:${reason}`, rev: 'r1', reason })),
+        });
+      }
+    }
+    // A kind of the seven goes by the list as before: not in it, what the server set aside counts as sent, and is listed.
+    const shift = [change('shift:s1', 'r1')];
+    const superseded = { accepted: [], ignored: [{ key: 'shift:s1', rev: 'r1', reason: 'superseded' }] };
+    expect(readPushAnswer(superseded, shift, ['settings'])).toEqual({ ...nothing, took: [{ key: 'shift:s1', rev: 'r1' }], unconfirmed: [{ key: 'shift:s1', rev: 'r1' }] });
+    expect(readPushAnswer(superseded, shift, ['shift'])).toEqual({ ...nothing, stale: [{ key: 'shift:s1', rev: 'r1' }] });
   });
 
   it("reads the seven kinds' answers as today when only the four are received, listing the refusals it counts as sent in unconfirmed", () => {

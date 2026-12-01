@@ -220,20 +220,22 @@ const isKind = (kind: unknown): kind is SyncKind => typeof kind === 'string' && 
  * had, and the phone counts it as sent, as it always has.
  *
  * `received` is the kinds the phone's read brings: the four (the default), or
- * every kind with read_company_records. Only what a phone receives can it read
- * again and send on top of, so only a received kind is ever stale, or held for
- * what is in it; any other kind's answers are read as they always were, and
- * those the server set aside that still count as sent are listed in
- * `unconfirmed`. A key in `staleIfRefused` answered `not_yours` is stale, not
- * held: a change a request backs, sent before the server has taken that
- * request, goes again after it.
+ * every kind with read_company_records. The four kinds always count as
+ * received, whatever the list names: every read brings them. Only what a phone
+ * receives can it read again and send on top of, so only a received kind is
+ * ever stale, or held for what is in it; any other kind's answers are read as
+ * they always were, and those the server set aside that still count as sent are
+ * listed in `unconfirmed`. A key in `staleIfRefused` answered `not_yours` is
+ * stale, not held: a change a request backs, sent before the server has taken
+ * that request, goes again after it.
  *
  * `taken` is the server's answer for a record another account sent first,
  * which only the seven kinds are (a record of the four kinds it already holds
  * is `copy`). A phone that receives the four kinds and no other counts it as
  * sent on one of the four, as it always has, so with the default every kind's
- * answers are read as they always were. With any other list of kinds, it is
- * stale on a received kind, as `superseded`, `copy` and `deleted` are.
+ * answers are read as they always were. With a list that names any of the
+ * seven, it is stale on a received kind, as `superseded`, `copy` and `deleted`
+ * are.
  */
 export function readPushAnswer(raw: unknown, batch: readonly Change[], received: readonly SyncKind[] = REFERENCE_KINDS, staleIfRefused?: ReadonlySet<string>): PushAnswer {
   const answer = Array.isArray(raw) ? raw[0] : raw;
@@ -242,7 +244,7 @@ export function readPushAnswer(raw: unknown, batch: readonly Change[], received:
   const sent = new Map(batch.map((c) => [c.key, c.rev]));
   const out: PushAnswer = { took: [], stale: [], floored: [], held: [], unconfirmed: [] };
   const seen = new Set<string>();
-  const comes = (kind: string) => (received as readonly string[]).includes(kind);
+  const comes = (kind: string) => ofTheFour(kind) || (received as readonly string[]).includes(kind);
   const ofTheFour = (kind: string) => (REFERENCE_KINDS as readonly string[]).includes(kind);
   // The four kinds and no other: what a phone received before it could receive the seven.
   const onlyTheFour = received.every(ofTheFour) && REFERENCE_KINDS.every(comes);

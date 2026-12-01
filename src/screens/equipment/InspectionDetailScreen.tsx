@@ -8,7 +8,7 @@ import { Button, Divider, Notice, Page, Panel, Tag, Txt, UnitPlate } from '../..
 import { ANSWER_MARK, checklistFor, checklistSignedOn, countAnswers, findItem, FUEL_LINE, isHazard } from '../../domain/templates';
 import type { InspectionResult } from '../../domain/types';
 import type { ScreenProps } from '../../navigation/types';
-import { employeeName, requestTargetProblem, useMe, useStore, useSupervisorHere } from '../../store/useStore';
+import { checklistRequest, employeeName, requestTargetProblem, useMe, useStore, useSupervisorHere } from '../../store/useStore';
 import { color, space, type Tone } from '../../theme/theme';
 import { fmtDate, fmtMeter, fmtTime } from '../../util/format';
 
@@ -24,10 +24,10 @@ export function InspectionDetailScreen({ navigation, route }: ScreenProps<'Inspe
   const unit = useStore((s) => s.equipment.find((e) => e.id === inspection?.equipmentId));
   const log = useStore((s) => s.opLogs.find((l) => l.inspectionId === route.params.inspectionId));
   const employees = useStore((s) => s.employees);
-  // The request this checklist is on, found the way the store finds it (requestTargetProblem): the one the checklist
-  // names, else a request on this phone that names the checklist. A request made on another phone can be here
-  // before the checklist that names it back, and the link and the send button below then go by one lookup.
-  const mrf = useStore((s) => (inspection ? s.mrfs.find((m) => m.id === inspection.mrfId) ?? s.mrfs.find((m) => m.inspectionId === inspection.id) : undefined));
+  // The request this checklist is on, by the store's own finder (checklistRequest, which requestTargetProblem asks
+  // too): the one the checklist names, else a request on this phone that names the checklist. The link and the send
+  // button below go by one lookup.
+  const mrf = useStore((s) => (inspection ? checklistRequest(s.mrfs, inspection) : undefined));
   const me = useMe();
   const supervisor = useSupervisorHere();
   // Whether the store would take a maintenance request for this checklist, by its own checks of what a request

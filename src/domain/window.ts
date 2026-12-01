@@ -34,12 +34,16 @@ export interface WindowState {
 }
 
 /**
- * What the phone knows of receiving from the company it is joined to now, or null. The window speaks only
- * there. A phone that never joined a company has none, and neither has one that left its company: what it
- * knew of receiving stays in the store, and is about a company it no longer reads.
+ * What the phone knows of receiving from the company it is joined to now, or null on a phone joined to no
+ * company. The window speaks only on a joined phone: one with `connectedCompany` set. A phone that never
+ * joined a company has none, and neither has one that left its company: what it knew of receiving stays in
+ * the store, and is about a company it no longer reads. A joined phone's receiving counts only when it is of
+ * that company; with none, the phone has read nothing of the crew's records yet, and knows neither where
+ * they start nor that it has them all.
  */
-function joinedNow({ connectedCompany, receiving }: WindowState): WindowState['receiving'] {
-  return connectedCompany && receiving?.company === connectedCompany.id ? receiving : null;
+function joinedNow({ connectedCompany, receiving }: WindowState): Pick<Receiving, 'keptFrom' | 'wholeAt'> | null {
+  if (!connectedCompany) return null;
+  return receiving?.company === connectedCompany.id ? receiving : { keptFrom: null, wholeAt: null };
 }
 
 /**

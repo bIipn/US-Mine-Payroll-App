@@ -9,7 +9,8 @@
 // their hours, so of a range it does not hold whole it makes neither the PDF for an MSHA inspector nor its
 // Excel file, whether or not the company keeps time. The window speaks only on a phone joined to its company
 // now: one that never joined, and one that left its company, say neither sentence and make their files as
-// ever. The exports are stand-ins that count what was asked of them. Everyone and everything here is made up.
+// ever, and a joined one that has read nothing of its company's yet is still getting the crew's records. The
+// exports are stand-ins that count what was asked of them. Everyone and everything here is made up.
 import type { Platform as PlatformType } from 'react-native';
 
 import type { AreaExam, Employee } from '../../../domain/types';
@@ -656,9 +657,10 @@ it('a phone that never joined a company, and one that left its company, say neit
   expect(saidOf(OCT_1)).toEqual([HELD_FROM_SEP_29, SAFETY_FROM_SEP_29]);
   leavesItsCompany();
   expect(saidOf(OCT_1)).toEqual([null, null]);
-  // What is left from one company does not speak for another the phone is joined to now.
+  // What is left from one company does not speak for another the phone is joined to now: of that one it has read
+  // nothing yet.
   useStore.setState({ connectedCompany: { id: 'c-test-b', name: 'Test Pit B', role: 'supervisor', userId: 'u-sam', email: 'sam@example.test' } });
-  expect(saidOf(OCT_1)).toEqual([null, null]);
+  expect(saidOf(OCT_1)).toEqual([GETTING, SAFETY_GETTING]);
   // A phone that never joined a company has no window at all.
   samsPhone(null);
   expect(saidOf(LONG_AGO)).toEqual([null, null]);
@@ -711,6 +713,63 @@ it('a phone that never joined a company, and one that left its company, say neit
     await close();
     for (const fn of [exports.exportReport, exports.exportPdf, exports.exportCsv]) fn.mockClear();
   }
+});
+
+it('a phone joined to its company with no receiving of that company says it is getting the crew’s records, and makes no file', async () => {
+  const { windowWords, safetyWindowWords } = require('../../../domain/window') as typeof import('../../../domain/window');
+  const LONG_AGO = new Date(2025, 0, 1).getTime();
+  const saidOf = (spanStart: number, web = false) => [windowWords(useStore.getState(), spanStart, web), safetyWindowWords(useStore.getState(), spanStart, web)];
+  const TEST_PIT_B = { id: 'c-test-b', name: 'Test Pit B', role: 'supervisor' as const, userId: 'u-sam', email: 'sam@example.test' };
+  // Two ways a joined phone has nothing of its company's: it keeps nothing about receiving at all, or what it
+  // keeps is about another company. Either way it has read none of the crew's records yet.
+  const joinedWithNone: [string, () => void][] = [
+    ['keeps nothing about receiving', () => useStore.setState({ receiving: null })],
+    ['keeps another company’s', () => useStore.setState({ connectedCompany: TEST_PIT_B })],
+  ];
+
+  for (const [, setUp] of joinedWithNone) {
+    // The rule, by itself: both sentences of any span, this month's or one from years back, in a browser too.
+    samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+    setUp();
+    expect(useStore.getState().connectedCompany).not.toBeNull();
+    expect(saidOf(NOV_1)).toEqual([GETTING, SAFETY_GETTING]);
+    expect(saidOf(LONG_AGO)).toEqual([GETTING, SAFETY_GETTING]);
+    expect(saidOf(NOV_1, true)).toEqual([GETTING, SAFETY_GETTING]);
+
+    // On the screens: Payroll and the Time log say it, and so does the safety log in its own words. No file.
+    let r = await open(PayrollScreen);
+    expect(shown(r)).toContain(GETTING);
+    expect(byId(r, 'export-payroll')).toHaveLength(0);
+    expect(byId(r, 'export-hours-file')).toHaveLength(0);
+    await close();
+    r = await open(TimeLogsScreen);
+    expect(shown(r)).toContain(GETTING);
+    expect(byId(r, 'export-week')).toHaveLength(0);
+    await close();
+    r = await open(SafetyLogScreen);
+    expect(timesShown(r, SAFETY_GETTING)).toBe(1);
+    expect(shown(r)).not.toContain('Payroll may be missing hours');
+    offersNeitherFile(r);
+    await close();
+  }
+  expect(filesMade()).toBe(0);
+
+  // Once it reads its company's records whole and knows where they start, the window alone decides again.
+  samsPhone({ keptFrom: null, wholeAt: null });
+  useStore.setState({ receiving: null });
+  await act(async () => {
+    useStore.getState().ensureReceiving();
+  });
+  expect(useStore.getState().receiving).toMatchObject({ company: 'c-test-a', keptFrom: null, wholeAt: null });
+  expect(saidOf(NOV_1)).toEqual([GETTING, SAFETY_GETTING]);
+  await windowBecomes({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  expect(saidOf(NOV_1)).toEqual([null, null]);
+  expect(saidOf(OCT_1)).toEqual([HELD_FROM_SEP_29, SAFETY_FROM_SEP_29]);
+  // The phone leaves its company: it says nothing, as one that never joined.
+  leavesItsCompany();
+  expect(saidOf(OCT_1)).toEqual([null, null]);
+  useStore.setState({ receiving: null });
+  expect(saidOf(OCT_1)).toEqual([null, null]);
 });
 
 it('the time screens hold their files back whatever the time switch says', async () => {

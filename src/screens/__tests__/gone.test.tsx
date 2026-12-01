@@ -530,6 +530,49 @@ describe('the maintenance request for someone else’s checklist', () => {
     expect(byId('detail-send-mrf')).toHaveLength(0);
   });
 
+  it('the checklist’s detail screen and requestTargetProblem find a checklist’s request the same way: through checklistRequest', async () => {
+    const store = require('../../store/useStore') as typeof import('../../store/useStore');
+    const named = requestOf({ id: 'mrf-named', number: 9 });
+    const namingBack = requestOf({ inspectionId: 'insp-sam' });
+    const alsoNamingBack = requestOf({ id: 'mrf-again', number: 8, inspectionId: 'insp-sam' });
+    const anotherChecklists = requestOf({ id: 'mrf-other', number: 10, inspectionId: 'insp-other' });
+    const sameUnitOnly = requestOf({ id: 'mrf-unit', number: 11 });
+    const cases: { name: string; checklist: Inspection; mrfs: Mrf[]; found: Mrf | undefined }[] = [
+      { name: 'the one it names comes first', checklist: checklist({ mrfId: 'mrf-named' }), mrfs: [namingBack, named], found: named },
+      { name: 'else one on the phone that names it back', checklist: checklist(), mrfs: [sameUnitOnly, anotherChecklists, namingBack], found: namingBack },
+      { name: 'the first of two that name it back', checklist: checklist(), mrfs: [namingBack, alsoNamingBack], found: namingBack },
+      { name: 'one that names it back when the one it names is not on the phone', checklist: checklist({ mrfId: 'mrf-elsewhere' }), mrfs: [namingBack], found: namingBack },
+      { name: 'none, nor any named', checklist: checklist(), mrfs: [sameUnitOnly, anotherChecklists], found: undefined },
+      { name: 'none on the phone, though one is named', checklist: checklist({ mrfId: 'mrf-elsewhere' }), mrfs: [sameUnitOnly], found: undefined },
+    ];
+    for (const c of cases) {
+      // The finder: the request the checklist names, else a request on the phone that names the checklist.
+      expect({ case: c.name, found: store.checklistRequest(c.mrfs, c.checklist)?.id }).toEqual({ case: c.name, found: c.found?.id });
+
+      // The store's own check names that same request, or says one is in when the checklist names one it does not hold.
+      phone(LEE, { inspections: [c.checklist], mrfs: c.mrfs });
+      const problem = store.requestTargetProblem(useStore.getState(), { equipmentId: L5.id, inspectionId: c.checklist.id });
+      const turnedBack = c.found
+        ? `Maintenance request #${c.found.number} is already in for this checklist.`
+        : c.checklist.mrfId
+          ? 'A maintenance request is already in for this checklist.'
+          : undefined;
+      expect({ case: c.name, problem }).toEqual({ case: c.name, problem: turnedBack });
+
+      // The detail screen links to that one request, found by the same finder, and offers a request only when the
+      // store would take one.
+      const finder = jest.spyOn(store, 'checklistRequest');
+      await opened('InspectionDetail', { inspectionId: 'insp-sam' });
+      expect(finder).toHaveBeenCalledWith(useStore.getState().mrfs, useStore.getState().inspections[0]);
+      finder.mockRestore();
+      const links = c.mrfs.filter((m) => shown(`See maintenance request #${m.number}`)).map((m) => m.id);
+      expect({ case: c.name, links }).toEqual({ case: c.name, links: c.found ? [c.found.id] : [] });
+      expect({ case: c.name, offered: byId('detail-send-mrf').length }).toEqual({ case: c.name, offered: turnedBack ? 0 : 1 });
+      await act(async () => root!.unmount());
+      root = null;
+    }
+  });
+
   it('is not offered to someone of the crew who did not sign the checklist', async () => {
     phone(ANA, { inspections: [checklist()] });
     await opened('InspectionDetail', { inspectionId: 'insp-sam' });
