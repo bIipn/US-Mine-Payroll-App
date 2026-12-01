@@ -561,7 +561,7 @@ describe('the Roster page and the link from a row to its person', () => {
     await p.press('Change Ortiz, Sam');
     expect(p.text()).toContain('Job title for Ortiz, Sam');
     expect(p.text()).not.toMatch(/Link to|earlier hours|linked/i);
-    expect(p.buttons()).not.toContain('Unlink');
+    expect(p.buttons().filter((button) => button.startsWith('Unlink'))).toEqual([]);
     await p.close();
   });
 
@@ -607,23 +607,23 @@ describe('the Roster page and the link from a row to its person', () => {
     // Behind Change, not in the row.
     expect(p.text()).not.toContain('Linked to');
     await p.press('Change Ortiz, Sam');
-    expect(p.text()).toContain('Linked to Sam Ortiz in the app. Unlink');
+    expect(p.text()).toContain('Linked to Sam Ortiz in the app. Unlink Ortiz, Sam');
     const QUESTION = 'Unlink this sign-in from Sam Ortiz? Their phone stops getting Sam Ortiz’s hours and paid leave, and requests assigned to Sam Ortiz can no longer be worked from it.';
     expect(p.text()).not.toContain(QUESTION);
-    await p.press('Unlink');
+    await p.press('Unlink Ortiz, Sam');
     expect(p.text()).toContain(`${QUESTION} Unlink Cancel`);
     // Cancel writes nothing, and puts the question away.
     await p.press('Cancel');
     expect(db.roster).toEqual([claimed]);
     expect(p.text()).not.toContain(QUESTION);
     // The yes takes the link off, and nothing else on the row. An account holds the row, and its phone gets that.
-    await p.press('Unlink');
+    await p.press('Unlink Ortiz, Sam');
     await p.press('Unlink');
     expect(db.roster).toEqual([{ ...claimed, employee_id: null }]);
     expect(p.text()).toContain(PEOPLE_SAVED);
     // Unlinked, the row says nothing of a link among its changes, and offers Link to again.
     expect(p.text()).not.toContain('Linked to');
-    expect(p.buttons()).not.toContain('Unlink');
+    expect(p.buttons().filter((button) => button.startsWith('Unlink'))).toEqual([]);
     expect(p.buttons()).toContain('Link to Sam Ortiz: Ortiz, Sam');
     await p.close();
   });
@@ -634,10 +634,10 @@ describe('the Roster page and the link from a row to its person', () => {
     const open = { ...nobodyOn, employee_id: 'emp_ortiz' };
     const p = await pressable([sam, lee], [open, boss]);
     await p.press('Change Park, Lee');
-    expect(p.text()).toContain('Linked to Lee Park in the app. Unlink');
+    expect(p.text()).toContain('Linked to Lee Park in the app. Unlink Park, Lee');
     await p.press('Done Park, Lee');
     await p.press('Change Ortiz, Sam');
-    await p.press('Unlink');
+    await p.press('Unlink Ortiz, Sam');
     await p.press('Unlink');
     expect(db.roster.map((r) => r.employee_id)).toEqual([null, 'emp_park']);
     // Nobody has joined on the row, so the words do not say a phone gets anything.
@@ -650,11 +650,11 @@ describe('the Roster page and the link from a row to its person', () => {
     draw([], []);
     const drawn = (row: RosterRow, people: Employee[] | null) =>
       renderToStaticMarkup(createElement(LinkedTo, { row, people, onUnlink: () => {} })).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-    expect(drawn(claimed, [sam])).toBe('Linked to Sam Ortiz in the app. Unlink');
+    expect(drawn(claimed, [sam])).toBe('Linked to Sam Ortiz in the app. Unlink Ortiz, Sam');
     // Someone taken off the app's roster is still someone the page holds.
-    expect(drawn(claimed, [{ ...sam, active: false }])).toBe('Linked to Sam Ortiz in the app. Unlink');
-    expect(drawn(claimed, [])).toBe('Linked to a person this page does not have. Unlink');
-    expect(drawn(claimed, null)).toBe('Linked to a person this page does not have. Unlink');
+    expect(drawn(claimed, [{ ...sam, active: false }])).toBe('Linked to Sam Ortiz in the app. Unlink Ortiz, Sam');
+    expect(drawn(claimed, [])).toBe('Linked to a person this page does not have. Unlink Ortiz, Sam');
+    expect(drawn(claimed, null)).toBe('Linked to a person this page does not have. Unlink Ortiz, Sam');
     // A row that names nobody, and one from a server without the column, say nothing and offer nothing.
     expect(drawn(unlinked, [sam])).toBe('');
     expect(drawn(joined, [sam])).toBe('');
@@ -662,9 +662,9 @@ describe('the Roster page and the link from a row to its person', () => {
     // The app's roster did not load: the page cannot name the person, and what a sign-in reads must not wait for a load.
     const p = await pressable([sam], [claimed], { recordsError: 'Could not reach the MineMuster server.' });
     await p.press('Change Ortiz, Sam');
-    expect(p.text()).toContain('Linked to a person this page does not have. Unlink');
+    expect(p.text()).toContain('Linked to a person this page does not have. Unlink Ortiz, Sam');
     expect(p.buttons()).not.toContain('Show earlier hours');
-    await p.press('Unlink');
+    await p.press('Unlink Ortiz, Sam');
     expect(p.text()).toContain(
       'Unlink this sign-in from that person? Their phone stops getting that person’s hours and paid leave, and requests assigned to that person can no longer be worked from it. Unlink Cancel',
     );
@@ -678,7 +678,7 @@ describe('the Roster page and the link from a row to its person', () => {
     await p.press('Change Ortiz, Sam');
     // Another supervisor unlinked the row and linked it to Lee Park since this page read it.
     db.roster[0].employee_id = 'emp_park';
-    await p.press('Unlink');
+    await p.press('Unlink Ortiz, Sam');
     await p.press('Unlink');
     expect(db.roster[0].employee_id).toBe('emp_park');
     expect(p.text()).toContain(CHANGED);
@@ -779,6 +779,8 @@ describe('the Roster page and the link from a row to its person', () => {
   const ALIKE = 'Another row has exactly this name, so this row cannot be linked. Take off the one that is a mistake, or add both people again under fuller names.';
   /** Two active rows written exactly alike, each with an account on it, and neither linked. */
   const twins = [{ ...unlinked, id: 'row-a', user_id: 'user-a' }, { ...unlinked, id: 'row-b', user_id: 'user-b' }];
+  /** Each button in the markup, from its opening tag to its closing one, with whatever markup is inside it. */
+  const buttonsIn = (html: string) => html.match(/<button[\s\S]*?<\/button>/g) ?? [];
 
   it('two active rows written exactly alike each say why they cannot be linked', () => {
     // One Sam Ortiz in the app: the gate links neither row, since the page cannot tell which is theirs.
@@ -786,9 +788,10 @@ describe('the Roster page and the link from a row to its person', () => {
     // On each, in the Account column where Link to would be: after how the row is held, before its Change button.
     expect(text.split(`Ortiz, Sam None Crew Joined Nov 2, 2026 ${ALIKE} Change Ortiz, Sam`)).toHaveLength(3);
     expect(text).not.toContain('Link to');
-    // Plain words, in the style of a row's other lines, not a button.
+    // Plain words, in the style of a row's other lines, and in no button, however its words are marked up.
     expect(html.split(`<span class="under">${ALIKE}</span>`)).toHaveLength(3);
-    expect(html).not.toMatch(/<button[^>]*>[^<]*Another row/);
+    expect(buttonsIn(html).filter((button) => button.includes('Change'))).toHaveLength(2);
+    expect(buttonsIn(html).filter((button) => button.includes(ALIKE))).toEqual([]);
     // The same on two rows nobody has joined on.
     const open = twins.map((row) => ({ ...row, user_id: null, claimed_at: null, person_from: null }));
     expect(draw([sam], open).text.split(`Ortiz, Sam None Crew Not joined yet ${ALIKE} Change Ortiz, Sam`)).toHaveLength(3);
@@ -815,29 +818,38 @@ describe('the Roster page and the link from a row to its person', () => {
     // included, so the row Sam Ortiz is on now cannot be linked while the old one is.
     const old = { ...rosterRow({ first_name: 'Sam J', last_name: 'Ortiz', active: false, user_id: 'user-old', claimed_at: JOINED }), employee_id: 'emp_ortiz', person_from: JOINED };
     const p = await pressable([sam], [unlinked, old]);
+    // The row Sam Ortiz is on now offers no Link to. In its place it says why, under how the row is held, in plain
+    // words that are in no button.
+    const HELD_OFF = 'A row taken off is linked to Sam Ortiz, so this row cannot be linked. To link it, show the people taken off, then Unlink that row.';
     expect(p.buttons()).not.toContain('Link to Sam Ortiz: Ortiz, Sam');
+    expect(p.text()).toContain(`Ortiz, Sam None Crew Joined Nov 2, 2026 ${HELD_OFF} Change Ortiz, Sam`);
+    expect(p.buttons()).toContain('Change Ortiz, Sam');
+    expect(p.buttons().filter((button) => button.includes(HELD_OFF))).toEqual([]);
     await p.check('Show the 1 person taken off');
     // Its link line and Unlink, beside Put back on. Show earlier hours is not offered on a row taken off.
-    expect(p.text()).toContain('Ortiz, Sam J Off the roster None Crew Joined Nov 2, 2026 Linked to Sam Ortiz in the app. Unlink Put back on Ortiz, Sam J');
+    expect(p.text()).toContain('Ortiz, Sam J Off the roster None Crew Joined Nov 2, 2026 Linked to Sam Ortiz in the app. Unlink Ortiz, Sam J Put back on Ortiz, Sam J');
     expect(p.buttons()).not.toContain('Show earlier hours');
-    // Unlink asks the same question first, and Cancel writes nothing.
-    const QUESTION = 'Unlink this sign-in from Sam Ortiz? Their phone stops getting Sam Ortiz’s hours and paid leave, and requests assigned to Sam Ortiz can no longer be worked from it.';
+    // Unlink asks first, in words of its own: no phone reads anything through a row taken off, so the question behind
+    // Change, which says what its phone stops getting, would not be true here. Cancel writes nothing.
+    const QUESTION = 'Unlink this sign-in from Sam Ortiz? It is off the roster, so no phone gets Sam Ortiz’s hours and paid leave through it now. Once it is unlinked, another row can be linked to Sam Ortiz.';
     expect(p.text()).not.toContain(QUESTION);
-    await p.press('Unlink');
+    await p.press('Unlink Ortiz, Sam J');
     expect(p.text()).toContain(`${QUESTION} Unlink Cancel`);
+    expect(p.text()).not.toContain('Their phone stops getting');
     await p.press('Cancel');
     expect(db.roster).toEqual([unlinked, old]);
     expect(p.text()).not.toContain(QUESTION);
     // The yes sets employee_id to null for that row only, and nothing else on it, as Unlink behind Change does.
-    await p.press('Unlink');
+    await p.press('Unlink Ortiz, Sam J');
     await p.press('Unlink');
     expect(db.roster).toEqual([unlinked, { ...old, employee_id: null }]);
     // An account holds the row, but an account whose row is taken off reads nothing of the company: no phone gets
     // the change, so the words say Saved alone.
     expect(p.text()).toMatch(/1 person, 1 joined with their own account\. Saved\. Name /);
     expect(p.text()).not.toContain(PEOPLE_SAVED);
-    // After it, the row taken off names nobody, and the person's active row offers Link to.
+    // After it, the row taken off names nobody, and the person's active row offers Link to in place of the sentence.
     expect(p.text()).not.toContain('Linked to');
+    expect(p.text()).not.toContain(HELD_OFF);
     expect(p.buttons()).toContain('Link to Sam Ortiz: Ortiz, Sam');
     expect(p.buttons()).toContain('Put back on Ortiz, Sam J');
     await p.close();
@@ -849,52 +861,119 @@ describe('the Roster page and the link from a row to its person', () => {
     await p.check('Show the 1 person taken off');
     // Another supervisor unlinked the old row and linked it to Lee Park since this page read it.
     db.roster[1].employee_id = 'emp_park';
-    await p.press('Unlink');
+    await p.press('Unlink Ortiz, Sam J');
     await p.press('Unlink');
     expect(db.roster[1].employee_id).toBe('emp_park');
     expect(p.text()).toContain(CHANGED);
     await p.close();
   });
+
+  it('names the row in Unlink and in the question it puts, for a screen reader, as the row’s other buttons do', async () => {
+    // What the questions on the page are called: each is the group a Confirm puts, named by its aria-label.
+    const questions = () => [...document.body.querySelectorAll('span')].filter((el) => el.getAttribute('role') === 'group').map((el) => el.getAttribute('aria-label'));
+    // Seen, the button says Unlink alone: the row's name after it is for a screen reader.
+    const html = renderToStaticMarkup(createElement(LinkedTo, { row: claimed, people: [sam], onUnlink: () => {} }));
+    expect(html).toMatch(/<button[^>]*>Unlink<span class="sr-only"> Ortiz, Sam<\/span><\/button>/);
+    const off = { ...rosterRow({ first_name: 'Lee', last_name: 'Park', active: false, user_id: 'user-park', claimed_at: JOINED }), employee_id: 'emp_park', person_from: JOINED };
+    const p = await pressable([sam, person('emp_park', 'Lee', 'Park')], [claimed, off]);
+    // Behind Change.
+    await p.press('Change Ortiz, Sam');
+    expect(p.buttons()).toContain('Unlink Ortiz, Sam');
+    expect(questions()).toEqual([]);
+    await p.press('Unlink Ortiz, Sam');
+    expect(questions()).toEqual(['Unlink Ortiz, Sam']);
+    await p.press('Cancel');
+    await p.press('Done Ortiz, Sam');
+    // On a row taken off, beside Put back on.
+    await p.check('Show the 1 person taken off');
+    expect(p.buttons()).toContain('Unlink Park, Lee');
+    await p.press('Unlink Park, Lee');
+    expect(questions()).toEqual(['Unlink Park, Lee']);
+    await p.press('Cancel');
+    expect(questions()).toEqual([]);
+    expect(db.roster).toEqual([claimed, off]);
+    await p.close();
+  });
 });
 
 describe('the Add form’s preview of a pasted list', () => {
-  it('the paste preview plans each pasted text once', async () => {
-    const sam = person('emp_ortiz', 'Sam', 'Ortiz');
-    const rows = [{ ...rosterRow({ first_name: 'Sam', last_name: 'Ortiz' }), employee_id: 'emp_ortiz', person_from: null }];
+  const sam = person('emp_ortiz', 'Sam', 'Ortiz');
+  const rows = [{ ...rosterRow({ first_name: 'Sam', last_name: 'Ortiz' }), employee_id: 'emp_ortiz', person_from: null }];
+  const LIST = ['Lark, Bo', 'Diaz, Ana', 'Quill, Avery', 'Park, Lee'].join('\n');
+
+  /** The page with the Add form on Paste a list, and how often the matcher runs while the form is drawn twice more. */
+  async function pasting() {
     serve(true, rows, ['emp_ortiz']);
     open([sam], rows);
     const p = await drawIn(thePage);
     await p.press('Paste a list');
-    /** How often the matcher runs while the Add form is drawn twice more, with its text and the rosters as they are. */
     const redraw = async () => {
       const before = matcher.runs;
       await p.press('One person');
       await p.press('Paste a list');
       return matcher.runs - before;
     };
-    // What the form runs at those draws of its own, with nothing pasted.
-    const own = await redraw();
-    const LIST = ['Lark, Bo', 'Diaz, Ana', 'Quill, Avery', 'Park, Lee'].join('\n');
+    return { p, redraw };
+  }
+
+  /** The company as the page has it, with only these things changed, as the form reads it at its next draw. */
+  const change = (over: object) => {
+    page.ctx = { ...(page.ctx as object), ...over };
+  };
+
+  it('the paste preview plans each pasted text once', async () => {
+    const { p, redraw } = await pasting();
+    // Drawn again with nothing pasted and nothing changed, the form runs the matcher no more: what the rosters are, and
+    // which row is whose, is made once for what it is made from.
+    expect(await redraw()).toBe(0);
     let before = matcher.runs;
     await p.fill('The list', LIST);
     // Pasted, the list is planned: the matcher runs for each name.
-    expect(matcher.runs - before).toBeGreaterThan(4);
+    expect(matcher.runs - before).toBeGreaterThanOrEqual(4);
     expect(p.text()).toContain('4 people to add. Lark, Bo Diaz, Ana Quill, Avery Park, Lee');
-    // Drawn again with the same text and the same rosters, it runs the matcher no more times than with nothing pasted.
-    expect(await redraw()).toBe(own);
-    expect(await redraw()).toBe(own);
+    // Drawn again with the same text and the same rosters, it plans no more.
+    expect(await redraw()).toBe(0);
+    expect(await redraw()).toBe(0);
     expect(p.text()).toContain('4 people to add. Lark, Bo Diaz, Ana Quill, Avery Park, Lee');
     // A change of the text plans again.
     before = matcher.runs;
     await p.fill('The list', `${LIST}\nQuinn, Riley J`);
-    expect(matcher.runs - before).toBeGreaterThan(5);
+    expect(matcher.runs - before).toBeGreaterThanOrEqual(5);
     expect(p.text()).toContain('5 people to add.');
-    expect(await redraw()).toBe(own);
+    expect(await redraw()).toBe(0);
     // So does a change of the rosters: read again, they have Bo Lark in the app, and the preview says so.
     open([sam, person('emp_lark', 'Bo', 'Lark')], rows.map((row) => ({ ...row })));
-    expect(await redraw()).toBeGreaterThan(own + 5);
+    expect(await redraw()).toBeGreaterThan(5);
     expect(p.text()).toContain('5 people to add. Lark, Bo, in the app already Diaz, Ana');
-    expect(await redraw()).toBe(own);
+    expect(await redraw()).toBe(0);
+    await p.close();
+  });
+
+  it('plans the pasted list again for a change of the sign-in rows alone, or of whether the records are loaded alone', async () => {
+    const { p, redraw } = await pasting();
+    await p.fill('The list', LIST);
+    expect(p.text()).toContain('4 people to add. Lark, Bo Diaz, Ana Quill, Avery Park, Lee');
+    expect(await redraw()).toBe(0);
+    // Ana Diaz is put on the sign-in roster, and nothing else changes: her line is passed over, the rest planned again.
+    change({ roster: [...rows, rosterRow({ first_name: 'Ana', last_name: 'Diaz' })] });
+    expect(await redraw()).toBeGreaterThan(3);
+    expect(p.text()).toContain('3 people to add. Lark, Bo Quill, Avery Park, Lee');
+    expect(p.text()).toContain('Diaz, Ana: Already on the roster.');
+    expect(await redraw()).toBe(0);
+    // The records stop being loaded, and nothing else changes: nobody can be planned, and the preview says so.
+    change({ recordsError: 'Could not reach the MineMuster server.' });
+    expect(await redraw()).toBe(0);
+    expect(p.text()).toContain('0 people to add.');
+    expect(await redraw()).toBe(0);
+    // With them not loaded, the list is still read against the sign-in rows: Avery Quill is put on, and passed over.
+    change({ roster: [...(page.ctx as { roster: RosterRow[] }).roster, rosterRow({ first_name: 'Avery', last_name: 'Quill' })] });
+    await redraw();
+    expect(p.text()).toContain('Quill, Avery: Already on the roster.');
+    // They load again: the list is planned again.
+    change({ recordsError: null });
+    expect(await redraw()).toBeGreaterThan(2);
+    expect(p.text()).toContain('2 people to add. Lark, Bo Park, Lee');
+    expect(await redraw()).toBe(0);
     await p.close();
   });
 });

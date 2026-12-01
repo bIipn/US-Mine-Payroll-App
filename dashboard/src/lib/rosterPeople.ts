@@ -173,6 +173,13 @@ export const linkLabel = (name: string) => `Link to ${name}`;
 export const WRITTEN_ALIKE =
   'Another row has exactly this name, so this row cannot be linked. Take off the one that is a mistake, or add both people again under fuller names.';
 
+/**
+ * Said in place of Link to beside an active row whose one person a row taken off is linked to (`linkHeldOff`): `name`
+ * is the person as Link to names them.
+ */
+export const linkHeldOffWords = (name: string) =>
+  `A row taken off is linked to ${name}, so this row cannot be linked. To link it, show the people taken off, then Unlink that row.`;
+
 /** Said after a change that was made, when the row's link was not written: `why` as a failed write is worded, without its last full stop. */
 const notLinkedAfter = (name: string, why: string) => `The sign-in was not linked to them: ${why}. Use ${linkLabel(name)} beside their name.`;
 
@@ -197,6 +204,16 @@ export const UNLINK_ANSWERS = { yes: 'Unlink', no: 'Cancel' } as const;
 export const unlinkQuestion = (name: string | null) => {
   const who = name ?? 'that person';
   return `Unlink this sign-in from ${who}? Their phone stops getting ${who}’s hours and paid leave, and requests assigned to ${who} can no longer be worked from it.`;
+};
+
+/**
+ * Asked instead before the link of a row taken off is taken off. An account whose row is taken off reads nothing of
+ * the company, so no phone stops getting anything; what Unlink does there is let another row name the person, since
+ * the server keeps one row to a person, rows taken off included. `name` as for `unlinkQuestion`.
+ */
+export const unlinkOffQuestion = (name: string | null) => {
+  const who = name ?? 'that person';
+  return `Unlink this sign-in from ${who}? It is off the roster, so no phone gets ${who}’s hours and paid leave through it now. Once it is unlinked, another row can be linked to ${who}.`;
 };
 
 /** The button, and the answers to its question. */
@@ -1010,6 +1027,22 @@ export function linkOffer(rows: readonly RosterRow[], row: RosterRow, match: Row
  */
 export function writtenAlike(row: RosterRow, match: RowMatch | undefined): boolean {
   return row.active && row.employee_id === null && match?.kind === 'person' && match.shared;
+}
+
+/**
+ * The person a row says it cannot be linked to because a row taken off is linked to them (`linkHeldOffWords`, where
+ * Link to would be), or null. The server keeps one row to a person, rows taken off included, so that row has to be
+ * unlinked first, and the person's active row says how. It is an active row that names nobody yet, which the page's
+ * own matching (`match`, from `matchRows`) gives one person and does not mark `shared`, when the row that names that
+ * person is taken off. A row nobody fits or two people do, one of two rows written alike (which says `WRITTEN_ALIKE`),
+ * a linked row, a row whose person an active row names, a row taken off and a row from a server without the column
+ * say nothing.
+ */
+export function linkHeldOff(rows: readonly RosterRow[], row: RosterRow, match: RowMatch | undefined): Employee | null {
+  if (!row.active || row.employee_id !== null) return null;
+  if (match?.kind !== 'person' || match.shared) return null;
+  const holders = rows.filter((r) => r.id !== row.id && r.employee_id === match.person.id);
+  return holders.length > 0 && holders.every((r) => !r.active) ? match.person : null;
 }
 
 /**

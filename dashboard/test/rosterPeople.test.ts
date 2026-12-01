@@ -59,6 +59,8 @@ import {
   LINKED_UNJOINED,
   linkedElsewhereWords,
   linkedLine,
+  linkHeldOff,
+  linkHeldOffWords,
   linkLabel,
   linkNewRows,
   linkOffer,
@@ -72,6 +74,7 @@ import {
   UNLINK,
   UNLINK_ANSWERS,
   UNLINKED_UNJOINED,
+  unlinkOffQuestion,
   unlinkQuestion,
   WRITTEN_ALIKE,
   writtenAlike,
@@ -1352,6 +1355,51 @@ describe('linking a sign-in row to its person', () => {
     expect(says(before, [ortiz], before[0])).toBe(false);
   });
 
+  it('says why an active row whose one person is linked from a row taken off cannot be linked, in place of Link to, and on no other row', () => {
+    expect(linkHeldOffWords('Sam Ortiz')).toBe(
+      'A row taken off is linked to Sam Ortiz, so this row cannot be linked. To link it, show the people taken off, then Unlink that row.',
+    );
+    const held = (rows: RosterRow[], people: Employee[], row: RosterRow) => linkHeldOff(rows, row, matchRows(rows, people).get(row.id));
+    const offer = (rows: RosterRow[], people: Employee[], row: RosterRow) => linkOffer(rows, row, matchRows(rows, people).get(row.id));
+    // Sam Ortiz's old row was taken off and still names them. The server keeps one row to a person, rows taken off
+    // included, so the row they are on now cannot be linked: it says why, with an account on it or not.
+    const old = unlinked({ id: 'row-old', first_name: 'Sam J', last_name: 'Ortiz', active: false, user_id: 'user-old', claimed_at: JOINED, person_from: JOINED, employee_id: 'emp_ortiz' });
+    const now = unlinked({ first_name: 'Sam', last_name: 'Ortiz', user_id: 'user-ortiz', claimed_at: JOINED, person_from: JOINED });
+    expect(held([now, old], [ortiz], now)).toEqual(ortiz);
+    expect(offer([now, old], [ortiz], now)).toBeNull();
+    const open = { ...now, user_id: null, claimed_at: null, person_from: null };
+    expect(held([open, old], [ortiz], open)).toEqual(ortiz);
+    // The person is the one the page's own matching gives the row, as Link to names them, not the row's own name.
+    const loose = unlinked({ first_name: 'Riley', last_name: 'Quinn', user_id: 'user-quinn', claimed_at: JOINED, person_from: JOINED });
+    const quinnOld = unlinked({ id: 'row-quinn-old', first_name: 'R J', last_name: 'Quinn', active: false, employee_id: 'emp_quinn' });
+    expect(held([loose, quinnOld], [quinn], loose)).toEqual(quinn);
+    // Once the row taken off is unlinked, the row says nothing of it and offers Link to.
+    const freed = { ...old, employee_id: null };
+    expect(held([now, freed], [ortiz], now)).toBeNull();
+    expect(offer([now, freed], [ortiz], now)).toEqual(ortiz);
+    // A row taken off that names someone else is nothing to this row.
+    const elsewhere = { ...old, employee_id: 'emp_park' };
+    expect(held([now, elsewhere], [ortiz, park], now)).toBeNull();
+    // Not when an active row holds the link: put back on, the old row is the one that names them.
+    expect(held([now, { ...old, active: true }], [ortiz], now)).toBeNull();
+    // Not on a row the matching gives nobody, or two people.
+    expect(held([now, old], [park], now)).toBeNull();
+    expect(held([now, old], [ortiz, person('emp_twin', 'Sam', 'Ortiz')], now)).toBeNull();
+    // Not on either of two rows written alike: each says why in its own words (`WRITTEN_ALIKE`).
+    const twin = { ...open, id: 'row-twin' };
+    for (const row of [now, twin]) {
+      expect(held([now, twin, old], [ortiz], row)).toBeNull();
+      expect(writtenAlike(row, matchRows([now, twin, old], [ortiz]).get(row.id))).toBe(true);
+    }
+    // Not on a linked row, nor on the row taken off itself.
+    const linkedNow = { ...now, employee_id: 'emp_ortiz' };
+    expect(held([linkedNow, freed], [ortiz], linkedNow)).toBeNull();
+    expect(held([now, old], [ortiz], old)).toBeNull();
+    // Nor on rows from a server without the column: the page says nothing of linking there.
+    const before = [rosterRow({ first_name: 'Sam', last_name: 'Ortiz' }), rosterRow({ id: 'row-old', first_name: 'Sam J', last_name: 'Ortiz', active: false })];
+    expect(held(before, [ortiz], before[0])).toBeNull();
+  });
+
   it('writes only the link from Link to, and says so in the page’s own words', async () => {
     const row = unlinked({ first_name: 'Sam', last_name: 'Ortiz', user_id: 'user-ortiz', claimed_at: JOINED, person_from: JOINED });
     const held = both([ortiz], [row]);
@@ -1755,6 +1803,15 @@ describe('a link that is seen and undone', () => {
       'Unlink this sign-in from that person? Their phone stops getting that person’s hours and paid leave, and requests assigned to that person can no longer be worked from it.',
     );
     expect(UNLINK_ANSWERS).toEqual({ yes: 'Unlink', no: 'Cancel' });
+  });
+
+  it('asks in words of its own before unlinking a row taken off: no phone reads anything through it', () => {
+    expect(unlinkOffQuestion('Sam Ortiz')).toBe(
+      'Unlink this sign-in from Sam Ortiz? It is off the roster, so no phone gets Sam Ortiz’s hours and paid leave through it now. Once it is unlinked, another row can be linked to Sam Ortiz.',
+    );
+    expect(unlinkOffQuestion(null)).toBe(
+      'Unlink this sign-in from that person? It is off the roster, so no phone gets that person’s hours and paid leave through it now. Once it is unlinked, another row can be linked to that person.',
+    );
   });
 
   it('takes the link off the row for the person the page showed, and says phones get it only when an account holds the row', async () => {

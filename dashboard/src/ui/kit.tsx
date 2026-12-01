@@ -289,11 +289,13 @@ export function Plate({ unit, large }: { unit: string; large?: boolean }) {
 }
 
 /** A button that asks once more before it does something that cannot be taken back. */
-export function Confirm({ label, question, name, yes, no = 'Keep it as it is', kind = 'line', onYes, before, small, roomy }: {
+export function Confirm({ label, question, name, readAfter, yes, no = 'Keep it as it is', kind = 'line', onYes, before, small, roomy }: {
   label: string;
   question: string;
   /** A short name for the question, read out before it: "Take unit L-2 out of the fleet". Without one, the button's own words. */
   name?: string;
+  /** Read after the button's label by a screen reader alone (`sr-only`), as a row's buttons name their row: "Unlink", then "Ortiz, Sam". */
+  readAfter?: string;
   yes: string;
   /** The answer that changes nothing. */
   no?: string;
@@ -334,6 +336,7 @@ export function Confirm({ label, question, name, yes, no = 'Keep it as it is', k
         }}
       >
         {label}
+        {readAfter ? <span className="sr-only"> {readAfter}</span> : null}
       </Button>
     );
   }
