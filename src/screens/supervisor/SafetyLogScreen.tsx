@@ -1,11 +1,12 @@
 import { useFileChoice } from '../../components/FileChoice';
-import { ClipboardCheck, Factory, FileSpreadsheet, FileText } from '../../components/icons';
+import { ClipboardCheck, Factory, FileSpreadsheet, FileText, TriangleAlert } from '../../components/icons';
 import React, { useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 
-import { Button, Chips, Divider, EmptyState, Page, Panel, Row, Segmented, Tag, Txt, UnitPlate } from '../../components/ui';
+import { Button, Chips, Divider, EmptyState, Notice, Page, Panel, Row, Segmented, Tag, Txt, UnitPlate } from '../../components/ui';
 import { examFindings, examResult, shiftLabel } from '../../domain/areaExam';
 import { cardsBetween } from '../../domain/checklistCard';
+import { windowWords } from '../../domain/window';
 import type { ScreenProps } from '../../navigation/types';
 import { exportPdf, exportReport } from '../../services/exportReport';
 import { inspectorReport } from '../../services/inspectorReport';
@@ -38,6 +39,12 @@ export function SafetyLogScreen({ navigation }: ScreenProps<'SafetyLog'>) {
   const cards = useMemo(() => cardsBetween({ inspections, opLogs, equipment }, from, to), [inspections, opLogs, equipment, from, to]);
   const made = useMemo(() => exams.filter((x) => x.submittedAt >= from && x.submittedAt < to).reverse(), [exams, from, to]);
   const shown = tab === 'cards' ? cards.length : made.length;
+  // The Excel log lists the crew's time on site, and a phone joined to its company holds that only so far back,
+  // and all of it only once it has read every record. Of a range it does not hold whole it says so where that
+  // button is, and makes no Excel file. Only where the company keeps time (windowWords): nothing about safety
+  // waits on hours, and the PDF for an inspector has none in it.
+  const web = Platform.OS === 'web';
+  const held = useStore((s) => windowWords(s, from, web));
 
   return (
     <Page
@@ -54,13 +61,21 @@ export function SafetyLogScreen({ navigation }: ScreenProps<'SafetyLog'>) {
             kind="outline"
             onPress={() => exportPdf(() => inspectorReport({ ...useStore.getState() }, from, to, Date.now()), files.choose)}
           />
-          <Button
-            testID="export-safety"
-            label="Export safety log to Excel"
-            icon={FileSpreadsheet}
-            kind="ink"
-            onPress={() => exportReport(() => safetyReport({ ...useStore.getState() }, from, to, Date.now()), files.choose)}
-          />
+          {held ? (
+            <Notice tone="warn" icon={TriangleAlert} title={held} />
+          ) : (
+            <Button
+              testID="export-safety"
+              label="Export safety log to Excel"
+              icon={FileSpreadsheet}
+              kind="ink"
+              onPress={() =>
+                // Asked again as the file is made, of the records it is made from: the window can move after the screen drew.
+                windowWords(useStore.getState(), from, web) === null &&
+                exportReport(() => safetyReport({ ...useStore.getState() }, from, to, Date.now()), files.choose)
+              }
+            />
+          )}
         </>
       }
     >
@@ -154,10 +169,10 @@ export function SafetyLogScreen({ navigation }: ScreenProps<'SafetyLog'>) {
           })}
         </Panel>
       )}
-      {/* The number on the tab is every record in the range. Say so when the list under it is shorter. */}
+      {/* The number on the tab is every record in the range. Say so when the list under it is shorter, and point to the Excel file only while it is made. */}
       {shown > SHOWN ? (
         <Txt v="small" c={color.silica} style={{ paddingHorizontal: 4 }}>
-          Showing the latest {SHOWN} of {shown}. The Excel export has all of them.
+          Showing the latest {SHOWN} of {shown}.{held ? '' : ' The Excel export has all of them.'}
         </Txt>
       ) : null}
       {files.sheet}

@@ -1,11 +1,12 @@
 import { useFileChoice } from '../../components/FileChoice';
-import { CalendarClock, ChevronLeft, ChevronRight, FileSpreadsheet } from '../../components/icons';
+import { CalendarClock, ChevronLeft, ChevronRight, FileSpreadsheet, TriangleAlert } from '../../components/icons';
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
-import { Button, EmptyState, IconButton, Page, Panel, Row, Tag, Txt, Divider } from '../../components/ui';
+import { Button, EmptyState, IconButton, Notice, Page, Panel, Row, Tag, Txt, Divider } from '../../components/ui';
 import { flagTone } from '../../components/WeekSheet';
 import { backFromLunchAt, FLAG_LABEL, shiftFlags, shiftTotals } from '../../domain/time';
+import { windowWords } from '../../domain/window';
 import type { ScreenProps } from '../../navigation/types';
 import { exportReport } from '../../services/exportReport';
 import { payrollReport } from '../../services/reports';
@@ -25,6 +26,11 @@ export function TimeLogsScreen({ navigation }: ScreenProps<'TimeLogs'>) {
   const [day, setDay] = useState(() => startOfDay(Date.now()));
   // Android asks which way the file goes: open it, save it to the phone, or send it to another app.
   const files = useFileChoice();
+  // A phone joined to its company holds the crew's time only so far back, and all of it only once it has read
+  // every record. The file is the week of the day shown: of a week it does not hold whole it says so where the
+  // button is, and makes no file.
+  const web = Platform.OS === 'web';
+  const held = useStore((s) => windowWords(s, day, web));
 
   const next = addDays(day, 1);
   const isToday = day >= startOfDay(now);
@@ -46,18 +52,24 @@ export function TimeLogsScreen({ navigation }: ScreenProps<'TimeLogs'>) {
       sub="Tap a line for locations and corrections"
       onBack={navigation.goBack}
       footer={
-        <Button
-          testID="export-week"
-          label="Export this week to Excel"
-          icon={FileSpreadsheet}
-          kind="ink"
-          onPress={() =>
-            exportReport(() => {
-              const weekStart = startOfWeek(day, startsOn);
-              return payrollReport({ ...useStore.getState() }, { start: weekStart, end: addDays(weekStart, 7) }, Date.now());
-            }, files.choose)
-          }
-        />
+        held ? (
+          <Notice tone="warn" icon={TriangleAlert} title={held} />
+        ) : (
+          <Button
+            testID="export-week"
+            label="Export this week to Excel"
+            icon={FileSpreadsheet}
+            kind="ink"
+            onPress={() =>
+              // Asked again as the file is made, of the records it is made from: the window can move after the screen drew.
+              windowWords(useStore.getState(), day, web) === null &&
+              exportReport(() => {
+                const weekStart = startOfWeek(day, startsOn);
+                return payrollReport({ ...useStore.getState() }, { start: weekStart, end: addDays(weekStart, 7) }, Date.now());
+              }, files.choose)
+            }
+          />
+        )
       }
     >
       <View style={styles.nav}>

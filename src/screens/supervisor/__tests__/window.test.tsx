@@ -1,0 +1,468 @@
+// The window on the time screens. A supervisor's phone joined to its company holds other people's closed
+// hours only so far back (receiving.keptFrom), and all of them only once it has read every kind of record
+// to the end (receiving.wholeAt). Hours are figured over whole workweeks, so a span whose first workweek
+// starts before the window is short of hours: Payroll, the Time log, one person's hours and the safety log
+// say how far back the phone holds the crew's time, and no file is made of such a span, nor of any span
+// before the first full read. A phone never joined to a company has no window: it says neither sentence and
+// makes its files as ever. The safety log is safety's own record: only its Excel file draws on the crew's
+// hours, and only where the company keeps time. The exports are stand-ins that count what was asked of
+// them. Everyone and everything here is made up.
+import type { Platform as PlatformType } from 'react-native';
+
+import type { AreaExam, Employee } from '../../../domain/types';
+
+jest.mock('../../../components/icons', () => new Proxy({}, { get: (_t, name) => (name === '__esModule' ? true : () => null) }));
+jest.mock('../../../services/haptics', () => ({ haptic: new Proxy({}, { get: () => () => undefined }) }));
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+jest.mock('@react-navigation/native', () => ({
+  ...jest.requireActual('@react-navigation/native'),
+  useNavigation: () => ({ navigate: jest.fn() }),
+  useRoute: () => ({ params: undefined }),
+  useIsFocused: () => true,
+}));
+jest.mock('../../../services/exportReport', () => {
+  const made = () => Promise.resolve();
+  return { exportReport: jest.fn(made), exportPdf: jest.fn(made), exportCsv: jest.fn(made), PDF_MIME: 'application/pdf' };
+});
+
+// A store build: it holds nobody made up and names nobody. Set before anything below is required.
+const savedEnv = { ...process.env };
+afterAll(() => {
+  process.env = savedEnv;
+});
+for (const key of ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_KEY', 'EXPO_PUBLIC_ROSTER', 'EXPO_PUBLIC_ROSTER_OWNER', 'EXPO_PUBLIC_AREA_SHEETS', 'EXPO_PUBLIC_COMPANY']) delete process.env[key];
+Object.assign(process.env, { EXPO_PUBLIC_DEMO: '0', EXPO_PUBLIC_SAMPLE_CREW: '0' });
+
+type Fiber = { return: Fiber | null; memoizedProps?: Record<string, unknown> } | null;
+type Node = { props: Record<string, unknown>; children: (Node | string)[]; unstable_fiber: unknown };
+type Json = { children?: (Json | string)[] | null } | string | null;
+type Root = { render(e: unknown): void; unmount(): void; container: { queryAll(p: (n: Node) => boolean): Node[]; toJSON(): Json | Json[] } };
+const React: typeof import('react') = require('react');
+const { createRoot } = require('test-renderer') as { createRoot: () => Root };
+const { Platform } = require('react-native') as { Platform: typeof PlatformType };
+const exports = require('../../../services/exportReport') as Record<'exportReport' | 'exportPdf' | 'exportCsv', jest.Mock>;
+const { useStore } = require('../../../store/useStore') as typeof import('../../../store/useStore');
+const receive = require('../../../domain/receive') as typeof import('../../../domain/receive');
+const { SAMPLE_AREA_SHEETS } = require('../../../domain/areaExam') as typeof import('../../../domain/areaExam');
+const { PayrollScreen } = require('../PayrollScreen') as { PayrollScreen: React.ComponentType<object> };
+const { TimeLogsScreen } = require('../TimeLogsScreen') as { TimeLogsScreen: React.ComponentType<object> };
+const { PayrollEmployeeScreen } = require('../PayrollEmployeeScreen') as { PayrollEmployeeScreen: React.ComponentType<object> };
+const { SafetyLogScreen } = require('../SafetyLogScreen') as { SafetyLogScreen: React.ComponentType<object> };
+const act = (React as unknown as { act: (fn: () => Promise<void> | void) => Promise<void> }).act;
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const HOUR = 3_600_000;
+/** Half past two on Tuesday, November 10, on the phone's own clock: what the screens take for now. */
+const NOW = new Date(2026, 10, 10, 14, 30).getTime();
+/** Tuesday. The phone's records of other people start here. */
+const SEP_29 = new Date(2026, 8, 29).getTime();
+/** Thursday, the first day of October's pay period. Its workweek began on Sunday, September 27. */
+const OCT_1 = new Date(2026, 9, 1).getTime();
+/** Sunday, the first day of November's pay period and of its own workweek. */
+const NOV_1 = new Date(2026, 10, 1).getTime();
+/** Monday of last week. With the records starting here, the week that began on Sunday the 1st is not all held. */
+const NOV_2 = new Date(2026, 10, 2).getTime();
+
+const HELD_FROM_SEP_29 = 'This phone holds the crew’s time from Tue, Sep 29. Older hours are on the office dashboard.';
+const BROWSER_FROM_SEP_29 = 'This browser holds the crew’s time from Tue, Sep 29. Older hours are on the office dashboard.';
+const HELD_FROM_NOV_2 = 'This phone holds the crew’s time from Mon, Nov 2. Older hours are on the office dashboard.';
+const BROWSER_FROM_NOV_2 = 'This browser holds the crew’s time from Mon, Nov 2. Older hours are on the office dashboard.';
+const GETTING = 'Getting the crew’s records. Payroll may be missing hours until they come.';
+
+let clock: jest.SpyInstance | null = null;
+beforeEach(() => {
+  clock = jest.spyOn(Date, 'now').mockReturnValue(NOW);
+});
+
+const person = (id: string, firstName: string, lastName: string, role: Employee['role'] = 'employee'): Employee => ({ id, firstName, lastName, role, active: true });
+/** Sam is the supervisor whose phone this is. The others clock in on phones of their own. */
+const CREW: Employee[] = [person('emp-sam', 'Sam', 'Ortiz', 'supervisor'), person('emp-bo', 'Bo', 'Lark'), person('emp-ana', 'Ana', 'Diaz')];
+
+/** What the phone knows of how far back it holds the crew's records. */
+interface PhoneWindow {
+  /** Where its records of other people start; null until a trim has run. */
+  keptFrom: number | null;
+  /** When it first read every kind of record to the end; null before. */
+  wholeAt: number | null;
+}
+/**
+ * Sam's phone, Sam signed in, at a company that pays once a month and counts the workweek from Sunday.
+ * With a window it is joined to Test Pit A; with none it never joined a company.
+ */
+function samsPhone(window: PhoneWindow | null, company: { timeClock?: false } = {}) {
+  useStore.getState().ensureSeeded();
+  const settings = useStore.getState().settings;
+  useStore.setState({
+    employees: CREW,
+    accounts: [{ id: 'acct-sam', employeeId: 'emp-sam', email: '', provider: 'company', createdAt: 1 }],
+    session: { accountId: 'acct-sam', employeeId: 'emp-sam' },
+    shifts: [],
+    leave: [],
+    denied: [],
+    equipment: [],
+    inspections: [],
+    opLogs: [],
+    exams: [],
+    mrfs: [],
+    settings: {
+      ...settings,
+      workweekStartsOn: 0,
+      company: { name: 'Test Pit A', state: 'CA', pay: { frequency: 'monthly', payday: { daysAfter: 5 }, ifBankClosed: 'before' }, ...company },
+    },
+    connectedCompany: window ? { id: 'c-test-a', name: 'Test Pit A', role: 'supervisor', userId: 'u-sam', email: 'sam@example.test' } : null,
+    syncedWith: window ? 'c-test-a' : null,
+    receiving: window ? { ...receive.freshReceiving('c-test-a', 'supervisor'), reads: receive.RECEIVE_READS, cursor: 40, caughtUpAt: NOW - HOUR, ...window } : null,
+  });
+}
+/** The window moves while a screen is open: a trim, or a read that starts again. */
+const windowBecomes = (window: PhoneWindow) =>
+  act(async () => {
+    useStore.setState({ receiving: { ...useStore.getState().receiving!, ...window } });
+  });
+
+const byId = (root: Root, id: string) => root.container.queryAll((n) => n.props.testID === id);
+function text(json: Json | Json[]): string {
+  if (json == null) return '';
+  if (typeof json === 'string') return json;
+  if (Array.isArray(json)) return json.map(text).join(' ');
+  return (json.children ?? []).map(text).join(' ');
+}
+const shown = (root: Root) => text(root.container.toJSON());
+/** What a tap on a view does: the onPress of the nearest component around it that has one. */
+function pressOf(n: Node): () => void {
+  let fiber = n.unstable_fiber as Fiber;
+  while (fiber && typeof fiber.memoizedProps?.onPress !== 'function') fiber = fiber.return;
+  if (!fiber) throw new Error('Nothing to press here.');
+  return fiber.memoizedProps!.onPress as () => void;
+}
+async function tap(root: Root, id: string) {
+  const [node] = byId(root, id);
+  if (!node) throw new Error(`No ${id} on the screen.`);
+  await act(async () => pressOf(node)());
+}
+/** Tap a choice by the words on it. */
+async function tapWords(root: Root, words: string) {
+  const [node] = root.container.queryAll((n) => n.children.length === 1 && n.children[0] === words);
+  if (!node) throw new Error(`Nothing says ${words}.`);
+  await act(async () => pressOf(node)());
+}
+
+let root: Root | null = null;
+async function open(screen: React.ComponentType<object>, params?: object): Promise<Root> {
+  root = createRoot();
+  const r = root;
+  const props = { navigation: { goBack: jest.fn(), navigate: jest.fn() }, route: { key: 'screen', name: 'screen', params } };
+  await act(async () => r.render(React.createElement(screen, props)));
+  return r;
+}
+async function close() {
+  const r = root;
+  root = null;
+  if (r) await act(async () => r.unmount());
+}
+let os: { restore(): void } | null = null;
+afterEach(async () => {
+  await close();
+  os?.restore();
+  os = null;
+  for (const fn of [exports.exportReport, exports.exportPdf, exports.exportCsv]) fn.mockClear();
+  clock?.mockRestore();
+});
+
+const filesMade = () => exports.exportReport.mock.calls.length + exports.exportPdf.mock.calls.length + exports.exportCsv.mock.calls.length;
+/** Neither sentence is on the screen. */
+function saysNeither(r: Root) {
+  expect(shown(r)).not.toContain('holds the crew’s time');
+  expect(shown(r)).not.toContain('Getting the crew’s records');
+}
+
+it('warns for a period whose first workweek starts before keptFrom, though the period itself does not', async () => {
+  // The one rule, by itself. October's period starts two days inside the window, and the workweek it starts in
+  // began on Sunday the 27th, two days before it.
+  const { beforeWindow } = require('../../../domain/window') as typeof import('../../../domain/window');
+  expect(OCT_1).toBeGreaterThan(SEP_29);
+  expect(beforeWindow(OCT_1, 0, SEP_29)).toBe(true);
+  // A company whose workweek starts on Thursday has that whole week: October 1 starts it.
+  expect(beforeWindow(OCT_1, 4, SEP_29)).toBe(false);
+  // November 1 is a Sunday: its period starts with its workweek, well inside the window.
+  expect(beforeWindow(NOV_1, 0, SEP_29)).toBe(false);
+  // A workweek that starts on the very day the records do is held whole.
+  expect(beforeWindow(SEP_29, 2, SEP_29)).toBe(false);
+
+  // On Payroll: this month's period is held whole, and nothing is said.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  const r = await open(PayrollScreen);
+  expect(shown(r)).toContain('Nov 1 – Nov 30');
+  saysNeither(r);
+
+  // October's is not, though October 1 is after the day the records start.
+  await tap(r, 'period-prev');
+  expect(shown(r)).toContain('Oct 1 – Oct 31');
+  expect(shown(r)).toContain(HELD_FROM_SEP_29);
+
+  // By the workweek it is the week that says so: the one from October 4 is all here, the one before it is not.
+  await tap(r, 'payroll-view-week');
+  for (let week = 0; week < 5; week += 1) await tap(r, 'period-prev');
+  expect(shown(r)).toContain('Oct 4 – Oct 10');
+  saysNeither(r);
+  await tap(r, 'period-prev');
+  expect(shown(r)).toContain('Sep 27 – Oct 3');
+  expect(shown(r)).toContain(HELD_FROM_SEP_29);
+});
+
+it('makes no payroll, time log or safety log file for a span before the window', async () => {
+  // Payroll. A period inside the window makes both of its files.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  let r = await open(PayrollScreen);
+  await tap(r, 'export-payroll');
+  expect(exports.exportReport).toHaveBeenCalledTimes(1);
+  await tap(r, 'export-hours-file');
+  await tap(r, 'hours-file-period');
+  expect(exports.exportCsv).toHaveBeenCalledTimes(1);
+  // October's period makes neither: where the buttons were, the screen says why.
+  await tap(r, 'period-prev');
+  expect(shown(r)).toContain(HELD_FROM_SEP_29);
+  expect(byId(r, 'export-payroll')).toHaveLength(0);
+  expect(byId(r, 'export-hours-file')).toHaveLength(0);
+  expect(byId(r, 'hours-file-period')).toHaveLength(0);
+  expect(filesMade()).toBe(2);
+  await close();
+  exports.exportReport.mockClear();
+  exports.exportCsv.mockClear();
+
+  // The Time log's file is the week of the day shown. This week began on Sunday the 8th, and all of it is here.
+  samsPhone({ keptFrom: NOV_2, wholeAt: NOW - HOUR });
+  r = await open(TimeLogsScreen);
+  expect(shown(r)).toContain('Tue, Nov 10');
+  saysNeither(r);
+  await tap(r, 'export-week');
+  expect(exports.exportReport).toHaveBeenCalledTimes(1);
+  // Saturday the 7th is after the day the records start, but its week began on Sunday the 1st, a day before they do.
+  for (let day = 0; day < 3; day += 1) await tap(r, 'day-prev');
+  expect(shown(r)).toContain('Sat, Nov 7');
+  expect(shown(r)).toContain(HELD_FROM_NOV_2);
+  expect(byId(r, 'export-week')).toHaveLength(0);
+  expect(exports.exportReport).toHaveBeenCalledTimes(1);
+  await close();
+  exports.exportReport.mockClear();
+
+  // The safety log's Excel file has the crew's time on site in it. Today is inside the window.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  r = await open(SafetyLogScreen);
+  saysNeither(r);
+  await tap(r, 'export-safety');
+  expect(exports.exportReport).toHaveBeenCalledTimes(1);
+  // The last 12 months are not.
+  await tapWords(r, 'Last 12 months');
+  expect(shown(r)).toContain(HELD_FROM_SEP_29);
+  expect(byId(r, 'export-safety')).toHaveLength(0);
+  expect(exports.exportReport).toHaveBeenCalledTimes(1);
+});
+
+it('makes no payroll file before the first full read, and says "Getting the crew\'s records. Payroll may be missing hours until they come."', async () => {
+  // Joined and caught up on the roster, but the crew's records have not all come yet. No trim has run either.
+  samsPhone({ keptFrom: null, wholeAt: null });
+  const r = await open(PayrollScreen);
+  expect(shown(r)).toContain(GETTING);
+  expect(byId(r, 'export-payroll')).toHaveLength(0);
+  expect(byId(r, 'export-hours-file')).toHaveLength(0);
+  // Not for this month's period, and not for any other.
+  await tap(r, 'period-prev');
+  expect(shown(r)).toContain(GETTING);
+  expect(byId(r, 'export-payroll')).toHaveLength(0);
+  expect(filesMade()).toBe(0);
+
+  // A read that starts again (a change of role) says it again, whatever the phone held before.
+  await windowBecomes({ keptFrom: SEP_29, wholeAt: null });
+  expect(shown(r)).toContain(GETTING);
+  expect(shown(r)).not.toContain('holds the crew’s time');
+  expect(byId(r, 'export-payroll')).toHaveLength(0);
+
+  // Once everything has been read, this month's files are made.
+  await tap(r, 'period-next');
+  await windowBecomes({ keptFrom: SEP_29, wholeAt: NOW });
+  saysNeither(r);
+  await tap(r, 'export-payroll');
+  expect(exports.exportReport).toHaveBeenCalledTimes(1);
+
+  // The Time log and the safety log wait for the first full read as well.
+  await close();
+  exports.exportReport.mockClear();
+  samsPhone({ keptFrom: null, wholeAt: null });
+  const log = await open(TimeLogsScreen);
+  expect(shown(log)).toContain(GETTING);
+  expect(byId(log, 'export-week')).toHaveLength(0);
+  await close();
+  const safety = await open(SafetyLogScreen);
+  expect(shown(safety)).toContain(GETTING);
+  expect(byId(safety, 'export-safety')).toHaveLength(0);
+  expect(filesMade()).toBe(0);
+});
+
+it('speaks of this browser on the web', async () => {
+  expect(receive.heldFromWords(SEP_29, false)).toBe(HELD_FROM_SEP_29);
+  expect(receive.heldFromWords(SEP_29, true)).toBe(BROWSER_FROM_SEP_29);
+
+  os = jest.replaceProperty(Platform, 'OS', 'web');
+  const saysBrowser = (r: Root, words = BROWSER_FROM_SEP_29) => {
+    expect(shown(r)).toContain(words);
+    expect(shown(r)).not.toContain('This phone');
+  };
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  let r = await open(PayrollScreen);
+  await tap(r, 'period-prev');
+  saysBrowser(r);
+  await close();
+
+  r = await open(PayrollEmployeeScreen, { employeeId: 'emp-bo', start: OCT_1, view: 'period' });
+  saysBrowser(r);
+  await close();
+
+  r = await open(SafetyLogScreen);
+  await tapWords(r, 'Last 12 months');
+  saysBrowser(r);
+  await close();
+
+  samsPhone({ keptFrom: NOV_2, wholeAt: NOW - HOUR });
+  r = await open(TimeLogsScreen);
+  for (let day = 0; day < 3; day += 1) await tap(r, 'day-prev');
+  saysBrowser(r, BROWSER_FROM_NOV_2);
+});
+
+it('a phone never connected says neither', async () => {
+  // It has no window: it holds everything it has, however far back, and makes its files as ever.
+  samsPhone(null);
+  let r = await open(PayrollScreen);
+  for (let period = 0; period < 14; period += 1) await tap(r, 'period-prev');
+  expect(shown(r)).toContain('Sep 1 – Sep 30');
+  saysNeither(r);
+  await tap(r, 'export-payroll');
+  await tap(r, 'export-hours-file');
+  await tap(r, 'hours-file-day');
+  expect(exports.exportReport).toHaveBeenCalledTimes(1);
+  expect(exports.exportCsv).toHaveBeenCalledTimes(1);
+  await close();
+
+  r = await open(PayrollEmployeeScreen, { employeeId: 'emp-bo', start: new Date(2025, 0, 1).getTime(), view: 'period' });
+  expect(shown(r)).toContain('Jan 1 – Jan 31');
+  saysNeither(r);
+  await close();
+
+  r = await open(TimeLogsScreen);
+  for (let day = 0; day < 10; day += 1) await tap(r, 'day-prev');
+  saysNeither(r);
+  await tap(r, 'export-week');
+  expect(exports.exportReport).toHaveBeenCalledTimes(2);
+  await close();
+
+  r = await open(SafetyLogScreen);
+  await tapWords(r, 'Last 12 months');
+  saysNeither(r);
+  await tap(r, 'export-safety');
+  await tap(r, 'export-inspector-pdf');
+  expect(exports.exportReport).toHaveBeenCalledTimes(3);
+  expect(exports.exportPdf).toHaveBeenCalledTimes(1);
+});
+
+it('says it on one person’s hours too', async () => {
+  // Opened from Payroll on the span it was showing: October's period, then the workweek that period starts in.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  let r = await open(PayrollEmployeeScreen, { employeeId: 'emp-bo', start: OCT_1, view: 'period' });
+  expect(shown(r)).toContain('Oct 1 – Oct 31');
+  expect(shown(r)).toContain(HELD_FROM_SEP_29);
+  await tap(r, 'employee-view-week');
+  expect(shown(r)).toContain(HELD_FROM_SEP_29);
+  await tap(r, 'week-next');
+  expect(shown(r)).toContain('Oct 4 – Oct 10');
+  saysNeither(r);
+  await close();
+
+  // November's period is all on the phone.
+  r = await open(PayrollEmployeeScreen, { employeeId: 'emp-bo', start: NOV_1, view: 'period' });
+  expect(shown(r)).toContain('Nov 1 – Nov 30');
+  saysNeither(r);
+  // Until the first full read is done, any span may be short.
+  await windowBecomes({ keptFrom: null, wholeAt: null });
+  expect(shown(r)).toContain(GETTING);
+});
+
+it('the safety log holds back only the file that draws on the crew’s hours, and only where the company keeps time', async () => {
+  // The PDF for an MSHA inspector has no hours in it: it is made for any range, and before the first full read.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  let r = await open(SafetyLogScreen);
+  await tapWords(r, 'Last 12 months');
+  expect(shown(r)).toContain(HELD_FROM_SEP_29);
+  expect(byId(r, 'export-safety')).toHaveLength(0);
+  await tap(r, 'export-inspector-pdf');
+  expect(exports.exportPdf).toHaveBeenCalledTimes(1);
+  await windowBecomes({ keptFrom: null, wholeAt: null });
+  expect(shown(r)).toContain(GETTING);
+  await tap(r, 'export-inspector-pdf');
+  expect(exports.exportPdf).toHaveBeenCalledTimes(2);
+  expect(exports.exportReport).not.toHaveBeenCalled();
+  await close();
+
+  // A company that keeps no time in the app: nothing about hours is said, and the safety log is made as ever.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR }, { timeClock: false });
+  r = await open(SafetyLogScreen);
+  await tapWords(r, 'Last 12 months');
+  saysNeither(r);
+  await tap(r, 'export-safety');
+  expect(exports.exportReport).toHaveBeenCalledTimes(1);
+  await windowBecomes({ keptFrom: null, wholeAt: null });
+  saysNeither(r);
+  await tap(r, 'export-safety');
+  expect(exports.exportReport).toHaveBeenCalledTimes(2);
+});
+
+it('the safety log does not point to an Excel file it is not making', async () => {
+  // One more exam today than the list shows at once, all clear, on one of the repository's made-up work areas.
+  const sheet = SAMPLE_AREA_SHEETS[0];
+  const exams = Array.from(
+    { length: 121 },
+    (_, n): AreaExam => ({ id: `exam-${n}`, sheetId: sheet.id, area: sheet.title, employeeId: 'emp-bo', shift: 'day', startedAt: NOW - HOUR - n * 1000, submittedAt: NOW - HOUR - n * 1000 + 500, rows: [], conditions: [] }),
+  );
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  useStore.setState({ exams });
+  const r = await open(SafetyLogScreen);
+  await tap(r, 'safety-tab-exams');
+  // Under the list the screen says where the rest are.
+  expect(shown(r)).toContain('Showing the latest');
+  expect(shown(r)).toContain('The Excel export has all of them.');
+  // Not while that file is held back.
+  await tapWords(r, 'Last 12 months');
+  expect(byId(r, 'export-safety')).toHaveLength(0);
+  expect(shown(r)).toContain('Showing the latest');
+  expect(shown(r)).not.toContain('Excel export');
+});
+
+it('makes no file from a tap that lands as the window moves', async () => {
+  // The buttons as the screen drew them while the phone held the span whole.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  let r = await open(PayrollScreen);
+  const excel = pressOf(byId(r, 'export-payroll')[0]);
+  await tap(r, 'export-hours-file');
+  const hoursFile = pressOf(byId(r, 'hours-file-period')[0]);
+  // A trim moves the window past the start of the period, and the taps land on what was drawn before it.
+  await windowBecomes({ keptFrom: NOW, wholeAt: NOW - HOUR });
+  await act(async () => excel());
+  await act(async () => hoursFile());
+  expect(filesMade()).toBe(0);
+  expect(shown(r)).toContain('This phone holds the crew’s time from Tue, Nov 10. Older hours are on the office dashboard.');
+  await close();
+
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  r = await open(TimeLogsScreen);
+  const week = pressOf(byId(r, 'export-week')[0]);
+  await windowBecomes({ keptFrom: SEP_29, wholeAt: null });
+  await act(async () => week());
+  expect(filesMade()).toBe(0);
+  await close();
+
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  r = await open(SafetyLogScreen);
+  const safety = pressOf(byId(r, 'export-safety')[0]);
+  await windowBecomes({ keptFrom: NOW, wholeAt: NOW - HOUR });
+  await act(async () => safety());
+  expect(filesMade()).toBe(0);
+});

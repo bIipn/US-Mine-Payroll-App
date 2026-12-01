@@ -1,15 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { LEAVE_LABEL, LEAVE_TYPES } from '../../components/DayTable';
 import { useFileChoice } from '../../components/FileChoice';
-import { ChevronLeft, ChevronRight, FileSpreadsheet, FileText } from '../../components/icons';
+import { ChevronLeft, ChevronRight, FileSpreadsheet, FileText, TriangleAlert } from '../../components/icons';
 import { paydayLine, workweekLine } from '../../components/PeriodSheet';
-import { Button, IconButton, Page, Segmented, Sheet, Stat, Tag, Txt } from '../../components/ui';
+import { Button, IconButton, Notice, Page, Segmented, Sheet, Stat, Tag, Txt } from '../../components/ui';
 import { useSpans } from '../../components/useSpans';
 import { computePayroll, sumPayroll } from '../../domain/payroll';
 import { overtimeSummary } from '../../domain/time';
 import { isCurrentSpan, spanLabel, stepSpan, SPAN_NAME, type SpanKind } from '../../domain/spans';
+import { windowWords } from '../../domain/window';
 import type { ScreenProps } from '../../navigation/types';
 import { exportCsv, exportReport } from '../../services/exportReport';
 import { payrollHoursFile, payrollReport } from '../../services/reports';
@@ -49,8 +50,15 @@ export function PayrollScreen({ navigation }: ScreenProps<'Payroll'>) {
   // On a phone joined to a company, payroll IDs are set on the dashboard and come with the roster.
   const fromTheOffice = useStore((s) => !!s.connectedCompany);
   const caughtUp = useStore((s) => s.receiving?.caughtUpAt != null && s.receiving.cursor > 0);
+  // A phone joined to its company holds the crew's time only so far back, and all of it only once it has read
+  // every record. Of a span it does not hold whole it says so where the file buttons are, and makes no file.
+  const web = Platform.OS === 'web';
+  const held = useStore((s) => windowWords(s, start, web));
+  /** Asked again as a file is made, of the records it is made from: the window can move after the screen drew. */
+  const heldNow = () => windowWords(useStore.getState(), start, web) !== null;
   const hoursFile = (layout: 'day' | 'period') => {
     setFileOpen(false);
+    if (heldNow()) return;
     void exportCsv(() => payrollHoursFile({ ...useStore.getState() }, { start, end }, layout, Date.now()), files.choose);
   };
   const paidLeave = totals.total - totals.paid;
@@ -67,21 +75,26 @@ export function PayrollScreen({ navigation }: ScreenProps<'Payroll'>) {
       sub="Hours as decimals, lunch already taken off"
       onBack={navigation.goBack}
       footer={
-        <>
-          <Button testID="export-hours-file" label="Payroll hours file" icon={FileText} kind="outline" onPress={() => setFileOpen(true)} />
-          <Button
-            testID="export-payroll"
-            label="Export to Excel"
-            icon={FileSpreadsheet}
-            kind="yellow"
-            onPress={() =>
-              exportReport(
-                () => payrollReport({ ...useStore.getState() }, { start, end, payDate: span.payDate }, Date.now()),
-                files.choose,
-              )
-            }
-          />
-        </>
+        held ? (
+          <Notice tone="warn" icon={TriangleAlert} title={held} />
+        ) : (
+          <>
+            <Button testID="export-hours-file" label="Payroll hours file" icon={FileText} kind="outline" onPress={() => setFileOpen(true)} />
+            <Button
+              testID="export-payroll"
+              label="Export to Excel"
+              icon={FileSpreadsheet}
+              kind="yellow"
+              onPress={() =>
+                !heldNow() &&
+                exportReport(
+                  () => payrollReport({ ...useStore.getState() }, { start, end, payDate: span.payDate }, Date.now()),
+                  files.choose,
+                )
+              }
+            />
+          </>
+        )
       }
     >
       <Segmented<SpanKind>

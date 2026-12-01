@@ -726,3 +726,13 @@ export function notTakenWords(
             : 'The company’s server would not take it as it is. Tell the office.';
   return { what, why };
 }
+
+/**
+ * How far back the crew's time is held here, for a time screen showing days from before then: a phone
+ * joined to its company keeps other people's closed hours for a window, and the office dashboard has the
+ * rest. `from` is where the phone's records of other people start (`Receiving.keptFrom`). In a browser the
+ * words speak of the browser, never the phone.
+ */
+export function heldFromWords(from: number, web: boolean): string {
+  return `This ${web ? 'browser' : 'phone'} holds the crew’s time from ${fmtDate(from)}. Older hours are on the office dashboard.`;
+}
