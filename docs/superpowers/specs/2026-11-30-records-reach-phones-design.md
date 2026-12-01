@@ -90,8 +90,8 @@ The owner signed out of the iPhone app and back in. Signing out empties the phon
 | Case | Outcome |
 |---|---|
 | `R` deleted | `L` and `S` off. If `L` was changed here: "{What} was taken off by a supervisor. Your change to it was not sent." |
-| `R` live, no `L`, no `S` | `L` = `R` |
-| `R` live, no `L`, `S` there (leave taken off here) | On a supervisor's phone with `R.rev === S`, the removal still goes. Otherwise `L` = `R`, with "Taking off {what} was not sent: it changed after this phone last had it. It is back; take it off again if it should go." |
+| `R` live, no `L`, no `S` | `L` = `R`, put in its list after the last record made at or before it (the kind's time in section 2's table; a request's `createdAt`), so the newest stays last |
+| `R` live, no `L`, `S` there (leave taken off here) | On a supervisor's phone with `R.rev === S`, the removal still goes. On a phone that cannot send it (not a supervisor's), `L` = `R`, with "Taking off {what} was not sent: only a supervisor’s company sign-in can take it off. It is back." Otherwise `L` = `R`, with "Taking off {what} was not sent: it changed after this phone last had it. It is back; take it off again if it should go." |
 | `R` live, `L` not changed here (`revOf(L) === S`) and not unconfirmed | `L` = `R` |
 | `R` live, `L` changed here, `R.rev === S` | `L` kept; it is sent |
 | `R` live, `L` changed here, never confirmed or unconfirmed, otherwise | `L` = `onTop(kind, R, L, ctx).record`, with its words; `S` = `R.rev`; the key leaves `unconfirmed`. Sent if it differs from `R` |
@@ -178,7 +178,7 @@ Limits stay: 200 changes a call, 256 KB a record, 500 rows a page, the daily lim
   - **Joined now.** The window speaks only on a phone joined to its company now. One that never joined, or that left its company, says nothing and makes its files as before. The time screens hold their files back whatever the time switch says.
   - **Not known yet.** With `wholeAt` set and `keptFrom` still null, the phone is still getting the crew's records: no span is held whole until the trim has said where the records start.
 - **Gone.** A detail screen whose record is no longer on the phone says "This record is no longer on this phone. It is on the office dashboard."
-- **In a browser** these words say "This browser holds…" and "no longer in this browser" (AGENTS.md: a browser's notices speak of the browser, never the phone).
+- **In a browser** these words say "This browser holds…" and "no longer in this browser", and the merge's notices (section 4, and the four kinds' notices `mergeRows` gives) say "this browser" wherever they say "this phone" (AGENTS.md: a browser's notices speak of the browser, never the phone).
 - **Records row.** "Getting your company's records." becomes "The company's records last came at {2:14 PM}." once caught up (`receiveWords`).
 - **Dashboard.** It runs the moved rules (`problemWith`, `openBadOrders`, `repeatedNumbers`) through re-exports, so its pages are unchanged. No page there says that phones do not receive these records.
 
