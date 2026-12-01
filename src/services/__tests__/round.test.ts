@@ -476,8 +476,8 @@ describe('the company’s records, every kind within the window', () => {
     await run();
     unwatch();
     warming.mockRestore();
-    // The first count came once every version was worked out, ahead of the first send: every record made here. The
-    // unit and the sheet the company has not read out yet are not counted until it has.
+    // The first count came once every version was worked out, ahead of the first send: every record made here. The new
+    // unit and sheet are not counted before the phone has read the company's records.
     expect(said.find((s) => !s.checking)).toEqual({ checking: false, waiting: 137, calls: 0 });
     expect(server.calls.slice(0, 2)).toEqual(['push shift', 'push shift,denied,leave,inspection,opLog,exam,mrf']);
     expect(status()).toMatchObject({ checking: false, waiting: 0 });

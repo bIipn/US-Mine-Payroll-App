@@ -44,11 +44,14 @@ export { KEEP_BYTES, keepFrom, trimReceived } from './keep';
  * (synced) and R the row. "Changed here" is revOf(L) !== S.
  *
  * - R deleted: L and S go. If L was changed here, the phone says so.
- * - R live, no L, no S: L = R.
+ * - R live, no L, no S: L = R, put in its list after the last record made at or
+ *   before it (recordTime; a request's createdAt), so the newest stays last and
+ *   the records already there keep their places.
  * - R live, no L, S there (taken off here): on a supervisor's phone with
- *   R.rev === S the removal still goes. Otherwise L = R, and the phone says so:
- *   on any other phone, that only a supervisor's company sign-in can take it
- *   off; on a supervisor's, that the record changed after the phone had it.
+ *   R.rev === S the removal still goes. Otherwise L = R, put in its list the
+ *   same way, and the phone says so: on any other phone, that only a
+ *   supervisor's company sign-in can take it off; on a supervisor's, that the
+ *   record changed after the phone had it.
  * - R live, L not changed here: L = R.
  * - R live, L changed here, R.rev === S: L is kept, and it is sent.
  * - R live, L changed here and R moved, or L never confirmed: L is what onTop
@@ -62,9 +65,13 @@ export { KEEP_BYTES, keepFrom, trimReceived } from './keep';
  * there and not the same, it goes through onTop whatever S says. It leaves
  * `unconfirmed` once merged, and when R.rev === S or R is deleted. Every key the
  * merge takes or drops loses its sent mark and its hold. A row this version
- * cannot read is passed over: its key goes on the unreadable list, and the
- * phone's copy and version stay as they were. Applying the same page twice
- * changes nothing the second time.
+ * cannot read is passed over: its key goes on the unreadable list, keeping its
+ * row's place on the company's list (unreadableSeq) and the epoch it was last
+ * passed over in (unreadableIn), and the phone's copy and version stay as they
+ * were. A key leaves the list, its place and epoch with it, when its row is
+ * read or deleted, or at the empty page that ends a read when it was last
+ * passed over in an earlier epoch. Applying the same page twice changes nothing
+ * the second time.
  *
  * Nothing private is written: what comes back is the eleven kinds' lists (the
  * settings with their four shared fields as the company has them, and the
@@ -342,9 +349,8 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
           continue;
         } else say([REMOVAL_OVERTAKEN(namedWithin(kind, theirs, ctx), ctx.web)]);
       }
-      // New to the phone, it goes in its list by the time it was made; one taken off here comes back last, as ever.
-      if (S === undefined) putNew(kind, theirs);
-      else put(kind, theirs);
+      // New to the phone, or taken off here and back: it goes in its list by the time it was made.
+      putNew(kind, theirs);
       took();
       continue;
     }
@@ -371,7 +377,8 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
   }
 
   // 2. The four kinds, with the requests and the uses as the page left them. Only an empty page is the end of a read,
-  // whatever share of it is of the four kinds: mergeRows lets go of the rows passed over that did not come at it.
+  // whatever share of it is of the four kinds, so mergeRows is told: at the end it lets go of the rows passed over in
+  // an earlier epoch.
   const end = rows.length === 0;
   const shifts = listOf<Shift>('shift');
   const opLogs = listOf<OperatingLog>('opLog');
@@ -571,8 +578,9 @@ const REMOVAL_NOT_A_SUPERVISOR = (unit: string, web: boolean) => `Taking unit ${
  * Merges one page of rows of the four kinds into the phone's records, on the
  * state as it is at that moment, and moves the cursor past the page. An empty
  * page marks the phone caught up. A row this version cannot read is passed
- * over: its key goes on the unreadable list, and the phone's copy and version
- * stay as they were. Applying the same page twice changes nothing the second time.
+ * over: its key goes on the unreadable list, keeping its row's place and the
+ * epoch it was last passed over in, and the phone's copy and version stay as
+ * they were. Applying the same page twice changes nothing the second time.
  * At the end of a read (`end`: an empty page), a row passed over in an earlier
  * epoch that did not come in this one leaves the list: every epoch's read
  * begins at or below each listed row's place, so this sign-in no longer

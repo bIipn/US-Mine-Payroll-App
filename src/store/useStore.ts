@@ -1974,8 +1974,9 @@ export const useStore = create<Store>()(
             // The server's status, raised to the floor: either the server's version again, or a raise sent next round.
             const status = worseStatus(r.units[id]?.status ?? floor, floor);
             equipment = equipment.map((e) => (e.id === id ? { ...e, status } : e));
-            // With nothing to name, a floor of ready says nothing: the unit shows ready here and at the company.
-            const words = floorWords(unit.unit, floor, sent);
+            // With nothing to name, a floor of ready says nothing: the unit shows ready here and at the company. In a
+            // browser the words speak of the browser.
+            const words = floorWords(unit.unit, floor, sent, Platform.OS === 'web');
             if (words) said.push({ id: `${key}@floor@${rev}`, at: now, words });
           }
           set({ equipment, receiving: { ...r, sent: marks, notices: withNotices(r.notices, said, now) } });

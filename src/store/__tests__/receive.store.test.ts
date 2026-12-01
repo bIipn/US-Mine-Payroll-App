@@ -1056,6 +1056,27 @@ describe('the marks of a send', () => {
       sent: {},
     });
   });
+
+  it('keepFloor in a browser says this browser shows the company’s status', () => {
+    const { Platform } = require('react-native') as typeof import('react-native');
+    const os = jest.replaceProperty(Platform, 'OS', 'web');
+    try {
+      connect('employee');
+      const unit = s().equipment[0];
+      const key = `equipment:${unit.id}`;
+      // Red tagged and sent, with nothing open at the company to back it.
+      const sent = { ...unit, status: 'out_of_service' as const };
+      useStore.setState({
+        equipment: s().equipment.map((e) => (e.id === unit.id ? sent : e)),
+        receiving: { ...s().receiving!, units: { [unit.id]: { status: 'ready', meter: unit.meter } }, sent: { [key]: revOf(sent) } },
+      });
+      s().keepFloor([{ key, rev: revOf(sent), floor: 'ready' }], COMPANY);
+      expect(s().receiving!.notices[0].words).toBe(`Unit ${unit.unit} was not marked red tagged at the company: nothing open there backs it. This browser shows the company’s status.`);
+      expect(s().equipment.find((e) => e.id === unit.id)!.status).toBe('ready');
+    } finally {
+      os.restore();
+    }
+  });
 });
 
 describe('Done, on what the company did not take and on its notices', () => {

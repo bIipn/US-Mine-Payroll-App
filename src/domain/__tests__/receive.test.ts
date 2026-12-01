@@ -7,6 +7,7 @@ import {
   changedFields,
   notTakenWords,
   EQUIPMENT_CATEGORIES,
+  floorWords,
   freshReceiving,
   isReferenceRow,
   listed,
@@ -250,7 +251,7 @@ describe('standingChange', () => {
     });
   });
 
-  it('a change of the sign-in’s person lets go of what was held as another person’s, whatever the role; person_from alone lets go of nothing', () => {
+  it('a change of the sign-in’s person lets go of a request’s work held as another person’s, whatever the role; person_from alone lets go of nothing', () => {
     const lee = { firstName: 'Lee', lastName: 'Park' };
     const holds = {
       'mrf:mr_1042': { rev: 'r1', reason: 'not_yours' as const },
@@ -258,15 +259,18 @@ describe('standingChange', () => {
       'leave:lv_1': { rev: 'r3', reason: 'supervisor_only' as const },
       'exam:ex_1': { rev: 'r4', reason: 'signed' as const },
     };
-    // What is held for any other reason stays held until the record changes or the sign-in is made a supervisor's.
-    const rest = { 'leave:lv_1': holds['leave:lv_1'], 'exam:ex_1': holds['exam:ex_1'] };
+    // The server's not_yours follows the link only for a request: its work goes once more. Every other kind goes by the
+    // account that sent it, which a new link does not change: the held shift change stays held, seen as it was. What is
+    // held for any other reason stays held until the record changes or the sign-in is made a supervisor's.
+    const rest = { 'shift:sh_ana': holds['shift:sh_ana'], 'leave:lv_1': holds['leave:lv_1'], 'exam:ex_1': holds['exam:ex_1'] };
     const on = (role: Role, who: string | null, from: string | null): StandingState => {
       const at = phone(role, { employees: [person()] });
       return { ...at, ...NO_HOURS, receiving: { ...at.receiving, name: lee, person: who, personFrom: from, held: holds } };
     };
     const answer = (role: Role, who: string | null, from: string | null): Standing => ({ role, name: lee, person: who, personFrom: from });
     for (const role of ['employee', 'supervisor'] as const) {
-      // Linked to the person, from someone else or from nobody, or unlinked: work held as another person's goes once more.
+      // Linked to the person, from someone else or from nobody, or unlinked: a request's work held as another person's goes
+      // once more; the held shift change stays held, seen.
       for (const [was, now] of [[null, 'emp_lee'], ['emp_ana', 'emp_lee'], ['emp_lee', null]] as const) {
         expect(standingChange(on(role, was, CLAIMED), answer(role, now, CLAIMED), ['emp_lee']).receiving.held).toEqual(rest);
       }
@@ -274,7 +278,7 @@ describe('standingChange', () => {
       expect(standingChange(on(role, 'emp_lee', CLAIMED), answer(role, 'emp_lee', null), ['emp_lee']).receiving.held).toEqual(holds);
       expect(standingChange(on(role, 'emp_lee', CLAIMED), answer(role, 'emp_lee', CLAIMED), ['emp_lee']).receiving.held).toEqual(holds);
     }
-    // Made crew and linked in the same answer: what was held as another person's goes, and the rest stays held, as for any crew.
+    // Made crew and linked in the same answer: a request's work held as another person's goes, and the rest stays held, as for any crew.
     expect(standingChange(on('supervisor', null, CLAIMED), answer('employee', 'emp_lee', CLAIMED), ['emp_lee']).receiving.held).toEqual(rest);
     // Made crew with the same person: everything held stays, as before.
     expect(standingChange(on('supervisor', 'emp_lee', CLAIMED), answer('employee', 'emp_lee', CLAIMED), ['emp_lee']).receiving.held).toEqual(holds);
@@ -414,6 +418,17 @@ describe('other people’s hours, when the phone may no longer read them', () =>
     expect(deletions(after)).toEqual([]);
   });
 
+  it('a deleted sign-in is forgotten: its role, its name, the person its row was for and from when', () => {
+    // Lee's sign-in, its row linked to Lee since it was claimed.
+    const linked = onLeesPhone('employee');
+    const before: StandingState = { ...linked, receiving: { ...linked.receiving, person: 'emp_lee', personFrom: CLAIMED } };
+    const after = signInGone(before, ['emp_lee']);
+    expect(after.receiving).toMatchObject({ role: 'none', name: null, person: null, personFrom: null });
+    // Nothing else the phone knows of receiving changes for it, beyond the hours that go: the read goes on where it was.
+    const { sent: _s, ...rest } = before.receiving;
+    expect(after.receiving).toMatchObject({ ...rest, role: 'none', name: null, person: null, personFrom: null });
+  });
+
   it('keeps the hours of the person signed in on the phone beside those of its sign-in’s person, an open shift in step among them', () => {
     // Someone else is signed in on Lee's phone, an account left from before one person per phone, and may be on the clock on it.
     const each = (whose: readonly string[]) => [
@@ -535,5 +550,26 @@ describe('notTakenWords', () => {
     expect(notTakenWords(change('mrf:mrf1'), 'signed', data).why).toBe('Already signed: a signed record is not changed.');
     expect(notTakenWords(change('mrf:mrf1'), 'malformed', data).why).toBe('The company’s server would not take it as it is. Tell the office.');
     expect(notTakenWords(change('mrf:mrf1'), 'off_roster', data).why).toBe('The company’s server takes nothing from a sign-in off its roster.');
+  });
+});
+
+// ---- A unit kept at the company's floor -------------------------------------------------------------
+
+describe('floorWords', () => {
+  it('says a raise the company did not take, and that this phone shows the company’s status, or this browser does', () => {
+    const notMarked = (as: string, device: string) => `Unit T-14 was not marked ${as} at the company: nothing open there backs it. ${device} shows the company’s status.`;
+    expect(floorWords('T-14', 'ready', 'out_of_service')).toBe(notMarked('red tagged', 'This phone'));
+    expect(floorWords('T-14', 'ready', 'defect', false)).toBe(notMarked('for a defect', 'This phone'));
+    expect(floorWords('T-14', 'ready', 'out_of_service', true)).toBe(notMarked('red tagged', 'This browser'));
+    expect(floorWords('T-14', 'ready', 'defect', true)).toBe(notMarked('for a defect', 'This browser'));
+    expect(floorWords('T-14', 'defect', 'out_of_service', true)).toBe(notMarked('red tagged', 'This browser'));
+  });
+
+  it('names no device for a floor a request still open keeps, and says nothing for a floor of ready with nothing to name', () => {
+    for (const web of [false, true]) {
+      expect(floorWords('T-14', 'defect', 'ready', web)).toBe('Unit T-14 stays marked for a defect: a maintenance request on it is still open with the company.');
+      expect(floorWords('T-14', 'out_of_service', undefined, web)).toBe('Unit T-14 stays red tagged: a maintenance request on it is still open with the company.');
+      expect(floorWords('T-14', 'ready', undefined, web)).toBeNull();
+    }
   });
 });

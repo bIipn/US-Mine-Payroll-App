@@ -1109,6 +1109,26 @@ it('a record new to the phone goes in its list by the time it was made', () => {
   expect(mergePage(requests, [rowOf('mrf', madeTue)], reader(ANA, true)).mrfs.map((m) => m.id)).toEqual(['mrf_mon', 'mrf_tue', 'mrf_wed']);
 });
 
+it('a record taken off here that the company still has comes back in its place, by the time it was made', () => {
+  // Bo's paid leave for Monday and Wednesday is on the phone. Tuesday's was taken off here; the company has it still.
+  const mon = paidLeave('lv_mon', BO, 16);
+  const tue = paidLeave('lv_tue', BO, 17);
+  const wed = paidLeave('lv_wed', BO, 18);
+  let before = phone({}, { role: 'employee' });
+  for (const entry of [mon, wed]) before = holding(before, 'leave', entry, entry);
+  before = { ...before, synced: { ...before.synced, 'leave:lv_tue': revOf(tue) } };
+  // A crew phone cannot take it off: it is back, between the two, and the newest is still last.
+  const back = mergePage(before, [rowOf('leave', tue)], reader(SAM));
+  expect(back.leave.map((l) => l.id)).toEqual(['lv_mon', 'lv_tue', 'lv_wed']);
+  expect(words(back)).toEqual([NOT_SENT_HERE('Bo Lark’s paid leave on Tue, Nov 17')]);
+  // On a supervisor's phone, changed at the company after the phone had it: back too, in its place.
+  const changed = { ...tue, hours: 400 };
+  const supervisors = { ...before, receiving: { ...before.receiving, role: 'supervisor' as const } };
+  const overtaken = mergePage(supervisors, [rowOf('leave', changed)], reader(ANA, true));
+  expect(overtaken.leave.map((l) => l.id)).toEqual(['lv_mon', 'lv_tue', 'lv_wed']);
+  expect(overtaken.leave[1]).toEqual(changed);
+});
+
 it('a page with no rows of the four kinds leaves the roster, fleet, sheets and settings as the same objects', () => {
   const before = phone({ employees: [person()], equipment: [unit()], areaSheets: [sheet()] });
   const pages: ReceivedRow[][] = [[], [rowOf('shift', clockedIn('sh_sam', SAM, at(20, 6)))], [row('leave', 'lv_gone', null)]];

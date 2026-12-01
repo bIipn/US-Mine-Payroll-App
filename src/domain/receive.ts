@@ -66,7 +66,8 @@ export interface Receiving {
   /**
    * The app's person that row is for (roster.employee_id), and from when its account reads that person's time
    * (roster.person_from), from the same read: null until a read gives them. Written only by standingChange, which
-   * reads everything again when either changes. Who the phone opens and whose account it holds go by the name.
+   * reads everything again when either changes, and by signInGone, which forgets them with a deleted sign-in. Who
+   * the phone opens and whose account it holds go by the name.
    */
   person: string | null;
   personFrom: string | null;
@@ -228,11 +229,11 @@ export function withNotices(notices: readonly ReceiveNotice[], fresh: readonly R
  * phone sent, when it knows it: worse than the floor, it was a raise the company did not take, since nothing open
  * there backs it; otherwise the phone lowered it, and a request still open keeps it at the floor. A floor of ready
  * holds nothing open, so it is only ever a raise not taken: with none to name there is nothing to say (null), and
- * the unit shows ready here and at the company.
+ * the unit shows ready here and at the company. In a browser (`web`) the words speak of the browser, never the phone.
  */
-export function floorWords(unit: string, floor: EquipmentStatus, sent?: EquipmentStatus): string | null {
+export function floorWords(unit: string, floor: EquipmentStatus, sent?: EquipmentStatus, web = false): string | null {
   if (sent !== undefined && RANK[sent] > RANK[floor]) {
-    return `Unit ${unit} was not marked ${sent === 'out_of_service' ? 'red tagged' : 'for a defect'} at the company: nothing open there backs it. This phone shows the company’s status.`;
+    return `Unit ${unit} was not marked ${sent === 'out_of_service' ? 'red tagged' : 'for a defect'} at the company: nothing open there backs it. ${web ? 'This browser' : 'This phone'} shows the company’s status.`;
   }
   if (floor === 'ready') return null;
   return `Unit ${unit} stays ${floor === 'out_of_service' ? 'red tagged' : 'marked for a defect'}: a maintenance request on it is still open with the company.`;
@@ -326,9 +327,11 @@ function withoutOthersHours(state: StandingState, whose: readonly string[]): Pic
  * whole, and a new link or a supervisor's Show earlier hours brings what the
  * person may now read; the phone has then not read every kind to the end
  * (wholeAt). A new supervisor's held changes go again, every one; at a change
- * of the person, whatever the role, those the company turned down as another
- * person's (not_yours) go once more. A change of personFrom alone lets go of
- * nothing held.
+ * of the person, whatever the role, work on a request the company turned down
+ * as another person's (not_yours) goes once more: the server follows the link
+ * only for a request, and goes by the account that sent it for every other
+ * kind, so those stay held. A change of personFrom alone lets go of nothing
+ * held.
  */
 export function standingChange(state: StandingState, standing: Standing | null, whose: readonly string[]): StandingState {
   const r = state.receiving;
@@ -338,7 +341,8 @@ export function standingChange(state: StandingState, standing: Standing | null, 
   }
   const { employees, shifts, denied, leave, synced } = state;
   const { role, name, person, personFrom } = standing;
-  const held = person === r.person ? r.held : Object.fromEntries(Object.entries(r.held).filter(([, h]) => h.reason !== 'not_yours'));
+  const linkHeld = (key: string, h: { reason: HeldReason }) => h.reason === 'not_yours' && key.startsWith('mrf:');
+  const held = person === r.person ? r.held : Object.fromEntries(Object.entries(r.held).filter(([key, h]) => !linkHeld(key, h)));
   const kept: Receiving = { ...r, role, name, person, personFrom, held };
   const next: Receiving =
     role === r.role && person === r.person && personFrom === r.personFrom ? kept : { ...kept, epoch: r.epoch + 1, cursor: 0, wholeAt: null };
@@ -349,13 +353,18 @@ export function standingChange(state: StandingState, standing: Standing | null, 
 /**
  * The phone's own company sign-in was deleted: who it was to the company is forgotten, as for a sign-in
  * taken off the roster, and its name with it, so nothing on the phone goes by the name of a sign-in that
- * is gone (the next account made here among it). Payroll IDs go too: no sign-in here is a supervisor's.
- * So do other people's hours that are in step with the company, as for a sign-in off the roster; `whose`
- * are who the sign-in was for and the person signed in on the phone, whichever are known.
+ * is gone (the next account made here among it), and so are the person its row was for and from when.
+ * Payroll IDs go too: no sign-in here is a supervisor's. So do other people's hours that are in step with
+ * the company, as for a sign-in off the roster; `whose` are who the sign-in was for and the person signed
+ * in on the phone, whichever are known.
  */
 export function signInGone(state: StandingState, whose: readonly string[]): StandingState {
   const left = withoutOthersHours(state, whose);
-  return { ...left, employees: withoutPayrollIds(state.employees), receiving: { ...left.receiving, role: 'none', name: null } };
+  return {
+    ...left,
+    employees: withoutPayrollIds(state.employees),
+    receiving: { ...left.receiving, role: 'none', name: null, person: null, personFrom: null },
+  };
 }
 
 // ---- What the company did not take, in words ------------------------------------------------------------
