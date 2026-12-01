@@ -14,7 +14,7 @@
 // Every one of those takes an unknown for a refusal: a row linked to nobody, a record that names nobody, a sender
 // whose account was deleted.
 //
-// Made-up people, units and areas; the companies are "Test Pit A" to "Test Pit K". The records are in the shapes
+// Made-up people, units and areas; the companies are "Test Pit A" to "Test Pit L". The records are in the shapes
 // the app writes (sampleRecord).
 
 import assert from 'node:assert/strict';
@@ -602,6 +602,45 @@ describe('read_company_records, by the person', () => {
     // Reading them is not owning them: the new sign-in changes nothing on a shift the old one sent.
     const shift = await stored(f.id, 'shift', 'sh_bo');
     await setAside(bo, f.id, change('shift', 'sh_bo', { ...shift.data, mealNote: 'worked_through' }, shift.rev), 'not_yours');
+  });
+
+  it("gives a shift about the linked person that another crew account sent only once it is closed, and one a supervisor's account sent open or closed", async () => {
+    const l = await crewOf('Test Pit L', { crew: ['emp_riley', 'emp_bo'] });
+    const boss = l.owner;
+    const { emp_riley: riley, emp_bo: bo } = l.as;
+    // Bo's earlier hours shown, so that what comes about Bo does not hang on when Bo's row was claimed.
+    assert.equal(await db.as(boss).affected('update public.roster set person_from = null where id = $1', [rowOf(l, 'emp_bo')]), 1);
+    // From long ago, and written then, so that within a window each comes for being about Bo or not at all. Riley's
+    // account sends an open shift and a turned-down punch that name Bo, the office an open shift that names Bo, and
+    // Bo's own account an open shift of Bo's.
+    const old = async (account, changes) => {
+      const sent = await taken(account, l.id, changes);
+      for (const c of Array.isArray(sent) ? sent : [sent]) await writtenAt(l.id, c.kind, c.id, OLD);
+      return sent;
+    };
+    const [open] = await old(riley, [change('shift', 'sh_riley_sent', shiftOf('sh_riley_sent', 'emp_bo', OLD, { open: true })), change('denied', 'dn_riley_sent', deniedOf('dn_riley_sent', 'emp_bo', OLD))]);
+    await old(boss, change('shift', 'sh_office_sent', shiftOf('sh_office_sent', 'emp_bo', OLD, { open: true })));
+    await old(bo, change('shift', 'sh_bo_own', shiftOf('sh_bo_own', 'emp_bo', OLD, { open: true })));
+    const keys = ['shift:sh_riley_sent', 'denied:dn_riley_sent', 'shift:sh_office_sent', 'shift:sh_bo_own'];
+
+    // Open, Riley's shift is not Bo's to hold: Bo's phone would take it for Bo's own, refuse Bo's clock-in and hold
+    // Bo's clock-out on it. The office's comes open, and so does Bo's own, as before.
+    assert.deepEqual(await gets(bo, l.id, keys, CREW_WINDOW), ['denied:dn_riley_sent', 'shift:sh_office_sent', 'shift:sh_bo_own']);
+    // Riley's account still reads what it sent, and a supervisor, with no window, all of it.
+    assert.deepEqual(await gets(riley, l.id, keys, CREW_WINDOW), ['shift:sh_riley_sent', 'denied:dn_riley_sent']);
+    const office = keysOf(await readAll(boss, l.id));
+    assert.deepEqual(keys.filter((key) => office.has(key)), keys);
+
+    // Closed, it comes.
+    const closed = await old(riley, change('shift', 'sh_riley_sent', { ...open.record, clockOut: { at: OLD + 8 * HOUR } }, open.rev));
+    assert.deepEqual(await gets(bo, l.id, keys, CREW_WINDOW), keys);
+
+    // And the office taking it off reaches Bo's phone, which holds it: a deletion holds no shift.
+    await taken(boss, l.id, change('shift', 'sh_riley_sent', null, closed.rev));
+    for (const since of [null, CREW_WINDOW]) {
+      const row = (await readAll(bo, l.id, { since })).find((r) => keyOf(r) === 'shift:sh_riley_sent');
+      assert.deepEqual({ deleted: row?.deleted, rev: row?.rev, data: row?.data }, { deleted: true, rev: DELETED, data: {} }, `since ${since}`);
+    }
   });
 
   it('a member receives the deletion of leave that named them', async () => {

@@ -21,7 +21,10 @@
 --     of that coworker's past.
 --  3. read_company_records also gives a member the leave, shifts and
 --     turned-down punches about their row's person that first reached the
---     server at or after person_from, and the deletion of one. Its window
+--     server at or after person_from, and the deletion of one; of the shifts,
+--     one another crew account sent only once it is closed (open, it is that
+--     account's to punch on, and the member's phone would take it for their
+--     own), and one a supervisor's account sent open or closed. Its window
 --     takes a record about the caller's person (employeeId; requestedBy for a
 --     request) for the caller's own, as the phone does, and so does its link
 --     from a request to the checklist or exam it was made from. A supervisor
@@ -185,6 +188,11 @@ update public.roster set person_from = claimed_at where user_id is not null;
 --    its last version before the deletion named: the highest version in
 --    record_history that is not a deletion, read through that table's primary
 --    key (company_id, kind, id, version), so only that record's own versions.
+--    Of the shifts, one that another crew account sent first (not
+--    created_by_supervisor) comes only once it has a clockOut: open, it is
+--    that account's to punch on, and the member's phone would take it for
+--    their own, turn their clock-in down and hold their clock-out on it. A
+--    deletion holds no shift, and comes as before.
 --    The rule's guard is "is not true": a rule that came out null would be a
 --    refusal, where "not" left it null.
 --  * The link from a request to the checklist or exam it was made from
@@ -281,6 +289,10 @@ begin
                                limit 1)
                              else r.data ->> 'employeeId'
                            end = my_person
+                       -- Of a shift another crew account sent first, only a closed one: an open one is the sender's to
+                       -- punch on, and the reader's phone would take it for their own. A deletion holds no shift.
+                       and (r.kind <> 'shift' or r.deleted or r.created_by_supervisor
+                            or coalesce(pg_catalog.jsonb_typeof(r.data -> 'clockOut'), 'null') <> 'null')
                      else false
                    end) is not true then false
              -- No window: every record the caller may read.
