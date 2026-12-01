@@ -44,6 +44,12 @@
 -- and push_records from 20261130000300_seven_kinds_on_top.sql, each with the
 -- changes named above it and nothing else, its security settings, search path
 -- and grants as they were, and every refusal still a 4xx.
+--
+-- The rows already there are filled with the last-supervisor guard off for the
+-- two statements that fill them, which change no role, active or account
+-- (section 3), so a company whose only supervisor can no longer sign in does
+-- not roll the migration back. It ends by telling PostgREST to reload its
+-- schema (section 6).
 
 -- ---- 1. The columns -----------------------------------------------------------------------------------------
 
@@ -148,6 +154,16 @@ grant update (employee_id, person_from) on table public.roster to authenticated;
 
 -- ---- 3. The rows there are ----------------------------------------------------------------------------------
 
+-- The two updates below change no role, no active and no account (user_id),
+-- so they cannot leave a company without a supervisor who can sign in. Yet
+-- roster_keeps_a_supervisor_on_update (latest in 20261116001700) asks that of
+-- every company whose supervisor's row a statement touches, and refuses
+-- (23514) a company whose only active supervisor's account Supabase Auth
+-- soft-deleted or banned: one such company would roll this whole migration
+-- back. So the guard is off for these two statements alone, and on again right
+-- after them, within this migration's transaction.
+alter table public.roster disable trigger roster_keeps_a_supervisor_on_update;
+
 -- The link, where the name leaves no doubt: exactly one live person of the
 -- company has the row's name, written the same, and no other row of the
 -- company has it. Every other row is left for a supervisor to link.
@@ -174,6 +190,8 @@ where one.company_id = ro.company_id
 
 -- Rows already claimed: from their claim.
 update public.roster set person_from = claimed_at where user_id is not null;
+
+alter table public.roster enable trigger roster_keeps_a_supervisor_on_update;
 
 -- ---- 4. The read, by the person as well as the account --------------------------------------------------------
 
@@ -966,3 +984,9 @@ $$;
 
 revoke all on function public.push_records(uuid, jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.push_records(uuid, jsonb) to authenticated;
+
+-- ---- 6. PostgREST ---------------------------------------------------------------------------------------------
+
+-- PostgREST serves the roster's two new columns once it reloads its schema
+-- cache. Told here, it reloads when this migration commits.
+notify pgrst, 'reload schema';

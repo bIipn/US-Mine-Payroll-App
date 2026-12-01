@@ -246,6 +246,45 @@ async function crewOf(name, { crew = ['emp_riley', 'emp_bo', 'emp_avery'], unlin
 
 const rowOf = (company, person) => company.rows[PEOPLE[person].join(' ')];
 
+/**
+ * A database as it is before this migration, as the backfill test below builds one: the stand-ins and every
+ * migration before it. `apply` applies this migration and every one after it. Close `pg` when done.
+ */
+async function beforeThisMigration() {
+  const pg = new PGlite();
+  await pg.exec(SUPABASE_STUB);
+  const files = await migrationFiles();
+  const at = files.indexOf(THIS_MIGRATION);
+  assert.ok(at > 0, `${THIS_MIGRATION} is a migration`);
+  const run = async (file) => pg.exec(await readFile(new URL(file, MIGRATIONS), 'utf8'));
+  for (const file of files.slice(0, at)) await run(file);
+  return {
+    pg,
+    apply: async () => {
+      for (const file of files.slice(at)) await run(file);
+    },
+  };
+}
+
+/** As the backfill test writes them: an account, and a row on a roster, claimed when the account is given. */
+async function accountIn(pg, who, { deleted = false, banned = false } = {}) {
+  const id = randomUUID();
+  await pg.query(
+    `insert into auth.users (id, email, email_confirmed_at, deleted_at, banned_until)
+     values ($1, $2, now(), case when $3::boolean then now() end, case when $4::boolean then now() + interval '30 days' end)`,
+    [id, `${who}@example.test`, deleted, banned],
+  );
+  return id;
+}
+async function rowIn(pg, company, [first, last], { role = 'employee', user = null } = {}) {
+  const { rows } = await pg.query(
+    `insert into public.roster (company_id, first_name, last_name, role, active, user_id, claimed_at)
+     values ($1, $2, $3, $4, true, $5, case when $5::uuid is not null then now() end) returning id`,
+    [company, first, last, role, user],
+  );
+  return rows[0].id;
+}
+
 // ---- The columns ------------------------------------------------------------------------------------------
 
 describe('the link from a roster row to its person', () => {
@@ -345,6 +384,82 @@ describe('the link from a roster row to its person', () => {
         else assert.equal(r.person_from, null, key);
         assert.deepEqual(r.person_from, r.claimed_at, key);
       }
+    } finally {
+      await pg.close();
+    }
+  });
+
+  for (const [how, gone] of [
+    ['soft-deleted', { deleted: true }],
+    ['banned', { banned: true }],
+  ]) {
+    it(`applies on a company whose only supervisor's account Supabase Auth ${how}, and changes no role, active or account`, async () => {
+      const { pg, apply } = await beforeThisMigration();
+      try {
+        // Test Pit A's only supervisor, Sam, can no longer sign in: rows the last-supervisor guard refuses any statement
+        // to touch. Test Pit B is as a company should be. Each has a crew member with an account, and a person in the
+        // app for everyone, so both of the migration's updates touch every row.
+        const a = randomUUID();
+        const b = randomUUID();
+        await pg.query("insert into public.companies (id, name, join_code, state) values ($1, 'Test Pit A', 'ABCDEFGH', 'NV'), ($2, 'Test Pit B', 'ABCDEFGJ', 'NV')", [a, b]);
+        const row = {
+          sam: await rowIn(pg, a, PEOPLE.emp_sam, { role: 'supervisor', user: await accountIn(pg, 'sam', gone) }),
+          riley: await rowIn(pg, a, PEOPLE.emp_riley, { user: await accountIn(pg, 'riley') }),
+          ana: await rowIn(pg, b, PEOPLE.emp_ana, { role: 'supervisor', user: await accountIn(pg, 'ana') }),
+          bo: await rowIn(pg, b, PEOPLE.emp_bo, { user: await accountIn(pg, 'bo') }),
+        };
+        for (const [seq, [company, person]] of [[a, 'emp_sam'], [a, 'emp_riley'], [b, 'emp_ana'], [b, 'emp_bo']].entries()) {
+          await pg.query(
+            `insert into public.records (company_id, kind, id, rev, data, seq, created_by_supervisor)
+             values ($1, 'employee', $2, $3, $4, $5, true)`,
+            [company, person, `v${seq + 1}`, JSON.stringify(personOf(person)), seq + 1],
+          );
+        }
+        const held = async () => (await pg.query('select id, company_id, role, active, user_id, claimed_at from public.roster order by id')).rows;
+        const before = await held();
+
+        await apply();
+
+        // Each row linked to its person and read from its claim, in Test Pit A as in Test Pit B.
+        const { rows } = await pg.query('select id, employee_id, person_from, claimed_at from public.roster');
+        const now = Object.fromEntries(rows.map((r) => [r.id, r]));
+        assert.deepEqual(Object.fromEntries(Object.entries(row).map(([key, id]) => [key, now[id].employee_id])), { sam: 'emp_sam', riley: 'emp_riley', ana: 'emp_ana', bo: 'emp_bo' });
+        for (const [key, id] of Object.entries(row)) {
+          assert.ok(now[id].person_from instanceof Date, key);
+          assert.deepEqual(now[id].person_from, now[id].claimed_at, key);
+        }
+        // No role, active or account changed, so no company has fewer supervisors who can sign in than it had.
+        assert.deepEqual(await held(), before);
+      } finally {
+        await pg.close();
+      }
+    });
+  }
+
+  it('leaves the last-supervisor guard on: after it, a change that leaves a company no supervisor who can sign in is refused', async () => {
+    const { pg, apply } = await beforeThisMigration();
+    try {
+      const c = randomUUID();
+      await pg.query("insert into public.companies (id, name, join_code, state) values ($1, 'Test Pit C', 'ABCDEFGH', 'NV')", [c]);
+      const avery = await rowIn(pg, c, PEOPLE.emp_avery, { role: 'supervisor', user: await accountIn(pg, 'avery') });
+      await rowIn(pg, c, PEOPLE.emp_lee, { user: await accountIn(pg, 'lee') });
+      await apply();
+      for (const write of ['set active = false', "set role = 'employee'"]) {
+        await refused(pg.query(`update public.roster ${write} where id = $1`, [avery]), CHECK_VIOLATION, /^A company must keep at least one active supervisor with an account\.$/);
+      }
+      assert.deepEqual((await pg.query('select role, active from public.roster where id = $1', [avery])).rows, [{ role: 'supervisor', active: true }]);
+    } finally {
+      await pg.close();
+    }
+  });
+
+  it('tells PostgREST to reload its schema once it is applied, so the API serves the new columns', async () => {
+    const { pg, apply } = await beforeThisMigration();
+    try {
+      const heard = [];
+      await pg.listen('pgrst', (payload) => heard.push(payload));
+      await apply();
+      assert.deepEqual(heard, ['reload schema']);
     } finally {
       await pg.close();
     }
