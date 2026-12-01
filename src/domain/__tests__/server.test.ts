@@ -321,17 +321,17 @@ describe('what push_records answered', () => {
     // Every kind comes with the read in use: each is read as the four kinds always were.
     expect(readPushAnswer(answer, many, SYNC_KINDS)).toEqual({
       // A reason the phone does not know still counts as sent, as it does for the four kinds.
-      // So does `taken` on a unit, which is no answer of the four kinds' (below).
       took: [
         { key: 'mrf:m2', rev: 'r13' },
-        { key: 'equipment:u1', rev: 'r8' },
         { key: 'denied:d2', rev: 'r14' },
       ],
+      // `taken` on a unit with the rest: with every kind received it is stale on any kind.
       stale: [
         { key: 'shift:s1', rev: 'r1' },
         { key: 'mrf:m1', rev: 'r2' },
         { key: 'exam:x1', rev: 'r3' },
         { key: 'leave:l1', rev: 'deleted' },
+        { key: 'equipment:u1', rev: 'r8' },
         { key: 'areaSheet:a1', rev: 'r9' },
       ],
       floored: [{ key: 'equipment:u2', rev: 'r12', floor: 'defect' }],
@@ -350,19 +350,37 @@ describe('what push_records answered', () => {
     const some = readPushAnswer(answer, many, [...REFERENCE_KINDS, 'shift']);
     expect(some.stale).toEqual([
       { key: 'shift:s1', rev: 'r1' },
+      { key: 'equipment:u1', rev: 'r8' },
       { key: 'areaSheet:a1', rev: 'r9' },
     ]);
     expect(some.unconfirmed.map((c) => c.key)).toEqual(['mrf:m1', 'exam:x1', 'leave:l1', 'inspection:i1', 'opLog:o1', 'denied:d1', 'denied:d2']);
 
-    // `taken` is the server's answer for a record another account sent first, which only the seven kinds are:
-    // a record of the four kinds it already holds is `copy`. So `taken` is stale for each of the seven, and for
-    // one of the four it is read as it always was, whichever read is in use: counted as sent, and not listed.
+    // `taken`, kind by kind: with every kind received it is stale for each of the eleven, the four included.
     for (const kind of SYNC_KINDS) {
       const one = [change(`${kind}:k1`, 'r1')];
       const taken = { accepted: [], ignored: [{ key: `${kind}:k1`, rev: 'r1', reason: 'taken' }] };
-      const four = (REFERENCE_KINDS as readonly string[]).includes(kind);
-      expect({ kind, ...readPushAnswer(taken, one, SYNC_KINDS) }).toEqual({ kind, ...nothing, [four ? 'took' : 'stale']: [{ key: `${kind}:k1`, rev: 'r1' }] });
-      if (four) expect({ kind, ...readPushAnswer(taken, one) }).toEqual({ kind, ...nothing, took: [{ key: `${kind}:k1`, rev: 'r1' }] });
+      expect({ kind, ...readPushAnswer(taken, one, SYNC_KINDS) }).toEqual({ kind, ...nothing, stale: [{ key: `${kind}:k1`, rev: 'r1' }] });
+    }
+
+    // The server gives one of the four kinds no such answer: a record of theirs it already holds is `copy`.
+    // A phone that receives the four kinds and no other counts it as sent and does not list it, as it always
+    // has. With any other list that holds the kind it is stale, and with one that does not, the kind's answers
+    // are read as before. The keys that are stale if refused change none of it.
+    type Kinds = readonly (typeof SYNC_KINDS)[number][];
+    for (const kind of REFERENCE_KINDS) {
+      const key = `${kind}:k1`;
+      const one = [change(key, 'r1')];
+      const taken = { accepted: [], ignored: [{ key, rev: 'r1', reason: 'taken' }] };
+      const theFour: (Kinds | undefined)[] = [undefined, REFERENCE_KINDS, [...REFERENCE_KINDS].reverse()];
+      const withTheKind: Kinds[] = [SYNC_KINDS, [...REFERENCE_KINDS, 'shift'], [kind], [kind, 'mrf']];
+      const withoutIt: Kinds[] = [[], ['shift'], ['shift', 'exam', 'mrf']];
+      for (const named of [undefined, new Set([key])]) {
+        for (const received of theFour) expect({ received, ...readPushAnswer(taken, one, received, named) }).toEqual({ received, ...nothing, took: [{ key, rev: 'r1' }] });
+        for (const received of withTheKind) expect({ received, ...readPushAnswer(taken, one, received, named) }).toEqual({ received, ...nothing, stale: [{ key, rev: 'r1' }] });
+        for (const received of withoutIt) {
+          expect({ received, ...readPushAnswer(taken, one, received, named) }).toEqual({ received, ...nothing, took: [{ key, rev: 'r1' }], unconfirmed: [{ key, rev: 'r1' }] });
+        }
+      }
     }
   });
 

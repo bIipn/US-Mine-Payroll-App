@@ -230,8 +230,10 @@ const isKind = (kind: unknown): kind is SyncKind => typeof kind === 'string' && 
  *
  * `taken` is the server's answer for a record another account sent first,
  * which only the seven kinds are (a record of the four kinds it already holds
- * is `copy`). So it is stale only for one of the seven; for one of the four it
- * is read as it always was, and with the default every kind's answers are.
+ * is `copy`). A phone that receives the four kinds and no other counts it as
+ * sent on one of the four, as it always has, so with the default every kind's
+ * answers are read as they always were. With any other list of kinds, it is
+ * stale on a received kind, as `superseded`, `copy` and `deleted` are.
  */
 export function readPushAnswer(raw: unknown, batch: readonly Change[], received: readonly SyncKind[] = REFERENCE_KINDS, staleIfRefused?: ReadonlySet<string>): PushAnswer {
   const answer = Array.isArray(raw) ? raw[0] : raw;
@@ -242,6 +244,8 @@ export function readPushAnswer(raw: unknown, batch: readonly Change[], received:
   const seen = new Set<string>();
   const comes = (kind: string) => (received as readonly string[]).includes(kind);
   const ofTheFour = (kind: string) => (REFERENCE_KINDS as readonly string[]).includes(kind);
+  // The four kinds and no other: what a phone received before it could receive the seven.
+  const onlyTheFour = received.every(ofTheFour) && REFERENCE_KINDS.every(comes);
   const read = (entry: unknown, taken: boolean) => {
     if (!entry || typeof entry !== 'object') return;
     const { key, rev, reason, floor } = entry as { key?: unknown; rev?: unknown; reason?: unknown; floor?: unknown };
@@ -253,7 +257,7 @@ export function readPushAnswer(raw: unknown, batch: readonly Change[], received:
       if (STATUS_WORDS.includes(floor)) out.floored.push({ key, rev, floor: floor as PushAnswer['floored'][number]['floor'] });
       else out.held.push({ key, rev, reason: 'malformed' });
     } else if (reason === 'not_yours' && staleIfRefused?.has(key)) out.stale.push({ key, rev });
-    else if (comes(kind) && (reason === 'superseded' || reason === 'copy' || reason === 'deleted' || (reason === 'taken' && !ofTheFour(kind)))) out.stale.push({ key, rev });
+    else if (comes(kind) && (reason === 'superseded' || reason === 'copy' || reason === 'deleted' || (reason === 'taken' && !onlyTheFour))) out.stale.push({ key, rev });
     else if (reason === 'supervisor_only' || reason === 'not_yours' || reason === 'signed') out.held.push({ key, rev, reason });
     else if (comes(kind) && (reason === 'malformed' || reason === 'private' || reason === 'too_large')) out.held.push({ key, rev, reason: reason as HeldReason });
     else {
