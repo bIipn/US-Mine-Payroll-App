@@ -1,4 +1,4 @@
-import { fmtMoney, fmtRate, initials, listName, peopleCount, shortName } from '../format';
+import { fmtFoundDay, fmtMoney, fmtRate, fmtRelativeDay, initials, listName, peopleCount, shortName } from '../format';
 
 describe('names written short', () => {
   // A roster can put a nickname in quotes first, the way a sign-in sheet does.
@@ -49,5 +49,23 @@ describe('fmtMoney', () => {
     [99950, '$999.50'],
   ])('writes %d cents as %s', (cents, text) => {
     expect(fmtMoney(cents)).toBe(text);
+  });
+});
+
+describe('fmtFoundDay', () => {
+  it('fmtFoundDay says today and yesterday in lower case and keeps a date’s capitals', () => {
+    // Half past two on Tuesday, December 1, 2026, on the phone's own clock.
+    const now = new Date(2026, 11, 1, 14, 30).getTime();
+    const thisMorning = new Date(2026, 11, 1, 6, 5).getTime();
+    const lastNight = new Date(2026, 10, 30, 23, 59).getTime();
+    const threeDaysBack = new Date(2026, 10, 28, 9, 0).getTime();
+
+    // For the middle of a sentence: "Found today.", "Found yesterday.", "Found Sat, Nov 28."
+    expect(fmtFoundDay(thisMorning, now)).toBe('today');
+    expect(fmtFoundDay(lastNight, now)).toBe('yesterday');
+    expect(fmtFoundDay(threeDaysBack, now)).toBe('Sat, Nov 28');
+    // A heading keeps its capital, and the date is the one a heading writes.
+    expect(fmtRelativeDay(thisMorning, now)).toBe('Today');
+    expect(fmtRelativeDay(threeDaysBack, now)).toBe('Sat, Nov 28');
   });
 });

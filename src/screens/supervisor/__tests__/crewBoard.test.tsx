@@ -2,7 +2,8 @@
 // phone in the company made. A danger from any work area comes first, whoever found it: ahead of the red-tag
 // requests, the lunch alerts and the missing clock-outs. The other open conditions come after those, and
 // then the Bad Orders on equipment checklists that are not corrected yet, a hazard first: five of them,
-// and a row that lists the rest in place, each with its checklist a tap away. A boundary that is not set is
+// and a row that lists the rest in place, each with its checklist a tap away, until the board loses focus
+// and the list is five again. A day that is not today or yesterday keeps its capitals. A boundary that is not set is
 // one of the time clock's rows, so it comes with them. A company that keeps no time has no lunch alerts and
 // no missing clock-outs, and nothing about safety is hidden by that. The request queue marks a request
 // number that two phones gave out. Everyone and everything here is made up.
@@ -13,10 +14,12 @@ jest.mock('../../../components/icons', () => new Proxy({}, { get: (_t, name) => 
 jest.mock('../../../services/haptics', () => ({ haptic: new Proxy({}, { get: () => () => undefined }) }));
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 const mockNavigate = jest.fn();
+/** Whether the Crew tab is the one in front. A tab stays mounted behind another, so a test turns this off and shows the board again. */
+let mockFocused = true;
 jest.mock('@react-navigation/native', () => ({
   ...jest.requireActual('@react-navigation/native'),
   useNavigation: () => ({ navigate: mockNavigate }),
-  useIsFocused: () => true,
+  useIsFocused: () => mockFocused,
 }));
 
 // A store build: it connects, holds nobody made up and names nobody. Set before anything below is required.
@@ -131,6 +134,8 @@ interface Held {
   timeClock?: false;
   /** No clock-in boundary has been set yet. */
   noSite?: true;
+  /** The company's state, where it is not California. */
+  state?: string;
 }
 /** Sam's phone, connected to Test Pit A, Sam signed in, holding these records from the company's phones. */
 function samsPhone(held: Held) {
@@ -150,7 +155,7 @@ function samsPhone(held: Held) {
     settings: {
       ...settings,
       // California sets a time a lunch must start by, so there is a lunch to be due.
-      company: { name: 'Test Pit A', state: 'CA', pay: null, ...(held.timeClock === false ? { timeClock: false as const } : null) },
+      company: { name: 'Test Pit A', state: held.state ?? 'CA', pay: null, ...(held.timeClock === false ? { timeClock: false as const } : null) },
       site: held.noSite ? null : SAMPLE_SITE,
     },
     connectedCompany: { id: 'c-test-a', name: 'Test Pit A', role: 'supervisor', userId: 'u-sam', email: 'sam@example.test' },
@@ -184,6 +189,7 @@ afterEach(async () => {
   root = null;
   if (r) await act(async () => r.unmount());
   mockNavigate.mockClear();
+  mockFocused = true;
   clock?.mockRestore();
 });
 
@@ -357,6 +363,141 @@ it('lists every other open Bad Order from “And {n} more”, however old it is 
     await act(async () => pressOf(row)());
     expect(mockNavigate).toHaveBeenLastCalledWith('InspectionDetail', { inspectionId });
   }
+});
+
+it('a Bad Order found three days ago reads “Found Fri, Nov 27.”', async () => {
+  // Three days before the Monday the board is open on is a Friday. Avery's tire has a note. The beacon on
+  // Lee's checklist has none, which the row allows for: it then says only when.
+  samsPhone({
+    exams: [
+      exam(BAGGING, 'exam-riley', 'emp-riley', NOW - 3 * DAY, {
+        conditions: { electrical: { answer: 'bo', note: 'Panel door will not close', danger: true }, lighting: { answer: 'bo', note: 'Lamp out over the dock' } },
+      }),
+    ],
+    inspections: [
+      checklist('in-avery', 'emp-avery', T14, NOW - 3 * DAY, [badOrder('tires', 'Sidewall cut to the cord', true)], { result: 'bad_order' }),
+      checklist('in-lee', 'emp-lee', L5, NOW - 3 * DAY - HOUR, [{ itemId: 'warning_lights', answer: 'bo' }]),
+    ],
+  });
+  const shown = await show(React.createElement(CrewScreen));
+  expect(ids(needs(shown))).toEqual(['danger-cond:electrical', 'condition-cond:lighting', 'bad-order-in-avery:tires', 'bad-order-in-lee:warning_lights']);
+
+  // The day and the month keep their capitals on every row that says when, a danger and a condition among them.
+  const [danger, condition, tire, beacon] = needs(shown);
+  expect(words(danger)).toContain('Panel door will not close. Found Fri, Nov 27.');
+  expect(words(condition)).toContain('Lamp out over the dock. Found Fri, Nov 27.');
+  expect(words(tire)).toContain('Sidewall cut to the cord. Found Fri, Nov 27.');
+  expect(words(beacon)).toContain('Bad Order: Warning lights Found Fri, Nov 27.');
+  expect(words(shown.container)).not.toContain('fri, nov 27');
+});
+
+it('six dangers and seven other conditions: every danger first, five conditions, then “And 2 more open in the work areas.”', async () => {
+  const danger = (note: string): ConditionMark => ({ answer: 'bo', note, danger: true });
+  const open = (note: string): ConditionMark => ({ answer: 'bo', note });
+  samsPhone({
+    exams: [
+      // Bo's exam of the crusher this morning: three dangers and four other conditions.
+      exam(CRUSHER, 'exam-bo', 'emp-bo', NOW - 6 * HOUR, {
+        conditions: {
+          ground: danger('Washout at the feeder'),
+          berms: danger('Berm gone at the ramp'),
+          walkways: danger('Grating missing on the catwalk'),
+          handrails: open('Top rail loose at the stairs'),
+          ladders: open('Bottom rung bent'),
+          pulleys: open('Tail pulley guard rattles'),
+          belt_components: open('Idler seized'),
+        },
+      }),
+      // Ana's exam of the bagging plant an hour ago: three more dangers and three more conditions.
+      exam(BAGGING, 'exam-ana', 'emp-ana', NOW - HOUR, {
+        conditions: {
+          estops: danger('Pull cord does not stop the belt'),
+          lockout: danger('No locks at the station'),
+          electrical: danger('Panel door will not close'),
+          first_aid: open('Kit is out of gauze'),
+          lighting: open('Lamp out over the dock'),
+          chemicals: open('Drum with no label'),
+        },
+      }),
+    ],
+  });
+  const shown = await show(React.createElement(CrewScreen));
+
+  // All six dangers, the newest first, whatever their number. Then five of the seven others, the newest first.
+  expect(ids(needs(shown))).toEqual([
+    'danger-cond:estops',
+    'danger-cond:lockout',
+    'danger-cond:electrical',
+    'danger-cond:ground',
+    'danger-cond:berms',
+    'danger-cond:walkways',
+    'condition-cond:first_aid',
+    'condition-cond:lighting',
+    'condition-cond:chemicals',
+    'condition-cond:handrails',
+    'condition-cond:ladders',
+  ]);
+  for (const row of needs(shown).slice(0, 6)) expect(words(row)).toContain('Danger');
+  for (const row of needs(shown).slice(6)) expect(words(row)).not.toContain('Danger');
+  // The two not listed are counted, in words of their own after the fifth.
+  const said = words(shown.container);
+  expect(said).toContain('And 2 more open in the work areas.');
+  expect(said.indexOf('And 2 more open in the work areas.')).toBeGreaterThan(said.indexOf('Bottom rung bent'));
+  expect(said).not.toContain('Tail pulley guard rattles');
+  expect(said).not.toContain('Idler seized');
+});
+
+it('the rest of the Bad Orders fold back to five when the board loses focus', async () => {
+  const lines = ['lights', 'gauges', 'warning_lights', 'wheel_chocks', 'engine_oil', 'transmission_oil', 'radiator_fluid'];
+  samsPhone({ inspections: [checklist('in-riley', 'emp-riley', T14, NOW - HOUR, lines.map((id) => badOrder(id, 'Needs a look')))] });
+  const shown = await show(React.createElement(CrewScreen));
+  const five = lines.slice(0, 5).map((id) => `bad-order-in-riley:${id}`);
+  expect(ids(needs(shown))).toEqual([...five, 'bad-orders-more']);
+  expect(words(needs(shown)[5])).toContain('And 2 more');
+
+  // A tap lists the rest in place.
+  await act(async () => pressOf(needs(shown)[5])());
+  expect(ids(needs(shown))).toEqual(lines.map((id) => `bad-order-in-riley:${id}`));
+
+  // The supervisor goes to another tab, where the board stays mounted behind it, and comes back.
+  mockFocused = false;
+  await act(async () => shown.render(React.createElement(CrewScreen)));
+  mockFocused = true;
+  await act(async () => shown.render(React.createElement(CrewScreen)));
+  expect(ids(needs(shown))).toEqual([...five, 'bad-orders-more']);
+  expect(words(needs(shown)[5])).toContain('And 2 more');
+
+  // And a tap lists them again.
+  await act(async () => pressOf(needs(shown)[5])());
+  expect(ids(needs(shown))).toEqual(lines.map((id) => `bad-order-in-riley:${id}`));
+});
+
+it('with nothing waiting, the panel says Bad Orders show up here', async () => {
+  // A company that keeps time, in a state that sets a time a lunch must start by.
+  samsPhone({});
+  const withTime = await show(React.createElement(CrewScreen));
+  expect(needs(withTime)).toEqual([]);
+  expect(words(withTime.container)).toContain(
+    'Nothing is waiting on you. Lunch deadlines, missing clock-outs, red-tagged units, open work-area conditions and Bad Orders on equipment checklists show up here.',
+  );
+  await act(async () => withTime.unmount());
+
+  // One that keeps time in a state that sets no such time, as Alaska sets none.
+  samsPhone({ state: 'AK' });
+  const noDeadline = await show(React.createElement(CrewScreen));
+  expect(words(noDeadline.container)).toContain(
+    'Nothing is waiting on you. Missing clock-outs, red-tagged units, open work-area conditions and Bad Orders on equipment checklists show up here.',
+  );
+  await act(async () => noDeadline.unmount());
+
+  // A company that uses the app for the safety forms alone.
+  samsPhone({ timeClock: false });
+  const safetyOnly = await show(React.createElement(CrewScreen));
+  expect(needs(safetyOnly)).toEqual([]);
+  const said = words(safetyOnly.container);
+  expect(said).toContain('Nothing is waiting on you. Red-tagged units, open work-area conditions and Bad Orders on equipment checklists show up here.');
+  expect(said).not.toContain('clock-outs');
+  expect(said).not.toContain('Lunch deadlines');
 });
 
 it('says nothing is waiting only when no Bad Order is open either, and adds no row for five or fewer', async () => {

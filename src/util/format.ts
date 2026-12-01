@@ -71,6 +71,17 @@ export function fmtRelativeDay(ms: number, now: number): string {
   return fmtDate(ms);
 }
 
+/**
+ * today / yesterday / Fri, Nov 13: the day something was found, for the middle of a sentence
+ * ("Found today.", "Found Fri, Nov 13."). Only the two words are written small; a date keeps its capitals.
+ */
+export function fmtFoundDay(ms: number, now: number): string {
+  const day = fmtRelativeDay(ms, now);
+  if (day === 'Today') return 'today';
+  if (day === 'Yesterday') return 'yesterday';
+  return day;
+}
+
 /** 2026-11-13 in local time. */
 export function ymd(ms: number): string {
   const d = new Date(ms);

@@ -1,6 +1,6 @@
-import { useNavigation } from '@react-navigation/native';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
 import { CalendarClock, ClipboardCheck, Factory, FileSpreadsheet, ListChecks, MapPin, Siren, Truck, Users, UserCheck, Wrench } from '../../components/icons';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { Avatar, Divider, Panel, Row, Stat, Tag, TopBar, Txt, UnitPlate } from '../../components/ui';
@@ -9,7 +9,7 @@ import { keepsTime } from '../../domain/company';
 import { openBadOrders } from '../../domain/openItems';
 import { employeeName, useRules, useStore } from '../../store/useStore';
 import { color, radius, space } from '../../theme/theme';
-import { fmtDate, fmtDateLong, fmtRelativeDay, fmtTime, fullName, initials, peopleCount, startOfDay } from '../../util/format';
+import { fmtDate, fmtDateLong, fmtFoundDay, fmtTime, fullName, initials, peopleCount, startOfDay } from '../../util/format';
 import { useNow } from '../../util/hooks';
 import { crewNow, missingClockOuts } from './crewStatus';
 
@@ -50,8 +50,13 @@ export function CrewScreen() {
   const dangers = conditions.filter((f) => f.danger);
   const others = conditions.filter((f) => !f.danger);
   const badOrders = useMemo(() => openBadOrders({ inspections, equipment, mrfs }), [inspections, equipment, mrfs]);
-  // Five of them, until the supervisor asks for the rest. Once asked for, they stay listed while the board is open.
+  // Five of them, until the supervisor asks for the rest. Once asked for, they stay listed while the board is in
+  // front: a tab stays mounted behind another, so the list goes back to five when the Crew tab loses focus.
   const [everyBadOrder, setEveryBadOrder] = useState(false);
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (!focused) setEveryBadOrder(false);
+  }, [focused]);
   const listedBadOrders = everyBadOrder ? badOrders : badOrders.slice(0, SHOWN);
   const madeToday = new Set(exams.filter((x) => x.submittedAt >= startOfDay(now)).map((x) => x.sheetId));
   const areas = sheets.filter((s) => s.active);
@@ -59,7 +64,7 @@ export function CrewScreen() {
   const examinedToday = areas.filter((s) => madeToday.has(s.id)).length;
   const unset = time && noSite;
   const nothing = !unset && alerts.length === 0 && missing.length === 0 && safetyMrfs.length === 0 && conditions.length === 0 && badOrders.length === 0;
-  const found = (at: number) => fmtRelativeDay(at, now).toLowerCase();
+  const found = (at: number) => fmtFoundDay(at, now);
 
   // Needs you now, top to bottom: the open dangers; the red-tag requests; the time clock's rows, for a company
   // that keeps time (the boundary, the lunch alerts, the missing clock-outs); the other open conditions; then
@@ -209,8 +214,8 @@ export function CrewScreen() {
             <View style={{ padding: space.lg }}>
               <Txt v="body" c={color.silica}>
                 {time
-                  ? `Nothing is waiting on you. ${hasDeadline ? 'Lunch deadlines, missing' : 'Missing'} clock-outs, red-tagged units and open work-area conditions show up here.`
-                  : 'Nothing is waiting on you. Red-tagged units and open work-area conditions show up here.'}
+                  ? `Nothing is waiting on you. ${hasDeadline ? 'Lunch deadlines, missing' : 'Missing'} clock-outs, red-tagged units, open work-area conditions and Bad Orders on equipment checklists show up here.`
+                  : 'Nothing is waiting on you. Red-tagged units, open work-area conditions and Bad Orders on equipment checklists show up here.'}
               </Txt>
             </View>
           ) : null}

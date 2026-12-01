@@ -9,7 +9,7 @@ import { foundLine, openFindings, shiftLabel } from '../../domain/areaExam';
 import type { AreaExam } from '../../domain/types';
 import { employeeName, useMe, useStore, useSupervisorHere } from '../../store/useStore';
 import { color, radius, space } from '../../theme/theme';
-import { fmtRelativeDay, fmtTime, shortName, startOfDay } from '../../util/format';
+import { fmtFoundDay, fmtTime, shortName, startOfDay } from '../../util/format';
 
 /** The work areas, each with today's latest pre shift exam, the shift it was for, and the conditions still open in it. */
 export function AreaList({ now }: { now: number }) {
@@ -139,7 +139,7 @@ export function AreaList({ now }: { now: number }) {
                     key={`${f.examId}-${f.key}`}
                     testID={`open-${f.key}`}
                     title={f.label}
-                    sub={foundLine(f.note ?? f.where, fmtRelativeDay(f.foundAt, now).toLowerCase())}
+                    sub={foundLine(f.note ?? f.where, fmtFoundDay(f.foundAt, now))}
                     below={f.danger ? <Tag label="Danger" tone="bo" solid icon={Siren} /> : f.mrfId ? <Tag label="With maintenance" tone="bo" /> : undefined}
                     chevron
                     onPress={() => go(() => navigation.navigate('AreaExamDetail', { examId: f.examId }))}
