@@ -315,6 +315,22 @@ export function sortedChanges(data: SyncData, synced: Synced, holdBack: Readonly
   return sorted;
 }
 
+/**
+ * Of `afterRequests`, what waits for a request change in `unread`: the changes to the exam or the checklist that
+ * request was sent on (`examId`, `inspectionId`), such as the date fixed its completion wrote. Sent ahead of the
+ * request, the company would turn them down for want of it and hold them for good, so they wait until its row reads
+ * and it has gone. They stay in `afterRequests` meanwhile, counted as waiting.
+ */
+export function behindUnread(sorted: Pick<SortedChanges, 'afterRequests' | 'unread'>): Change[] {
+  const sentOn = new Set<string>();
+  for (const c of sorted.unread) {
+    const request = c.kind === 'mrf' ? (c.record as Partial<Mrf> | null) : null;
+    if (request?.examId) sentOn.add(`exam:${request.examId}`);
+    if (request?.inspectionId) sentOn.add(`inspection:${request.inspectionId}`);
+  }
+  return sorted.afterRequests.filter((c) => sentOn.has(c.key));
+}
+
 /** A company payroll can go by: the server would refuse settings with a blank one, and a phone must never send one. */
 function wholeCompany(company: Settings['company'] | undefined): boolean {
   try {

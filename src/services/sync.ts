@@ -7,6 +7,7 @@ import { signInPerson } from '../domain/access';
 import { checkCompany } from '../domain/company';
 import { RECEIVE_READS } from '../domain/receive';
 import {
+  behindUnread,
   callWithin,
   missingRead,
   REFERENCE_KINDS,
@@ -77,7 +78,8 @@ import { syncReminders } from './reminders';
  * reads them all, else the four, when a refusal of the seven counts as sent, as
  * it always has, and its key is noted as no proof. A change whose row of the
  * company's this version could not read waits, counted as waiting, until the
- * row reads. A transport that cannot read (a test's, an older one) only sends.
+ * row reads; so does a change behind a request change that waits so. A
+ * transport that cannot read (a test's, an older one) only sends.
  */
 
 export type { SyncStatus };
@@ -264,9 +266,14 @@ async function round(): Promise<void> {
   if (!useSyncStatus.getState().online) return;
   /** Of these, what the server has not turned down at the version they are now. */
   const ready = (changes: readonly Change[]) => changes.filter((c) => stuck.get(c.key) !== c.rev);
+  /** What goes behind the request changes now: all of it but what waits for a request whose row this version could not read. */
+  const goesBehind = (sorted: SortedChanges) => {
+    const waits = new Set(behindUnread(sorted));
+    return ready(sorted.afterRequests.filter((c) => !waits.has(c)));
+  };
   const sorted = sortedNow();
   const first = ready(sorted.now);
-  if (!receives && !first.length && !ready(sorted.afterRequests).length) return;
+  if (!receives && !first.length && !goesBehind(sorted).length) return;
   const abort = typeof AbortController === 'function' ? new AbortController() : null;
   inFlight = abort;
   // Only while the phone still sends to the same company through the same link: after a
@@ -320,12 +327,13 @@ async function round(): Promise<void> {
    * One pass of sending: these, then, once their answers are in, the changes to other people's exams and checklists
    * that a request backs (afterRequests), worked out again from the store as it is then. When a request change of the
    * round came back stale, those go with their keys stale if refused: turned down because the request is not on the
-   * server yet, they are read and sent again, at most twice in a round, rather than held.
+   * server yet, they are read and sent again, at most twice in a round, rather than held. One whose request waits for
+   * a row this version could not read stays on the phone until that request has gone (behindUnread).
    */
   const sendPass = async (changes: readonly Change[]): Promise<SendResult & { stale: boolean }> => {
     const before = changes.length ? await send(changes) : { sent: 0, failed: false, trouble: null, problem: null, stuck: [], stopped: false, stale: false };
     if (before.stopped || before.failed || !current()) return before;
-    const behind = ready(sortedNow().afterRequests);
+    const behind = goesBehind(sortedNow());
     if (!behind.length) return before;
     const after = await send(behind, requestStale ? new Set(behind.map((c) => c.key)) : undefined);
     return { ...after, sent: before.sent + after.sent, stuck: [...before.stuck, ...after.stuck], stale: before.stale || after.stale };

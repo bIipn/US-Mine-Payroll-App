@@ -3,6 +3,7 @@ import { SAMPLE_COMPANY } from '../company';
 import { SAMPLE_SITE } from '../site';
 import {
   BATCH,
+  behindUnread,
   changesToSend,
   DELETED,
   fitsServer,
@@ -541,6 +542,34 @@ describe('what a connected phone sends', () => {
     const holding = sortedChanges(done, inStep, none, { ...lee, held: { [`exam:${exam.id}`]: { rev: revOf(fixed) } } });
     expect(keys(holding.afterRequests)).toEqual([`inspection:${checklist.id}`]);
     expect(keys(holding.notTaken)).toEqual([`exam:${exam.id}`]);
+  });
+
+  it('keeps back what a request change waiting for its row would back', () => {
+    /** A change to a record the company has, as sortedChanges hands it over. */
+    const change = (kind: Change['kind'], record: { id: string; [field: string]: unknown }): Change => ({
+      key: `${kind}:${record.id}`,
+      kind,
+      id: record.id,
+      rev: revOf(record),
+      base: 'was',
+      record,
+    });
+    // Lee Park completed two requests, one sent on a line of Bo Lark's exam and one on Bo's checklist, and each wrote on
+    // the record it was sent on: a date fixed, a request pointer. Another exam of Bo's changed too.
+    const onExam = change('mrf', { id: 'mrf-1', examId: 'ex-1', status: 'completed' });
+    const onChecklist = change('mrf', { id: 'mrf-2', inspectionId: 'in-1', status: 'completed' });
+    const fix = change('exam', { id: 'ex-1', employeeId: 'emp-bo' });
+    const pointer = change('inspection', { id: 'in-1', employeeId: 'emp-bo', mrfId: 'mrf-2' });
+    const elsewhere = change('exam', { id: 'ex-2', employeeId: 'emp-bo' });
+    const afterRequests = [pointer, fix, elsewhere];
+    // A request whose row at the company this version could not read: what it backs waits for it.
+    expect(behindUnread({ afterRequests, unread: [onExam] })).toEqual([fix]);
+    expect(behindUnread({ afterRequests, unread: [onChecklist] })).toEqual([pointer]);
+    expect(behindUnread({ afterRequests, unread: [onExam, onChecklist] })).toEqual([pointer, fix]);
+    // Nothing waits once the request's row reads, behind a request taken off the phone, or behind a record of another kind.
+    expect(behindUnread({ afterRequests, unread: [] })).toEqual([]);
+    expect(behindUnread({ afterRequests, unread: [{ ...onExam, rev: DELETED, record: null }] })).toEqual([]);
+    expect(behindUnread({ afterRequests, unread: [change('exam', { id: 'ex-3', employeeId: 'emp-bo' })] })).toEqual([]);
   });
 
   it('holds a change the server would not take at that version, and sends the record again once it changes', () => {

@@ -26,8 +26,9 @@ jest.mock('../../util/hash', () => {
 
 /**
  * Values a newer build writes that this version of the app does not have: a checklist held for parts, a meal note
- * for an on-duty meal, and a step in a request's history, parts ordered. A row with one is passed over until the test
- * updates the app (`mockUpdated.now`); the app then reads them as values it has, and keeps the row as it came.
+ * for an on-duty meal, a step in a request's history, parts ordered, and a request's urgent priority. A row with one
+ * is passed over until the test updates the app (`mockUpdated.now`); the app then reads them as values it has, and
+ * keeps the row as it came.
  */
 const mockUpdated = { now: false };
 jest.mock('../../domain/recordShape', () => {
@@ -36,8 +37,9 @@ jest.mock('../../domain/recordShape', () => {
     if (kind === 'inspection' && d.result === 'held_for_parts') return { ...d, result: 'defect' };
     if (kind === 'shift' && d.mealNote === 'on_duty_meal') return { ...d, mealNote: 'worked_through' };
     if (kind === 'mrf' && Array.isArray(d.history)) {
-      return { ...d, history: d.history.map((step: { status?: unknown }) => (step?.status === 'parts_ordered' ? { ...step, status: 'in_progress' } : step)) };
+      d = { ...d, history: d.history.map((step: { status?: unknown }) => (step?.status === 'parts_ordered' ? { ...step, status: 'in_progress' } : step)) };
     }
+    if (kind === 'mrf' && d.priority === 'urgent') return { ...d, priority: 'high' };
     return d;
   };
   return {
@@ -1421,6 +1423,55 @@ describe('sending, in an order the server can take', () => {
     expect(server.calls.filter((call) => !call.startsWith('pull'))).toEqual(['push mrf', 'push exam', 'standing']);
     expect(g().receiving?.held).toEqual({ 'exam:ex-bo': { rev: app.domain.revOf(g().exams.find((x) => x.id === 'ex-bo')), reason: 'not_yours' } });
     expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 0, notTaken: 1 });
+    stop();
+  });
+
+  it('sends a date fixed on someone else’s exam only after the completion that backs it, when the request’s row could not be read until the app was updated', async () => {
+    // The server takes a change to Bo's exam from Lee's sign-in only when a completed request on its line backs it.
+    const { app, useStore, stop, server, sent, request } = await leesRequest((server) => {
+      const backed = () => server.rows.some((r) => r.kind === 'mrf' && (r.data as Mrf | null)?.examId === 'ex-bo' && (r.data as Mrf).status === 'completed');
+      return (change) => (change.kind === 'exam' && !backed() ? 'not_yours' : null);
+    });
+    const g = useStore.getState;
+
+    // A newer build at the company gives the request a priority this version does not have: the phone passes its row over.
+    const urgent = { ...request, priority: 'urgent' };
+    server.hold('mrf', urgent);
+    await app.sync.syncNow();
+    await run();
+    expect(g().receiving?.unreadable).toEqual(['mrf:mrf-2']);
+
+    // Lee completes the request as this phone has it: the completion, and the date fixed on Bo's line.
+    expect(g().completeMrf('mrf-2', { remarks: 'Rail welded back on' })).toEqual({ ok: true });
+    sent.asked.length = 0;
+    sent.took.length = 0;
+    await app.sync.syncNow();
+    await run();
+    // The completion waits for its row, and the date fixed waits for the completion: neither goes, nothing is held,
+    // and both are counted as waiting.
+    expect(sent.asked).toEqual([]);
+    expect(g().receiving?.held).toEqual({});
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 2, notTaken: 0 });
+    expect(keysOf(app.sync.waitingChanges()).sort()).toEqual(['exam:ex-bo', 'mrf:mrf-2']);
+
+    // The app is updated, and its start reads the passed-over row again. The completion goes on top of the company's
+    // version, then the date fixed it backs.
+    mockUpdated.now = true;
+    g().readUnreadableAgain();
+    await app.sync.syncNow();
+    await run();
+    expect(sent.asked.map((a) => [a.keys, a.staleIfRefused])).toEqual([
+      [['mrf:mrf-2'], undefined],
+      [['exam:ex-bo'], undefined],
+    ]);
+    expect(sent.took).toEqual(['mrf:mrf-2', 'exam:ex-bo']);
+    // In step: nothing passed over, nothing held, nothing waiting.
+    expect(g().receiving?.unreadable).toEqual([]);
+    expect(g().receiving?.held).toEqual({});
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 0, notTaken: 0 });
+    // The company holds the completion on the newer build's version, and the date fixed it backs.
+    expect(server.rows.find((r) => r.kind === 'mrf')?.data).toMatchObject({ priority: 'urgent', status: 'completed', completedBy: 'emp-lee', remarks: 'Rail welded back on' });
+    expect((server.rows.find((r) => r.kind === 'exam')?.data as AreaExam).rows[0].fixed).toMatchObject({ by: 'emp-lee', note: 'Rail welded back on' });
     stop();
   });
 
