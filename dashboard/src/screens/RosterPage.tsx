@@ -21,6 +21,7 @@ import {
   rosterSignIns,
   rotateJoinCode,
   showEarlierHours,
+  unlinkRosterRow,
   updateRosterRow,
 } from '../lib/api';
 import { useCompany } from '../lib/company';
@@ -41,6 +42,7 @@ import {
   inAppWords,
   keptIds,
   letInOnNewRow,
+  linkedLine,
   linkLabel,
   linkNewRows,
   linkOffer,
@@ -56,6 +58,7 @@ import {
   roleMismatch,
   ROSTER_LEDE,
   ROSTER_LEDE_SAFETY_ONLY,
+  rowLink,
   rowPerson,
   savePayrollId,
   SHOW_EARLIER,
@@ -63,6 +66,10 @@ import {
   takeOff,
   takeOffApp,
   takenOffQuestion,
+  unlink,
+  UNLINK,
+  UNLINK_ANSWERS,
+  unlinkQuestion,
   type AddPlan,
   type Answer,
   type Answered,
@@ -300,6 +307,7 @@ function useAppRoster() {
     updateRow: (id, patch) => updateRosterRow(id, patch),
     deleteRow: (id) => deleteRosterRow(id),
     linkRow: (id, personId) => linkRosterRow(id, personId),
+    unlinkRow: (id, employeeId) => unlinkRosterRow(id, employeeId),
     clearFrom: (id, userId, employeeId) => showEarlierHours(id, userId, employeeId),
   };
   const people = appPeople(employees, placeholders);
@@ -328,17 +336,6 @@ function idsOf(companyId: string): Ids {
   return ids;
 }
 
-/**
- * The rows whose link to their person a change on this page could not write (`Told.linkLeft`), kept for each
- * company while the page is open: Link to shows beside them though nobody has joined on them yet.
- */
-const LINKS_LEFT = new Map<string, Set<string>>();
-function linksLeft(companyId: string): Set<string> {
-  let left = LINKS_LEFT.get(companyId);
-  if (!left) LINKS_LEFT.set(companyId, (left = new Set()));
-  return left;
-}
-
 /** A button's work one run at a time (`oneAtATime`), and whether a run is under way, for the button to say. */
 function useBusy() {
   const [busy, setBusy] = useState(false);
@@ -359,7 +356,8 @@ type AppRoster = ReturnType<typeof useAppRoster>;
 
 /**
  * A change of people, said when it is done, with the roster loaded again and this account's role asked again after
- * it. Work that comes to null has nothing to say.
+ * it. Work that comes to null has nothing to say. It answers whether what was typed for it is all written: the change
+ * went through, or only a row's link is left (`Told.written`), which Link to beside the row finishes.
  */
 function useTell() {
   const ctx = useCompany();
@@ -372,8 +370,6 @@ function useTell() {
     } catch (e) {
       result = { tone: 'bo', text: messageOf(e) };
     }
-    // Kept before the roster loads again, so Link to is beside each row when it does.
-    for (const rowId of result?.linkLeft ?? []) linksLeft(ctx.choice.id).add(rowId);
     try {
       await ctx.reloadRoster();
     } catch {
@@ -382,7 +378,7 @@ function useTell() {
     // A change to the roster can change this account's own role: ask the server what it is now.
     void ctx.recheckRole();
     setTold(result);
-    return !result || result.tone === 'ok';
+    return !result || result.tone === 'ok' || result.written === true;
   };
   return { told, tell, say: setTold };
 }
@@ -482,7 +478,6 @@ function RosterTable() {
   const active = ctx.roster.filter((r) => r.active);
   const off = ctx.roster.filter((r) => !r.active);
   const rows = showOff ? [...active, ...off] : active;
-  const left = linksLeft(ctx.choice.id);
   const joined = active.filter((r) => r.user_id).length;
   // A company keeps at least one supervisor who can sign in; the server turns down anything that would leave it none.
   const signInSupervisors = active.filter((r) => r.role === 'supervisor' && r.user_id);
@@ -515,7 +510,7 @@ function RosterTable() {
               const person = match?.kind === 'person' ? match.person : undefined;
               const differs = roleMismatch(row, person);
               // The one person the row can be linked to, while it names nobody.
-              const link = linkOffer(ctx.roster, row, match, left);
+              const link = linkOffer(ctx.roster, row, match);
               const out = [
                 <tr key={row.id} style={row.active ? undefined : { color: 'var(--silica)' }}>
                   <th scope="row" className="nowrap">
@@ -550,7 +545,14 @@ function RosterTable() {
                   <AccountCell signIn={signIns.get(row.id)} claimedAt={row.claimed_at} now={ctx.now}>
                     {link ? (
                       <span className="under">
-                        <Button kind="quiet" small className="btn-flush" busy={busy} onClick={() => void once(() => tell(() => linkTo(app.io, row, link)))}>
+                        {/* It names a person, so it may wrap where every other button keeps to one line. */}
+                        <Button
+                          kind="quiet"
+                          small
+                          className="btn-flush btn-wrap"
+                          busy={busy}
+                          onClick={() => void once(() => tell(() => (app.rosters ? linkTo(app.io, app.rosters, row, link) : Promise.resolve(PEOPLE_NOT_LOADED))))}
+                        >
                           {linkLabel(personName(link))}<span className="sr-only">: {rowName(row)}</span>
                         </Button>
                       </span>
@@ -611,7 +613,7 @@ function RowChanges({ row, me, lastSupervisor, app, person, signIn, reloadSignIn
   /** How the row is signed in, when the server has said. */
   signIn: RosterSignIn | undefined;
   reloadSignIns: () => Promise<void>;
-  tell: (work: () => Promise<Told>) => Promise<boolean>;
+  tell: Tell;
   act: (work: () => Promise<unknown>, said?: string) => Promise<boolean>;
   onDone: () => void;
 }) {
@@ -628,6 +630,8 @@ function RowChanges({ row, me, lastSupervisor, app, person, signIn, reloadSignIn
   const change = (patch: Parameters<typeof changeRow>[3], words: string) => tell(() => changeRow(app.io, app.rosters, row, patch, words));
   const typed = cleanText(title);
   const [inviting, setInviting] = useState(false);
+  // The people the page holds, to name whom the row is linked to; none while the app's roster is not loaded.
+  const held = app.known ? app.people : null;
   return (
     <div className="row-changes">
       <form
@@ -683,7 +687,7 @@ function RowChanges({ row, me, lastSupervisor, app, person, signIn, reloadSignIn
             />
           )
         ) : null}
-        <EarlierHours row={row} people={app.people} onYes={() => tell(() => showEarlier(app.io, row))} />
+        <EarlierHours row={row} people={held} onYes={() => tell(() => showEarlier(app.io, row))} />
         {lastSupervisor ? (
           <Button kind="danger" small disabled>Take off</Button>
         ) : (
@@ -700,6 +704,7 @@ function RowChanges({ row, me, lastSupervisor, app, person, signIn, reloadSignIn
           />
         )}
       </div>
+      <LinkedTo row={row} people={held} onUnlink={() => tell(() => unlink(app.io, row))} />
       <SignInTools row={row} signIn={signIn} inviting={inviting} setInviting={setInviting} onChanged={reloadSignIns} />
       {lastSupervisor ? <p className="small muted">{onlyOne}</p> : null}
     </div>
@@ -748,14 +753,31 @@ export function AccountCell({ signIn, claimedAt, now, children }: { signIn: Rost
 }
 
 /**
- * Show earlier hours, among a row's changes: on a crew row an account holds that is linked to its person and reads
- * their hours and leave only from the day it joined (`earlierHours`). It lets that account read what was recorded
- * for the person before then, so the page asks first.
+ * Show earlier hours, among a row's changes: on a crew row an account holds that is linked to a person the page
+ * holds, and reads their hours and leave only from the day it joined (`earlierHours`). It lets that account read what
+ * was recorded for the person before then, so the page asks first, naming whose hours they are. `people` is null
+ * while the app's roster is not loaded.
  */
-export function EarlierHours({ row, people, onYes }: { row: RosterRow; people: readonly Employee[]; onYes: () => unknown }) {
+export function EarlierHours({ row, people, onYes }: { row: RosterRow; people: readonly Employee[] | null; onYes: () => unknown }) {
   const earlier = earlierHours(people, row);
   if (!earlier) return null;
   return <Confirm small label={SHOW_EARLIER} question={earlierQuestion(earlier.name, earlier.from)} yes={EARLIER_ANSWERS.yes} no={EARLIER_ANSWERS.no} onYes={onYes} />;
+}
+
+/**
+ * Among a linked row's changes, whoever holds the row: whom it is linked to, and Unlink, asked first. The person is
+ * named as the page holds them; with them not held, or the app's roster not loaded (`people` null), the line and the
+ * question say so without a name. A row that names nobody, or comes from a server without the column, shows nothing.
+ */
+export function LinkedTo({ row, people, onUnlink }: { row: RosterRow; people: readonly Employee[] | null; onUnlink: () => unknown }) {
+  const link = rowLink(people, row);
+  if (!link) return null;
+  return (
+    <div className="row">
+      <span className="small">{linkedLine(link.name)}</span>
+      <Confirm small label={UNLINK} question={unlinkQuestion(link.name)} yes={UNLINK_ANSWERS.yes} no={UNLINK_ANSWERS.no} onYes={onUnlink} />
+    </div>
+  );
 }
 
 /** A reset code, shown once: large, in groups, and read digit by digit by a screen reader. */

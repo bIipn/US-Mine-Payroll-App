@@ -7,7 +7,7 @@ import type { Employee, Role, Shift } from '@app/domain/types';
 import { fmtDateTime, fmtDayShort } from '@app/util/format';
 import { uid } from '@app/util/hash';
 
-import type { Linked, NewRosterRow } from './api';
+import type { Linked, NewRosterRow, Unlinked } from './api';
 import { refusalWords } from './changes';
 import { messageOf } from './errors';
 import { matchRows, rowName as listedName, type RowMatch } from './rosterTools';
@@ -33,8 +33,9 @@ import type { RosterRow } from './server';
  * server goes by the account that sent a record, so only through that link
  * does a crew member's phone get their own paid leave, or a mechanic work a
  * request assigned to them. The page writes it wherever it knows it, in a
- * write of its own after the person and the row, and offers Link to where it
- * is missing. A server from before the column sends rows without it, and the
+ * write of its own after the person and the row, through one gate (`linkRows`),
+ * offers Link to where it is missing, and shows it, with Unlink, among the
+ * row's changes. A server from before the column sends rows without it, and the
  * page then writes and says nothing of it.
  */
 
@@ -48,10 +49,16 @@ export const ROSTER_LEDE_SAFETY_ONLY =
   'The sign-in roster, and the roster in the app. People are added, taken off and given a role here; phones have the change the next time they are open with signal.';
 
 /**
- * Said after a save of a person, of a row's link from its own button, or of Show earlier hours, and of a link
- * written with another change when an account holds the row: any other change to the sign-in row alone reaches no phone.
+ * Said after a save of a person, or of Show earlier hours, and after a row's link is written or taken off while an
+ * account holds the row: any other change to the sign-in row alone reaches no phone.
  */
 export const PEOPLE_SAVED = 'Saved. Phones get it the next time they are open with signal.';
+
+/** Said after Link to on a row nobody has joined on: no phone reads the link until someone does. */
+export const LINKED_UNJOINED = 'Saved. It counts once someone joins on this row.';
+
+/** Said after Unlink on a row nobody has joined on: no phone read the link. */
+export const UNLINKED_UNJOINED = 'Saved.';
 
 /**
  * Said, and nothing written, when the company's records are not loaded: the
@@ -170,6 +177,20 @@ export const linkedElsewhereWords = (name: string) => `${name} is already linked
 
 /** The server has no live person of that id in the company: the page is behind. */
 export const personGoneWords = (name: string) => `${name} is no longer on the app’s roster, so the sign-in was not linked. Load the page again.`;
+
+/** Among a linked row's changes: whom it is linked to, by the person the page holds, or `null` when the page does not hold them. */
+export const linkedLine = (name: string | null) => (name ? `Linked to ${name} in the app.` : 'Linked to a person this page does not have.');
+
+/** The button that takes a row's link off, and the answers to its question. */
+export const UNLINK = 'Unlink';
+
+export const UNLINK_ANSWERS = { yes: 'Unlink', no: 'Cancel' } as const;
+
+/** Asked before a row's link is taken off: `name` is the person it is linked to, or `null` when the page does not hold them. */
+export const unlinkQuestion = (name: string | null) => {
+  const who = name ?? 'that person';
+  return `Unlink this sign-in from ${who}? Their phone stops getting ${who}’s hours and paid leave, and requests assigned to ${who} can no longer be worked from it.`;
+};
 
 /** The button, and the answers to its question. */
 export const SHOW_EARLIER = 'Show earlier hours';
@@ -436,8 +457,10 @@ export interface PeopleWrites {
   addRows: (rows: NewRosterRow[]) => Promise<readonly RosterRow[]>;
   updateRow: (rowId: string, patch: RowPatch) => Promise<unknown>;
   deleteRow: (rowId: string) => Promise<unknown>;
-  /** Say which person a row is for (`employee_id`), in a write of its own. */
+  /** Say which person a row is for (`employee_id`), in a write of its own. Only `linkRows` calls it. */
   linkRow: (rowId: string, personId: string) => Promise<Linked>;
+  /** Take a row's link off, only while the row still names the person the page showed (`employeeId`). */
+  unlinkRow: (rowId: string, employeeId: string | null | undefined) => Promise<Unlinked>;
   /** Clear the time a row's account reads its person's hours from (`person_from`), only while the row still has the account and the person the page showed. */
   clearFrom: (rowId: string, userId: string | null, employeeId: string | null | undefined) => Promise<unknown>;
 }
@@ -462,8 +485,11 @@ export interface Told {
   text: string;
   why?: string;
   finish?: { label: string; adds: Answered[] };
-  /** The rows whose link this change could not write for now: Link to shows beside each, whether or not an account holds it. */
-  linkLeft?: string[];
+  /**
+   * Everything that was typed is written, rows and people, and what is left is a row's link alone, which Link to
+   * beside the row finishes: the form that held what was typed has nothing left to add.
+   */
+  written?: true;
 }
 
 /** Why a person was not saved: someone else's newer version, or the server's own reason. */
@@ -493,21 +519,18 @@ function halfAdded(missed: readonly Adding[], why: string | undefined, finishabl
  * row. Nothing is written while a name is turned down, a question is
  * unanswered, or the sign-in roster has the name already.
  *
- * Each row's link to its person is a third write, after the person is saved
- * (`linkAfter`), for the person just written and for one the app had already.
+ * Each row's link to its person is a third write, for the person just written
+ * and for one the app had already. The list's rows are linked in one pass once
+ * its people are saved, through the one gate (`linkRows`): over the rows as
+ * they now are and the people really saved, a row is linked only to the person
+ * the page's own matching gives it. Each name's plan was made alone
+ * (`planAdd`), so two names of one list can both be for one person; the pass
+ * links only the row that is theirs, and also a row that is its person's only
+ * once a later name of the list is saved. Any other row is left with no link,
+ * and nothing is said of it: Link to is beside it whenever one person fits it.
  * A link that fails undoes nothing and is not said as the addition failing:
- * the person was added, the sign-in was not linked, and Link to stays beside
- * their name (`linkLeft`).
- *
- * Each name's plan was made alone (`planAdd`), so two names of one list can
- * both be for one person. A row is therefore linked only when the page's own
- * matching gives it that person beside every row of the list (`rowIsFor`):
- * over the two rosters as they are when the link is written, and as they will
- * be once the rest of the list is saved, since someone saved later can be a
- * second person the row's name fits. Any other row is left with no link, and
- * nothing is said of it: Link to is offered beside it once someone joins on
- * it, if one person fits it then. A row is tried once, so one row put back on
- * for two names of the list is linked once.
+ * the person was added, the sign-in was not linked, and Link to is beside
+ * their name. Everything typed was written then (`written`).
  */
 export async function addPeople(io: PeopleWrites, rosters: Rosters, adding: readonly Adding[], ids: Ids): Promise<Told> {
   const toWrite: { add: Adding; person: Employee }[] = [];
@@ -540,14 +563,9 @@ export async function addPeople(io: PeopleWrites, rosters: Rosters, adding: read
   const repeated = new Set<Adding>();
   let why: string | undefined;
   const writes = new Map(toWrite.map((w) => [w.add, w.person]));
-  const links: LinkDone[] = [];
-  // The sign-in roster as it now is: the rows put back on, and the new rows beside the ones there were.
-  const backOn = new Set([...reuse.values()].map((r) => r.id));
-  const rowsNow = [...rosters.rows.filter((r) => !made.some((m) => m.id === r.id)).map((r) => (backOn.has(r.id) ? { ...r, active: true } : r)), ...made];
-  // The app's roster as it now is, with each person once they are saved; and whose row each is once the whole list is saved.
-  let peopleNow: readonly Employee[] = rosters.people;
-  const matchThen = matchRows(rowsNow, withPeople(rosters.people, toWrite.map((w) => w.person)));
-  const tried = new Set<string>();
+  // Whose each of the list's rows is meant to be, and the people really saved.
+  const wanted: Wanted[] = [];
+  const saved: Employee[] = [];
   for (const add of adding) {
     // Whose row it is: the person written now, or the one the app has already.
     let person = add.plan.kind === 'in_app' ? add.plan.person : undefined;
@@ -562,81 +580,87 @@ export async function addPeople(io: PeopleWrites, rosters: Rosters, adding: read
         continue;
       }
       ids.saved(add);
+      saved.push(write);
       person = write;
-      peopleNow = withPeople(peopleNow, [write]);
     }
     // The row is their own put back on, or the one new row of their name.
     const row = reuse.get(add) ?? rowNamed(made, add);
-    if (!person || !row || tried.has(row.id)) continue;
-    // Only the row the page's own matching gives this person is linked to them: as the rosters now are, and once the rest of the list is saved.
-    if (!rowIsFor(matchRows(rowsNow, peopleNow).get(row.id), person) || !rowIsFor(matchThen.get(row.id), person)) continue;
-    tried.add(row.id);
-    links.push(await linkAfter(io, row, person, true));
+    if (person && row) wanted.push({ row, person, added: true });
   }
+  // The sign-in roster as it now is (the rows put back on, and the new rows beside the ones there were) and the
+  // app's roster with the people really saved: the list's rows are linked in one pass, over the two.
+  const madeIds = new Set(made.map((m) => m.id));
+  const backOn = new Set([...reuse.values()].map((r) => r.id));
+  const rowsNow = [...rosters.rows.filter((r) => !madeIds.has(r.id)).map((r) => (backOn.has(r.id) ? { ...r, active: true } : r)), ...made];
+  const links = await linkWanted(io, { rows: rowsNow, people: withPeople(rosters.people, saved) }, wanted);
   const notes = links.flatMap((l) => (l.said ? [l.said] : []));
-  const left = links.flatMap((l) => (l.left ? [l.left] : []));
-  const linkLeft = left.length ? { linkLeft: left } : null;
   if (missed.length) {
     const half = halfAdded(missed, why, missed.filter((m) => !repeated.has(m)));
-    return notes.length ? { ...half, why: [half.why, ...notes].filter(Boolean).join(' '), ...linkLeft } : half;
+    return notes.length ? { ...half, why: [half.why, ...notes].filter(Boolean).join(' ') } : half;
   }
   const one = adding.length === 1 ? adding[0] : undefined;
   // One person, added and not linked: the sentence that says so says they were added.
-  if (one && links[0]?.added && links[0].said) return { tone: 'warn', text: links[0].said, ...linkLeft };
+  if (one && links[0]?.added && links[0].said) return { tone: 'warn', text: links[0].said, written: true };
   const ownRow = one ? reuse.get(one) : undefined;
   const who = one ? `${personName(one)} is` : `${adding.length} people are`;
   const inApp = one?.plan.kind === 'in_app' ? ` ${inAppWords(one, one.plan.person)}` : '';
   const text = ownRow ? `${rowName(ownRow)} is back on the roster. ${PEOPLE_SAVED}` : `${who} on the roster.${inApp}${toWrite.length ? ` ${PEOPLE_SAVED}` : ''}`;
-  return notes.length ? { tone: 'warn', text: `${text} ${notes.join(' ')}`, ...linkLeft } : { tone: 'ok', text };
+  return notes.length ? { tone: 'warn', text: `${text} ${notes.join(' ')}`, written: true } : { tone: 'ok', text };
 }
 
-/** What adding a row's person came to: whether a person was written, and whether the server took it as this account's repeat. */
-interface ToApp {
-  told: Told;
-  wrote: boolean;
-  repeat: boolean;
-  /** What came of the row's link, once its person is in the app. */
-  link?: LinkDone;
-}
+/**
+ * What adding a row's person came to. Done: whether a person was written, and the person the row is for now, whose
+ * link is left to write. Not done: whether the server took the save as this account's repeat.
+ */
+type ToApp = { ok: true; told: Told; wrote: boolean; person?: Employee } | { ok: false; told: Told; repeat: boolean };
 
 async function toApp(io: PeopleWrites, rosters: Rosters, row: RosterRow, plan: AddPlan, answer: Answer | undefined, ids: Ids): Promise<ToApp> {
   const add: Adding = { ...rowPerson(row), role: row.role, title: row.title ?? undefined, plan, answer };
   const made = personFor(rosters, add, ids);
-  if (!made.ok) return { told: { tone: 'bo', text: made.text }, wrote: false, repeat: false };
+  if (!made.ok) return { ok: false, told: { tone: 'bo', text: made.text }, repeat: false };
   if (!made.person) {
-    const text = plan.kind === 'in_app' ? inAppAlready(add, plan.person) : `${rowName(row)} is on the app’s roster.`;
     // The app has the row's person already: its link is all there is left to write.
-    const pair = pairIn(rosters.rows, matchOf(rosters, row.id), row.id);
-    return { told: { tone: 'ok', text }, wrote: false, repeat: false, link: pair ? await linkAfter(io, row, pair, false) : undefined };
+    const person = plan.kind === 'in_app' ? plan.person : undefined;
+    const text = person ? inAppAlready(add, person) : `${rowName(row)} is on the app’s roster.`;
+    return { ok: true, told: { tone: 'ok', text }, wrote: false, person };
   }
   const result = await io.savePerson(made.person, personName(made.person));
-  if (!result.ok) return { told: notSaved(result, personName(made.person)), wrote: false, repeat: !!result.repeat };
+  if (!result.ok) return { ok: false, told: notSaved(result, personName(made.person)), repeat: !!result.repeat };
   ids.saved(add);
-  return { told: { tone: 'ok', text: `${rowName(row)} is on the app’s roster. ${PEOPLE_SAVED}` }, wrote: true, repeat: false, link: await linkAfter(io, row, made.person, true) };
+  return { ok: true, told: { tone: 'ok', text: `${rowName(row)} is on the app’s roster. ${PEOPLE_SAVED}` }, wrote: true, person: made.person };
+}
+
+/**
+ * Link one row once its person is in the app, through the gate, over the rosters with the person written now: an
+ * addition (`wrote`) says the person was added when the link is not written.
+ */
+async function linkAdded(io: PeopleWrites, rosters: Pick<Rosters, 'people' | 'rows'>, row: RosterRow, person: Employee, wrote: boolean): Promise<LinkDone> {
+  const [link] = await linkWanted(io, { rows: rosters.rows, people: wrote ? withPeople(rosters.people, [person]) : rosters.people }, [{ row, person, added: wrote }]);
+  return link;
 }
 
 /** Add the person a sign-in row is for to the app's roster: the row is there already, so the person is written, and then the row's link to them. */
 export async function addToApp(io: PeopleWrites, rosters: Rosters, row: RosterRow, plan: AddPlan, answer: Answer | undefined, ids: Ids): Promise<Told> {
   const done = await toApp(io, rosters, row, plan, answer, ids);
-  return addedWithLink(done.told, done.link, row);
+  if (!done.ok || !done.person) return done.told;
+  return addedWithLink(done.told, await linkAdded(io, rosters, row, done.person, done.wrote), row);
 }
 
 /**
  * Finish additions left half done: each name's row is on the sign-in roster
  * now, and its person is worked out again from the app's roster as it is,
- * with the answer given before. What is still not done is said again. Each
- * row is linked to its person once they are in the app, as an addition's is.
+ * with the answer given before. What is still not done is said again. Once
+ * the people are in the app, the rows are linked in one pass, as a list's are:
+ * a row only to the person the page's own matching gives it then.
  */
 export async function finishAdding(io: PeopleWrites, rosters: Rosters, adds: readonly Answered[], ids: Ids): Promise<Told> {
   const missed: Adding[] = [];
   const repeated = new Set<Adding>();
   let why: string | undefined;
-  const saved: string[] = [];
-  const inApp: string[] = [];
   const gone: string[] = [];
-  // What was not linked, each in its own sentence, and the rows Link to stays beside.
-  const notes: string[] = [];
-  const unlinked: string[] = [];
+  // Each name's row once its person is in the app, and where its link is among the links wanted.
+  const went: { row: RosterRow; told: Told; wrote: boolean; at?: number }[] = [];
+  const wanted: Wanted[] = [];
   for (const name of adds) {
     const row = rosters.rows.find((r) => r.active && sameName(rowPerson(r), name.firstName, name.lastName));
     if (!row) {
@@ -645,18 +669,9 @@ export async function finishAdding(io: PeopleWrites, rosters: Rosters, adds: rea
     }
     const plan = planAdd(rosters, rowPerson(row), row.id);
     const done = await toApp(io, rosters, row, plan, name.answer, ids);
-    if (done.told.tone === 'ok') {
-      const link = done.link;
-      if (link?.left) unlinked.push(link.left);
-      // Saved and not linked: the sentence that says so says they were added.
-      if (link?.added && link.said) notes.push(link.said);
-      else if (done.wrote) {
-        saved.push(rowName(row));
-        if (link?.said) notes.push(link.said);
-      } else {
-        const said = withLink(done.told, link, row);
-        (said.tone === 'ok' ? inApp : notes).push(said.text);
-      }
+    if (done.ok) {
+      const at = done.person ? wanted.push({ row, person: done.person, added: done.wrote }) - 1 : undefined;
+      went.push({ row, told: done.told, wrote: done.wrote, at });
     } else {
       const left: Adding = { ...rowPerson(row), role: row.role, plan, answer: name.answer };
       missed.push(left);
@@ -664,10 +679,28 @@ export async function finishAdding(io: PeopleWrites, rosters: Rosters, adds: rea
       why ??= halfWhy(done.told.text);
     }
   }
-  const linkLeft = unlinked.length ? { linkLeft: unlinked } : null;
+  // The people written now are in the app: the rows are linked in one pass, over the rosters with them.
+  const people = withPeople(rosters.people, wanted.filter((w) => w.added).map((w) => w.person));
+  const links = await linkWanted(io, { rows: rosters.rows, people }, wanted);
+  const saved: string[] = [];
+  const inApp: string[] = [];
+  // What was not linked, each in its own sentence.
+  const notes: string[] = [];
+  for (const { row, told, wrote, at } of went) {
+    const link = at === undefined ? undefined : links[at];
+    // Saved and not linked: the sentence that says so says they were added.
+    if (link?.added && link.said) notes.push(link.said);
+    else if (wrote) {
+      saved.push(rowName(row));
+      if (link?.said) notes.push(link.said);
+    } else {
+      const said = withLink(told, link, row);
+      (said.tone === 'ok' ? inApp : notes).push(said.text);
+    }
+  }
   if (missed.length) {
     const half = halfAdded(missed, why, missed.filter((m) => !repeated.has(m)));
-    return notes.length ? { ...half, why: [half.why, ...notes].filter(Boolean).join(' '), ...linkLeft } : half;
+    return notes.length ? { ...half, why: [half.why, ...notes].filter(Boolean).join(' ') } : half;
   }
   const parts = [
     ...(gone.length ? [notOnRosterNowWords(gone)] : []),
@@ -675,7 +708,7 @@ export async function finishAdding(io: PeopleWrites, rosters: Rosters, adds: rea
     ...inApp,
     ...notes,
   ];
-  return { tone: gone.length || notes.length ? 'warn' : 'ok', text: parts.join(' '), ...linkLeft };
+  return { tone: gone.length || notes.length ? 'warn' : 'ok', text: parts.join(' ') };
 }
 
 /**
@@ -692,15 +725,17 @@ export async function letInOnNewRow(io: PeopleWrites, rosters: Rosters | null, r
   const plan = planAdd(rosters, rowPerson(row), row.id);
   if (plan.kind === 'in_app') {
     // The app has them already, and their account is on the row now: its link is all there is to write.
-    const pair = pairIn(rosters.rows, matchOf(rosters, row.id), row.id);
-    return withLink({ tone: 'ok', text: `${letIn} ${inAppWords(rowPerson(row), plan.person)}` }, pair && (await linkAfter(io, row, pair, false)), row);
+    return withLink({ tone: 'ok', text: `${letIn} ${inAppWords(rowPerson(row), plan.person)}` }, await linkAdded(io, rosters, row, plan.person, false), row);
   }
   if (plan.kind === 'refused') return { tone: 'warn', text: `${letIn} ${notInAppWords([name])}`, why: plan.text };
   if (plan.kind === 'ask') {
     return { tone: 'warn', text: `${letIn} ${notInAppWords([name])}`, why: `${personName(plan.person)}, who was taken off the roster, has this name, so the page asks first: ${there}` };
   }
   const done = await toApp(io, rosters, row, plan, undefined, ids);
-  if (done.told.tone === 'ok') return addedWithLink({ tone: 'ok', text: `${name} is let in, and on the app’s roster. ${PEOPLE_SAVED}` }, done.link, row, `${letIn} `);
+  if (done.ok) {
+    const link = done.person ? await linkAdded(io, rosters, row, done.person, done.wrote) : undefined;
+    return addedWithLink({ tone: 'ok', text: `${name} is let in, and on the app’s roster. ${PEOPLE_SAVED}` }, link, row, `${letIn} `);
+  }
   const left: Adding = { ...rowPerson(row), role: row.role, plan };
   return { ...halfAdded([left], halfWhy(done.told.text), done.repeat ? [] : [left]), text: `${letIn} ${notInAppWords([name], !done.repeat)}` };
 }
@@ -731,8 +766,8 @@ async function rowAlone(io: PeopleWrites, row: RosterRow, patch: RowPatch, text:
  * called by is the same: crew on the sign-in roster, nothing else changed.
  *
  * A row that names nobody yet is linked to its one person after the two are
- * written (`pairIn`, `linkAfter`), as an addition's is: the change stays made
- * whatever comes of the link, and what was not linked is said after it.
+ * written, through the one gate (`linkRows`), as an addition's is: the change
+ * stays made whatever comes of the link, and what was not linked is said after it.
  */
 export async function changeRow(io: PeopleWrites, rosters: Rosters | null, row: RosterRow, patch: RowPatch, done: string): Promise<Told> {
   const name = rowName(row);
@@ -740,12 +775,12 @@ export async function changeRow(io: PeopleWrites, rosters: Rosters | null, row: 
   if (!rosters) return makingCrew ? rowAlone(io, row, patch, `${done} ${notLoadedCrewWords(name)}`) : PEOPLE_NOT_LOADED;
 
   let next: Employee | undefined;
-  // The one person the row is for, when it may be linked to them without anyone being asked.
-  let pair: Employee | undefined;
+  // The person the row is for once the change is made: the one the page's matching gives it, or the one a row put back on brings back.
+  let whose: Employee | undefined;
   if (patch.active === true) {
     const match = matchOf({ people: rosters.people, rows: rosters.rows.map((r) => (r.id === row.id ? { ...r, active: true } : r)) }, row.id);
     if (match.kind === 'two') return { tone: 'bo', text: twoPeopleWords(match.name) };
-    pair = pairIn(rosters.rows, match, row.id);
+    if (match.kind === 'person') whose = match.person;
     const fit = match.kind === 'none' ? takenOffFit(rosters.people, rowPerson(row)) : undefined;
     if (fit && 'several' in fit) return { tone: 'bo', text: twoOffWords(name) };
     if (fit) {
@@ -754,14 +789,14 @@ export async function changeRow(io: PeopleWrites, rosters: Rosters | null, row: 
       const title = patch.title !== undefined ? patch.title : row.title;
       const back = addedPerson([off], off.firstName, off.lastName, role, title ?? undefined, off.id);
       if (back.ok) next = withTitle(back.employee, title);
-      if (next && !linkedTo(rosters.rows, off.id, row.id)) pair = next;
+      whose = next;
     }
   } else {
     const match = matchOf(rosters, row.id);
     if (match.kind === 'two') return makingCrew ? rowAlone(io, row, patch, `${done} ${twoNotChangedWords(match.name)}`) : { tone: 'bo', text: twoPeopleWords(match.name) };
-    pair = pairIn(rosters.rows, match, row.id);
     if (match.kind === 'person') {
       const person = match.person;
+      whose = person;
       let changed = person;
       if (patch.role) changed = { ...changed, role: patch.role };
       if (patch.title !== undefined) changed = withTitle(changed, patch.title);
@@ -781,7 +816,11 @@ export async function changeRow(io: PeopleWrites, rosters: Rosters | null, row: 
     return { tone: 'warn', text: half, why: messageOf(e) };
   }
   const told: Told = { tone: 'ok', text: next ? `${done} ${PEOPLE_SAVED}` : done };
-  return pair ? withLink(told, await linkAfter(io, row, pair, false), row) : told;
+  if (!whose) return told;
+  // The two rosters as the change left them: the row as it is now written, and the person saved.
+  const rows = rosters.rows.map((r) => (r.id === row.id ? { ...r, ...patch } : r));
+  const [link] = await linkWanted(io, { rows, people: next ? withPeople(rosters.people, [next]) : rosters.people }, [{ row, person: whose }]);
+  return withLink(told, link, row);
 }
 
 /**
@@ -837,23 +876,6 @@ export async function makeBoth(io: PeopleWrites, person: Employee, role: Role): 
 /** Whether a row of the company other than `but` names the person already: the server keeps one row to a person, a row taken off included. */
 const linkedTo = (rows: readonly RosterRow[], personId: string, but: string) => rows.some((r) => r.id !== but && r.employee_id === personId);
 
-/**
- * The person a row is linked to without anyone being asked: the one person the page's own matching gives it
- * (`matchRows`), unless another row is written exactly like it, or another row of the company names that person
- * already. Which of two rows written alike is the person's one row is for a supervisor to say, with Link to.
- */
-function pairIn(rows: readonly RosterRow[], match: RowMatch, rowId: string): Employee | undefined {
-  if (match.kind !== 'person' || match.shared) return undefined;
-  return linkedTo(rows, match.person.id, rowId) ? undefined : match.person;
-}
-
-/**
- * Whether the page's own matching gives a row this one person (`match`, from `matchRows` over every row), with no
- * other row written exactly like it. Whether another row of the company names the person already is left to the
- * server, whose refusal is said (`taken`).
- */
-const rowIsFor = (match: RowMatch | undefined, person: Employee) => match?.kind === 'person' && !match.shared && match.person.id === person.id;
-
 /** The people with these written: each in place of the one of their id, or added. */
 function withPeople(people: readonly Employee[], written: readonly Employee[]): Employee[] {
   const byId = new Map(written.map((p) => [p.id, p]));
@@ -866,42 +888,82 @@ function rowNamed(rows: readonly RosterRow[], name: PersonName): RosterRow | und
   return alike.length === 1 ? alike[0] : undefined;
 }
 
-/** What came of a row's link, written after a change of its person. */
+/** A row, and the person a change wants it linked to. `added`: the change added them, so what it says of a link not written says they were added. */
+interface Wanted {
+  row: RosterRow;
+  person: Employee;
+  added?: boolean;
+}
+
+/**
+ * What came of one link the gate was asked for: written; passed over, with nothing written and nothing to say (the
+ * page's matching does not give the row that person, the row names someone already, or the server has no such
+ * column); one of the server's two refusals; or a write that failed, with the page's words for why.
+ */
+type LinkOutcome = 'linked' | 'passed' | 'taken' | 'no_person' | { failed: string };
+
+/**
+ * The one gate every link from a sign-in row to its person is written through, in a write of its own after the
+ * person and the row are saved: what was saved before it stays saved whatever comes of it. The page's own matcher
+ * (`matchRows`, the phone's rule) runs once, over the sign-in rows and the people as they are when the links are
+ * written (`now`), and a row is linked to a person only when it gives that row exactly that person, and no other
+ * active row is written exactly like the row: the matcher marks each of two rows written alike `shared`, and which
+ * is the person's one row is for a supervisor to say. Otherwise nothing is written, and the row is left for Link to.
+ * Link to is that supervisor saying it (`picked`): of two rows written alike, the row pressed is linked, and the
+ * matcher must still give it that person.
+ *
+ * Nothing is written over a link, nothing on a row a server without the column sent (it has no `employee_id` key),
+ * and a row is tried once in a pass. Whether another row of the company names the person already is the server's
+ * to say (`taken`), and the page says so in its own words. That server's refusal of a column it does not have is
+ * passed over, and is not said.
+ */
+async function linkRows(io: PeopleWrites, now: Pick<Rosters, 'people' | 'rows'>, wanted: readonly Wanted[], picked = false): Promise<LinkOutcome[]> {
+  if (wanted.length === 0) return [];
+  const matches = matchRows(now.rows, now.people);
+  const tried = new Set<string>();
+  const out: LinkOutcome[] = [];
+  for (const { row, person } of wanted) {
+    const match = matches.get(row.id);
+    const gives = match?.kind === 'person' && match.person.id === person.id && (picked || !match.shared);
+    if (!gives || row.employee_id !== null || tried.has(row.id)) {
+      out.push('passed');
+      continue;
+    }
+    tried.add(row.id);
+    try {
+      const answer = await io.linkRow(row.id, person.id);
+      out.push(answer === 'no_column' ? 'passed' : answer);
+    } catch (e) {
+      out.push({ failed: messageOf(e) });
+    }
+  }
+  return out;
+}
+
+/** What came of a row's link, as a change says it. */
 interface LinkDone {
   wrote: boolean;
   /** What the page says of a link that was not written, when there is something to say. */
   said?: string;
   /** `said` is the sentence that says the person was added: it stands in place of the words that would. */
   added?: boolean;
-  /** The row Link to stays beside, when pressing it may still write the link. */
-  left?: string;
 }
 
-const NOT_WRITTEN: LinkDone = { wrote: false };
-
-/**
- * Write a row's link to its person, in a write of its own, after the person and the row are saved: what was
- * saved before it stays saved whatever comes of it. Nothing is written over a link, and nothing at all for a row a
- * server without the column sent (it has no `employee_id` key). That server's own refusal of the column is the
- * same, and is not said. `added` is for an addition: its words say the person was added.
- */
-async function linkAfter(io: PeopleWrites, row: Pick<RosterRow, 'id' | 'employee_id'>, person: Employee, added: boolean): Promise<LinkDone> {
-  if (row.employee_id !== null) return NOT_WRITTEN;
-  const name = personName(person);
-  let answer: Linked;
-  try {
-    answer = await io.linkRow(row.id, person.id);
-  } catch (e) {
-    const why = messageOf(e).replace(/[.\s]+$/, '');
-    return { wrote: false, said: added ? notLinkedWords(name, why) : notLinkedAfter(name, why), added, left: row.id };
-  }
-  if (answer === 'linked') return { wrote: true };
-  if (answer === 'taken') return { wrote: false, said: linkedElsewhereWords(name) };
-  if (answer === 'no_person') return { wrote: false, said: personGoneWords(name) };
-  return NOT_WRITTEN;
+/** Link rows after a change of their people, through the gate, and word what came of each for the change to say. */
+async function linkWanted(io: PeopleWrites, now: Pick<Rosters, 'people' | 'rows'>, wanted: readonly Wanted[]): Promise<LinkDone[]> {
+  const outcomes = await linkRows(io, now, wanted);
+  return outcomes.map((outcome, i): LinkDone => {
+    const name = personName(wanted[i].person);
+    if (outcome === 'linked') return { wrote: true };
+    if (outcome === 'passed') return { wrote: false };
+    if (outcome === 'taken') return { wrote: false, said: linkedElsewhereWords(name) };
+    if (outcome === 'no_person') return { wrote: false, said: personGoneWords(name) };
+    // A failed write, in the page's words for one, without their last full stop.
+    const why = outcome.failed.replace(/[.\s]+$/, '');
+    const added = !!wanted[i].added;
+    return { wrote: false, said: added ? notLinkedWords(name, why) : notLinkedAfter(name, why), added };
+  });
 }
-
-const leftOf = (link: LinkDone | undefined) => (link?.left ? { linkLeft: [link.left] } : null);
 
 /**
  * What a change says once its row's link is known: as it was; with what was not linked after it, as not finished;
@@ -909,80 +971,99 @@ const leftOf = (link: LinkDone | undefined) => (link?.left ? { linkLeft: [link.l
  */
 function withLink(told: Told, link: LinkDone | undefined, row: Pick<RosterRow, 'user_id'>): Told {
   if (!link) return told;
-  if (link.said) return { ...told, tone: 'warn', text: `${told.text} ${link.said}`, ...leftOf(link) };
+  if (link.said) return { ...told, tone: 'warn', text: `${told.text} ${link.said}` };
   return link.wrote && row.user_id && !told.text.endsWith(PEOPLE_SAVED) ? { ...told, text: `${told.text} ${PEOPLE_SAVED}` } : told;
 }
 
 /** The same for one person added: left unlinked, the sentence that says so says they were added, with `lead` before it. */
 function addedWithLink(told: Told, link: LinkDone | undefined, row: Pick<RosterRow, 'user_id'>, lead = ''): Told {
-  return link?.added && link.said ? { tone: 'warn', text: `${lead}${link.said}`, ...leftOf(link) } : withLink(told, link, row);
+  return link?.added && link.said ? { tone: 'warn', text: `${lead}${link.said}` } : withLink(told, link, row);
 }
 
-const NO_ROWS: ReadonlySet<string> = new Set();
-
 /**
- * The person Link to is offered for beside a row, or null. It is offered on a row an account holds that names
- * nobody yet, when exactly one person fits it by the page's own matching (`match`, from `matchRows`: the phone's
- * rule), and no other row of the company names that person. A row nobody has joined on is linked when the page
- * knows its person, and is offered the button only when that write was left undone (`left`, the rows of
- * `Told.linkLeft`). A row from a server without the column offers nothing.
+ * The person Link to is offered for beside a row, or null. It is offered on every row that names nobody yet, with or
+ * without an account (the link is about the row, and a row linked before anyone joins is ready for the person who
+ * does), when exactly one person fits it by the page's own matching (`match`, from `matchRows`: the phone's rule),
+ * and no other row of the company names that person. Two rows written alike are both the person's, and each offers
+ * it: a supervisor says which is their one row. A row taken off, and a row from a server without the column, offer
+ * nothing.
  */
-export function linkOffer(rows: readonly RosterRow[], row: RosterRow, match: RowMatch | undefined, left: ReadonlySet<string> = NO_ROWS): Employee | null {
+export function linkOffer(rows: readonly RosterRow[], row: RosterRow, match: RowMatch | undefined): Employee | null {
   if (!row.active || row.employee_id !== null) return null;
-  if (!row.user_id && !left.has(row.id)) return null;
   if (match?.kind !== 'person') return null;
   return linkedTo(rows, match.person.id, row.id) ? null : match.person;
 }
 
 /**
- * Link to, pressed: the row's link alone is written. Null when the server answered that it has no such column,
- * which is a server from before it: nothing was written, and nothing is said of linking.
+ * Link to, pressed: the row's link alone is written, through the gate, over the rosters as the page holds them, the
+ * row picked by the supervisor. On a row an account holds, phones get it; on one nobody has joined on, it counts once
+ * someone does. Null when nothing was written and there is nothing to say: the server has no such column, or the
+ * page's own matching does not give the row this person, and the page draws the row again as it now is.
  */
-export async function linkTo(io: PeopleWrites, row: Pick<RosterRow, 'id'>, person: Employee): Promise<Told | null> {
+export async function linkTo(io: PeopleWrites, rosters: Pick<Rosters, 'people' | 'rows'>, row: RosterRow, person: Employee): Promise<Told | null> {
+  const [outcome] = await linkRows(io, rosters, [{ row, person }], true);
   const name = personName(person);
-  let answer: Linked;
-  try {
-    answer = await io.linkRow(row.id, person.id);
-  } catch (e) {
-    return { tone: 'bo', text: messageOf(e) };
-  }
-  if (answer === 'taken') return { tone: 'bo', text: linkedElsewhereWords(name) };
-  if (answer === 'no_person') return { tone: 'bo', text: personGoneWords(name) };
-  return answer === 'linked' ? { tone: 'ok', text: PEOPLE_SAVED } : null;
+  if (outcome === 'linked') return { tone: 'ok', text: row.user_id ? PEOPLE_SAVED : LINKED_UNJOINED };
+  if (outcome === 'taken') return { tone: 'bo', text: linkedElsewhereWords(name) };
+  if (outcome === 'no_person') return { tone: 'bo', text: personGoneWords(name) };
+  return typeof outcome === 'object' ? { tone: 'bo', text: outcome.failed } : null;
 }
 
 /**
  * Link rows just put on the sign-in roster for people the app has already (`made`, the rows as the server made
- * them), each to its own person: the page made each row from its person. A row is linked only when the page's
- * own matching gives it that person too (`pairIn`), so two people of one name, and two rows written alike, are
- * left for a supervisor. Null when there is nothing to say: every link was written, or the server has no such column.
+ * them), each to its own person: the page made each row from its person. They go through the gate in one pass, so a
+ * row is linked only when the page's own matching gives it that person: two people of one name, and two rows written
+ * alike, are left for Link to. Null when there is nothing to say: every link was written or passed over.
  */
 export async function linkNewRows(io: PeopleWrites, rosters: Pick<Rosters, 'people' | 'rows'>, made: readonly RosterRow[], people: readonly Employee[]): Promise<Told | null> {
-  const rows = [...rosters.rows.filter((r) => !made.some((m) => m.id === r.id)), ...made];
-  const matches = matchRows(rows, rosters.people);
-  const notes: string[] = [];
-  const left: string[] = [];
-  for (const person of people) {
+  const madeIds = new Set(made.map((m) => m.id));
+  const rows = [...rosters.rows.filter((r) => !madeIds.has(r.id)), ...made];
+  const wanted = people.flatMap((person): Wanted[] => {
     const row = rowNamed(made, person);
-    const match = row && matches.get(row.id);
-    if (!row || !match || pairIn(rows, match, row.id)?.id !== person.id) continue;
-    const link = await linkAfter(io, row, person, true);
-    if (link.said) notes.push(link.said);
-    if (link.left) left.push(link.left);
+    return row ? [{ row, person, added: true }] : [];
+  });
+  const notes = (await linkWanted(io, { rows, people: rosters.people }, wanted)).flatMap((l) => (l.said ? [l.said] : []));
+  return notes.length ? { tone: 'warn', text: notes.join(' ') } : null;
+}
+
+/**
+ * Whom a row is linked to, as its changes say it, or null when it names nobody (or comes from a server without the
+ * column). `name` is the person as the page holds them, someone taken off the app's roster included; null when the
+ * page does not hold them, or holds no records (`people` null).
+ */
+export function rowLink(people: readonly Employee[] | null, row: RosterRow): { name: string | null } | null {
+  if (!row.employee_id) return null;
+  const person = people?.find((e) => e.id === row.employee_id);
+  return { name: person ? personName(person) : null };
+}
+
+/**
+ * Unlink, once asked: the row's link is taken off, only while the row still names the person the page showed. An
+ * account's phone gets that when one holds the row; a row nobody has joined on has no phone to tell. A page that is
+ * behind changes nothing and says to load the page again. Null when the server has no such column.
+ */
+export async function unlink(io: PeopleWrites, row: Pick<RosterRow, 'id' | 'user_id' | 'employee_id'>): Promise<Told | null> {
+  let answer: Unlinked;
+  try {
+    answer = await io.unlinkRow(row.id, row.employee_id);
+  } catch (e) {
+    return { tone: 'bo', text: messageOf(e) };
   }
-  return notes.length ? { tone: 'warn', text: notes.join(' '), ...(left.length ? { linkLeft: left } : null) } : null;
+  if (answer === 'no_column') return null;
+  return { tone: 'ok', text: row.user_id ? PEOPLE_SAVED : UNLINKED_UNJOINED };
 }
 
 /**
  * Whose earlier hours a row can be shown, and from when its account reads them now, or null. Show earlier hours
  * is offered on a crew row an account holds that is linked to its person and reads their time and leave only
  * from a time on (`person_from`, set when the account joined). A supervisor's row reads everything already. The
- * person is named as the app has them, or as the row does when the page does not hold them.
+ * question names whose hours the write opens, so it is offered only when the page holds the person the row is
+ * linked to: not with the records not loaded (`people` null), nor for a person the page does not have.
  */
-export function earlierHours(people: readonly Employee[], row: RosterRow): { name: string; from: string } | null {
+export function earlierHours(people: readonly Employee[] | null, row: RosterRow): { name: string; from: string } | null {
   if (!row.active || !row.user_id || row.role !== 'employee' || !row.employee_id || !row.person_from) return null;
-  const person = people.find((e) => e.id === row.employee_id);
-  return { name: person ? personName(person) : rowName(row), from: row.person_from };
+  const person = people?.find((e) => e.id === row.employee_id);
+  return person ? { name: personName(person), from: row.person_from } : null;
 }
 
 /**

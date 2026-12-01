@@ -294,6 +294,25 @@ export async function linkRosterRow(id: string, employeeId: string): Promise<Lin
   return 'linked';
 }
 
+/** What taking a row's link off came to. `no_column`: the server does not have the column yet, so there was no link, and nothing is said. */
+export type Unlinked = 'unlinked' | 'no_column';
+
+/**
+ * Take a row's link to its person off (`employee_id` back to null), in a write of its own. It is written only while
+ * the row still names the person the page showed (`employeeId`): a link changed since the page loaded is not this
+ * page's to undo, and the row then counts as changed, as does one the page showed with no link.
+ */
+export async function unlinkRosterRow(id: string, employeeId: string | null | undefined): Promise<Unlinked> {
+  if (!employeeId) throw dataProblem({ code: 'PT404' }, 'Changing the roster');
+  const { data, error } = await supabase.from('roster').update({ employee_id: null }).eq('id', id).eq('employee_id', employeeId).select('id');
+  if (error) {
+    if (noSuchColumn((error as { code?: unknown }).code)) return 'no_column';
+    throw dataProblem(error, 'Changing the roster');
+  }
+  if (noRowChanged(data)) throw dataProblem({ code: 'PT404' }, 'Changing the roster');
+  return 'unlinked';
+}
+
 /**
  * Let a row's account read the time and leave recorded for its person before the account joined: `person_from`,
  * which the server sets at every claim, is cleared. Nothing else on the row changes.

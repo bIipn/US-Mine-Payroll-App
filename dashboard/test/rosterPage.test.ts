@@ -7,13 +7,16 @@ import type { Employee } from '@app/domain/types';
 
 import type { JoinRequestRow, RecordRow, RosterRow, RosterSignIn } from '../src/lib/server';
 import { rosterRow } from './fixtures';
+import { drawIn } from './standInDom';
 
 /**
  * The Roster page, drawn once on the server side of React for a made-up
  * company, against a stand-in for the company it opens on; nothing reaches a
  * network. It shows what the page says before anything is pressed: which row
  * is whose, the lists of who is on one roster and not the other, and the
- * fields and questions as a screen reader meets them. Every name here is made up.
+ * fields and questions as a screen reader meets them. Where a test has to
+ * press something, the page is drawn into a stand-in document instead
+ * (`drawIn`), against the same stand-in server. Every name here is made up.
  */
 
 const page = vi.hoisted(() => ({ ctx: null as unknown }));
@@ -116,8 +119,9 @@ vi.stubGlobal('window', globalThis);
 
 const { shapeRecords } = await import('../src/lib/records');
 const { BillingProvider } = await import('../src/lib/billingState');
-const { addToRoster, linkRosterRow, loadRoster, showEarlierHours } = await import('../src/lib/api');
-const { AccountCell, EarlierHours, InviteForm, ResetCode, RosterPage, SignInTools, TakenOffAsk } = await import('../src/screens/RosterPage');
+const { addToRoster, linkRosterRow, loadRoster, showEarlierHours, unlinkRosterRow } = await import('../src/lib/api');
+const { PEOPLE_SAVED } = await import('../src/lib/rosterPeople');
+const { AccountCell, EarlierHours, InviteForm, LinkedTo, ResetCode, RosterPage, SignInTools, TakenOffAsk } = await import('../src/screens/RosterPage');
 
 const NOW = Date.UTC(2026, 10, 20, 18);
 const PIT: Company = { name: 'Test Pit A', state: 'NV', pay: null };
@@ -129,29 +133,44 @@ function record(kind: string, id: string, data: unknown): RecordRow {
   return { kind, id, rev: `r-${id}`, data, deleted: false, created_by: 'user-office', updated_by: 'user-office', created_at: at, updated_at: at };
 }
 
-/** The page as it opens on these rosters: the markup, with its tags taken out for reading. */
-function draw(people: Employee[], roster: RosterRow[], company: Company = PIT, requests: JoinRequestRow[] = []) {
+/**
+ * Open the company the page is drawn for: what `useCompany` hands it. `recordsError` is a load of the records
+ * that failed, so the app's roster does not count as loaded. With `live`, the roster is read again from the
+ * stand-in server whenever the page asks, as it does after each change.
+ */
+function open(people: Employee[], roster: RosterRow[], company: Company = PIT, requests: JoinRequestRow[] = [], how: { recordsError?: string; live?: boolean } = {}) {
   const records = [record('settings', 'company', { company, site: null, workweekStartsOn: 0, allowSectionAllOk: true }), ...people.map((e) => record('employee', e.id, e))];
-  page.ctx = {
+  const opened = (rows: RosterRow[]) => ({
     choice: { id: 'company-a', name: 'Test Pit A', role: 'supervisor', join_code: 'ABCD2345' },
     me: 'user-office',
-    roster,
+    roster: rows,
     requests,
     notifications: [],
     company: null,
     records,
-    recordsError: null,
+    recordsError: how.recordsError ?? null,
     recordsHeld: false,
     loadedAt: NOW,
     now: NOW,
-    shaped: shapeRecords(records, { roster }),
+    shaped: shapeRecords(records, { roster: rows }),
     reload: async () => {},
-    reloadRoster: async () => {},
+    reloadRoster: async () => {
+      if (how.live) page.ctx = opened(db.roster.map((row) => ({ ...row })) as unknown as RosterRow[]);
+    },
     recheckRole: async () => {},
     applyRecords: () => {},
     setJoinCode: () => {},
-  };
-  const html = renderToStaticMarkup(createElement(BillingProvider, { companyId: 'company-a', recheckRole: async () => {}, children: createElement(RosterPage) }));
+  });
+  page.ctx = opened(roster);
+}
+
+/** The page, as React is asked to draw it. */
+const thePage = () => createElement(BillingProvider, { companyId: 'company-a', recheckRole: async () => {}, children: createElement(RosterPage) });
+
+/** The page as it opens on these rosters: the markup, with its tags taken out for reading. */
+function draw(people: Employee[], roster: RosterRow[], company: Company = PIT, requests: JoinRequestRow[] = []) {
+  open(people, roster, company, requests);
+  const html = renderToStaticMarkup(thePage());
   return { html, text: html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ') };
 }
 
@@ -427,6 +446,28 @@ describe('the roster on a server with the link’s two columns, and on one from 
     await expect(showEarlierHours('row-gone', 'user-ortiz', 'emp_ortiz')).rejects.toThrow(CHANGED);
   });
 
+  it('unlinks a row only while it still has the link the page showed, and nothing else on the row', async () => {
+    serve(true, [linked], ['emp_ortiz']);
+    expect(await unlinkRosterRow(row.id, 'emp_ortiz')).toBe('unlinked');
+    expect(db.roster).toEqual([{ ...linked, employee_id: null }]);
+    // Unlinked already, by this page or by someone else: there is no such link to undo.
+    await expect(unlinkRosterRow(row.id, 'emp_ortiz')).rejects.toThrow(CHANGED);
+    // Someone linked the row to another person since the page read it: that link is not this page's to undo.
+    const theirs = { ...linked, employee_id: 'emp_park' };
+    serve(true, [theirs], ['emp_ortiz', 'emp_park']);
+    await expect(unlinkRosterRow(row.id, 'emp_ortiz')).rejects.toThrow(CHANGED);
+    expect(db.roster).toEqual([theirs]);
+    // A row that is gone, and a row the page showed no link on.
+    await expect(unlinkRosterRow('row-gone', 'emp_ortiz')).rejects.toThrow(CHANGED);
+    await expect(unlinkRosterRow(row.id, null)).rejects.toThrow(CHANGED);
+    await expect(unlinkRosterRow(row.id, undefined)).rejects.toThrow(CHANGED);
+    expect(db.roster).toEqual([theirs]);
+    // A server from before the column has no link to undo, and the page says nothing of one.
+    serve(false, [row]);
+    expect(await unlinkRosterRow(row.id, 'emp_ortiz')).toBe('no_column');
+    expect(db.roster).toEqual([row]);
+  });
+
   it('shows earlier hours only to the account, and for the person, the page asked about', async () => {
     // The page read the row with one account on it. That account was let go since and another joined on the row:
     // the server set person_from for the new claim, and nobody was asked about that account.
@@ -462,18 +503,31 @@ describe('the Roster page and the link from a row to its person', () => {
   const sam = person('emp_ortiz', 'Sam', 'Ortiz');
   const joined = rosterRow({ first_name: 'Sam', last_name: 'Ortiz', user_id: 'user-ortiz', claimed_at: JOINED });
   const unlinked = { ...joined, employee_id: null, person_from: JOINED };
+  /** The same row with nobody joined on it. */
+  const nobodyOn = { ...unlinked, user_id: null, claimed_at: null, person_from: null };
+  const claimed = { ...unlinked, employee_id: 'emp_ortiz' };
+  const CHANGED = 'Changing the roster did not work: it was not found. Someone may have changed it. Reload the page.';
 
-  it('offers Link to beside a row someone joined on that names nobody yet, when one person fits', () => {
+  /** The page opened on a stand-in server that holds these rows, drawn to be pressed, and reading the roster again after each change. */
+  async function pressable(people: Employee[], rows: RosterRow[], how: { linked?: boolean; recordsError?: string } = {}) {
+    serve(how.linked ?? true, rows, people.filter((e) => e.active).map((e) => e.id));
+    open(people, rows, PIT, [], { live: true, recordsError: how.recordsError });
+    return drawIn(thePage);
+  }
+
+  it('offers Link to beside every row that names nobody yet when one person fits, whether or not someone joined on it', () => {
     const { html, text } = draw([sam], [unlinked]);
     expect(text).toContain('Link to Sam Ortiz');
-    // One of the page's own small buttons, in the row.
+    // One of the page's own small buttons, in the row. It names a person, so it may wrap where every other button keeps to one line.
     expect(html).toMatch(/<button[^>]*class="[^"]*btn-small[^"]*"[^>]*>Link to Sam Ortiz/);
+    expect(html).toMatch(/<button[^>]*class="[^"]*btn-wrap[^"]*"[^>]*>Link to Sam Ortiz/);
     expect(text).not.toContain('Show earlier hours');
+    // The link is about the row: one linked before anyone joins is ready for the person who does.
+    expect(draw([sam], [nobodyOn]).text).toContain('Link to Sam Ortiz');
   });
 
-  it('offers no Link to where the row is linked, nobody joined on it, or not exactly one person fits', () => {
-    expect(draw([sam], [{ ...unlinked, employee_id: 'emp_ortiz' }]).text).not.toContain('Link to');
-    expect(draw([sam], [{ ...unlinked, user_id: null, claimed_at: null, person_from: null }]).text).not.toContain('Link to');
+  it('offers no Link to where the row is linked, or not exactly one person fits', () => {
+    expect(draw([sam], [claimed]).text).not.toContain('Link to');
     expect(draw([sam, person('emp_twin', 'Sam', 'Ortiz')], [unlinked]).text).not.toContain('Link to');
     expect(draw([person('emp_park', 'Lee', 'Park')], [unlinked]).text).not.toContain('Link to');
     // Another row of the company names the person already.
@@ -481,21 +535,227 @@ describe('the Roster page and the link from a row to its person', () => {
     expect(draw([sam], [unlinked, theirs]).text).not.toContain('Link to');
   });
 
-  it('shows neither action, and no word of linking, against a server that does not have the columns yet', () => {
+  it('shows none of it, and no word of linking, against a server that does not have the columns yet', async () => {
     const { text } = draw([sam], [joined]);
     expect(text).toContain('Ortiz, Sam');
     expect(text).not.toMatch(/Link to|earlier hours|linked/i);
+    // Nor among the row's changes.
+    const p = await pressable([sam], [joined], { linked: false });
+    await p.press('Change Ortiz, Sam');
+    expect(p.text()).toContain('Job title for Ortiz, Sam');
+    expect(p.text()).not.toMatch(/Link to|earlier hours|linked/i);
+    expect(p.buttons()).not.toContain('Unlink');
+    await p.close();
   });
 
-  it('offers Show earlier hours among the changes of a claimed crew row that is linked, and on no other', () => {
+  it('offers Show earlier hours among the changes of a claimed crew row that is linked to someone the page holds, and on no other', () => {
     draw([], []);
-    const claimed = { ...joined, employee_id: 'emp_ortiz', person_from: JOINED };
-    const shown = (row: RosterRow) => renderToStaticMarkup(createElement(EarlierHours, { row, people: [sam], onYes: () => {} })).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const shown = (row: RosterRow, people: Employee[] | null = [sam]) =>
+      renderToStaticMarkup(createElement(EarlierHours, { row, people, onYes: () => {} })).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     expect(shown(claimed)).toBe('Show earlier hours');
     // A supervisor's row reads everything already; a row with nothing held back has nothing to show; nor has a server without the columns.
     expect(shown({ ...claimed, role: 'supervisor' })).toBe('');
     expect(shown({ ...claimed, person_from: null })).toBe('');
     expect(shown(unlinked)).toBe('');
     expect(shown(joined)).toBe('');
+    // The question names whose hours the write opens: with that person not held, or the records not loaded, there is nobody to name.
+    expect(shown(claimed, [person('emp_park', 'Lee', 'Park')])).toBe('');
+    expect(shown(claimed, null)).toBe('');
+  });
+
+  it('asks before it shows earlier hours, with the question and both answers, and writes only on the yes', async () => {
+    const p = await pressable([sam], [claimed]);
+    await p.press('Change Ortiz, Sam');
+    const QUESTION = 'Show Sam Ortiz the hours and paid leave recorded for them before Nov 2? Do this only when you are sure this sign-in is Sam Ortiz’s.';
+    expect(p.text()).not.toContain(QUESTION);
+    await p.press('Show earlier hours');
+    expect(p.text()).toContain(`${QUESTION} Show earlier hours Cancel`);
+    // Cancel writes nothing, and puts the question away.
+    await p.press('Cancel');
+    expect(db.roster).toEqual([claimed]);
+    expect(p.text()).not.toContain(QUESTION);
+    // The yes clears person_from, and nothing else on the row.
+    await p.press('Show earlier hours');
+    expect(p.text()).toContain(QUESTION);
+    await p.press('Show earlier hours');
+    expect(db.roster).toEqual([{ ...claimed, person_from: null }]);
+    expect(p.text()).toContain(PEOPLE_SAVED);
+    // Shown, there is nothing more to show.
+    expect(p.buttons()).not.toContain('Show earlier hours');
+    await p.close();
+  });
+
+  it('says whom a row is linked to among its changes, and unlinks it only on the yes of its question', async () => {
+    const p = await pressable([sam], [claimed]);
+    // Behind Change, not in the row.
+    expect(p.text()).not.toContain('Linked to');
+    await p.press('Change Ortiz, Sam');
+    expect(p.text()).toContain('Linked to Sam Ortiz in the app. Unlink');
+    const QUESTION = 'Unlink this sign-in from Sam Ortiz? Their phone stops getting Sam Ortiz’s hours and paid leave, and requests assigned to Sam Ortiz can no longer be worked from it.';
+    expect(p.text()).not.toContain(QUESTION);
+    await p.press('Unlink');
+    expect(p.text()).toContain(`${QUESTION} Unlink Cancel`);
+    // Cancel writes nothing, and puts the question away.
+    await p.press('Cancel');
+    expect(db.roster).toEqual([claimed]);
+    expect(p.text()).not.toContain(QUESTION);
+    // The yes takes the link off, and nothing else on the row. An account holds the row, and its phone gets that.
+    await p.press('Unlink');
+    await p.press('Unlink');
+    expect(db.roster).toEqual([{ ...claimed, employee_id: null }]);
+    expect(p.text()).toContain(PEOPLE_SAVED);
+    // Unlinked, the row says nothing of a link among its changes, and offers Link to again.
+    expect(p.text()).not.toContain('Linked to');
+    expect(p.buttons()).not.toContain('Unlink');
+    expect(p.buttons()).toContain('Link to Sam Ortiz: Ortiz, Sam');
+    await p.close();
+  });
+
+  it('unlinks a row whoever holds it, a supervisor’s and one nobody joined on included, and says Saved alone when no phone has anything new', async () => {
+    const lee = person('emp_park', 'Lee', 'Park', { role: 'supervisor' });
+    const boss = { ...rosterRow({ first_name: 'Lee', last_name: 'Park', role: 'supervisor', user_id: 'user-office', claimed_at: JOINED }), employee_id: 'emp_park', person_from: JOINED };
+    const open = { ...nobodyOn, employee_id: 'emp_ortiz' };
+    const p = await pressable([sam, lee], [open, boss]);
+    await p.press('Change Park, Lee');
+    expect(p.text()).toContain('Linked to Lee Park in the app. Unlink');
+    await p.press('Done Park, Lee');
+    await p.press('Change Ortiz, Sam');
+    await p.press('Unlink');
+    await p.press('Unlink');
+    expect(db.roster.map((r) => r.employee_id)).toEqual([null, 'emp_park']);
+    // Nobody has joined on the row, so the words do not say a phone gets anything.
+    expect(p.text()).toMatch(/1 joined with their own account\. Saved\. Name /);
+    expect(p.text()).not.toContain(PEOPLE_SAVED);
+    await p.close();
+  });
+
+  it('names nobody when the page does not hold the person a row is linked to, and still unlinks it', async () => {
+    draw([], []);
+    const drawn = (row: RosterRow, people: Employee[] | null) =>
+      renderToStaticMarkup(createElement(LinkedTo, { row, people, onUnlink: () => {} })).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    expect(drawn(claimed, [sam])).toBe('Linked to Sam Ortiz in the app. Unlink');
+    // Someone taken off the app's roster is still someone the page holds.
+    expect(drawn(claimed, [{ ...sam, active: false }])).toBe('Linked to Sam Ortiz in the app. Unlink');
+    expect(drawn(claimed, [])).toBe('Linked to a person this page does not have. Unlink');
+    expect(drawn(claimed, null)).toBe('Linked to a person this page does not have. Unlink');
+    // A row that names nobody, and one from a server without the column, say nothing and offer nothing.
+    expect(drawn(unlinked, [sam])).toBe('');
+    expect(drawn(joined, [sam])).toBe('');
+
+    // The app's roster did not load: the page cannot name the person, and what a sign-in reads must not wait for a load.
+    const p = await pressable([sam], [claimed], { recordsError: 'Could not reach the MineMuster server.' });
+    await p.press('Change Ortiz, Sam');
+    expect(p.text()).toContain('Linked to a person this page does not have. Unlink');
+    expect(p.buttons()).not.toContain('Show earlier hours');
+    await p.press('Unlink');
+    expect(p.text()).toContain(
+      'Unlink this sign-in from that person? Their phone stops getting that person’s hours and paid leave, and requests assigned to that person can no longer be worked from it. Unlink Cancel',
+    );
+    await p.press('Unlink');
+    expect(db.roster).toEqual([{ ...claimed, employee_id: null }]);
+    await p.close();
+  });
+
+  it('changes nothing from a page that is behind: a row linked to someone else since is not unlinked, and the page says to reload', async () => {
+    const p = await pressable([sam, person('emp_park', 'Lee', 'Park')], [claimed]);
+    await p.press('Change Ortiz, Sam');
+    // Another supervisor unlinked the row and linked it to Lee Park since this page read it.
+    db.roster[0].employee_id = 'emp_park';
+    await p.press('Unlink');
+    await p.press('Unlink');
+    expect(db.roster[0].employee_id).toBe('emp_park');
+    expect(p.text()).toContain(CHANGED);
+    await p.close();
+  });
+
+  it('writes the link when Link to is pressed, on a row someone joined on and on one nobody has, and says when it counts', async () => {
+    const p = await pressable([sam], [nobodyOn]);
+    await p.press('Link to Sam Ortiz: Ortiz, Sam');
+    expect(db.roster).toEqual([{ ...nobodyOn, employee_id: 'emp_ortiz' }]);
+    expect(p.text()).toContain('Saved. It counts once someone joins on this row.');
+    expect(p.text()).not.toContain(PEOPLE_SAVED);
+    // Linked, the row offers it no more.
+    expect(p.buttons()).not.toContain('Link to Sam Ortiz: Ortiz, Sam');
+    await p.close();
+
+    const held = await pressable([sam], [unlinked]);
+    await held.press('Link to Sam Ortiz: Ortiz, Sam');
+    expect(db.roster).toEqual([claimed]);
+    expect(held.text()).toContain(PEOPLE_SAVED);
+    await held.close();
+  });
+
+  it('says what the server said when Link to is refused, and leaves the row as it was', async () => {
+    // The person was taken off the app's roster on the server since the page read them.
+    const p = await pressable([sam], [nobodyOn]);
+    db.people = [];
+    await p.press('Link to Sam Ortiz: Ortiz, Sam');
+    expect(db.roster).toEqual([nobodyOn]);
+    expect(p.text()).toContain('Sam Ortiz is no longer on the app’s roster, so the sign-in was not linked. Load the page again.');
+    await p.close();
+  });
+
+  it('links the rows it puts on the sign-in roster for people in the app only when the server keeps the link and the app’s roster is loaded', async () => {
+    const PUT = 'Put on the sign-in roster: Ortiz, Sam';
+    // Two people are on the phones with no row, so the list stays on the page, with what it says, after one is put on.
+    const onPhones = [sam, person('emp_lark', 'Bo', 'Lark')];
+    // A server with the column: the row comes back naming nobody, and the page links it to the person it was made from.
+    const p = await pressable(onPhones, []);
+    await p.press(PUT);
+    expect(db.roster).toMatchObject([{ first_name: 'Sam', last_name: 'Ortiz', employee_id: 'emp_ortiz' }]);
+    expect(p.text()).toContain('1 person put on the sign-in roster.');
+    expect(p.buttons()).not.toContain(PUT);
+    await p.close();
+
+    // A server from before the column: the row comes back without the key, so no link is written and nothing is said of one.
+    const before = await pressable(onPhones, [], { linked: false });
+    await before.press(PUT);
+    expect(db.roster).toMatchObject([{ first_name: 'Sam', last_name: 'Ortiz' }]);
+    expect('employee_id' in db.roster[0]).toBe(false);
+    expect(before.text()).toContain('1 person put on the sign-in roster.');
+    expect(before.text()).not.toMatch(/link/i);
+    await before.close();
+
+    // The app's roster did not load, so the page cannot be sure whose row it is: the row goes on, and names nobody.
+    const blind = await pressable(onPhones, [], { recordsError: 'Could not reach the MineMuster server.' });
+    await blind.press(PUT);
+    expect(db.roster).toMatchObject([{ first_name: 'Sam', last_name: 'Ortiz', employee_id: null }]);
+    expect(blind.text()).toContain('1 person put on the sign-in roster.');
+    await blind.close();
+
+    // All at once: each row is linked to the person it was made from.
+    const all = await pressable(onPhones, []);
+    await all.press('Put all 2 on the sign-in roster');
+    expect(db.roster).toMatchObject([
+      { first_name: 'Bo', last_name: 'Lark', employee_id: 'emp_lark' },
+      { first_name: 'Sam', last_name: 'Ortiz', employee_id: 'emp_ortiz' },
+    ]);
+    await all.close();
+  });
+
+  it('clears the Add form after an addition whose only leftover is a link: everything typed was written', async () => {
+    // Sam Ortiz is in the app, and a row taken off still names them: the server keeps one row to a person.
+    const theirs = { ...rosterRow({ first_name: 'Sam J', last_name: 'Ortiz', active: false, user_id: 'user-ortiz', claimed_at: JOINED }), employee_id: 'emp_ortiz', person_from: JOINED };
+    const p = await pressable([sam], [theirs]);
+    await p.fill('First name', 'Sam');
+    await p.fill('Last name', 'Ortiz');
+    await p.fill('Job title', 'Crusher');
+    expect([p.field('First name'), p.field('Last name'), p.field('Job title')]).toEqual(['Sam', 'Ortiz', 'Crusher']);
+    await p.press('Add to the roster');
+    // The row is on, and the link is not: the page says so, and the form is ready for the next person.
+    expect(db.roster).toMatchObject([theirs, { first_name: 'Sam', last_name: 'Ortiz', title: 'Crusher', employee_id: null }]);
+    expect(p.text()).toContain('Sam Ortiz is on the roster. In the app already. Sam Ortiz is already linked to another row on the sign-in roster. A person has one row.');
+    expect([p.field('First name'), p.field('Last name'), p.field('Job title')]).toEqual(['', '', '']);
+    await p.close();
+  });
+
+  it('keeps what was typed in the Add form when the addition itself was not made', async () => {
+    const p = await pressable([sam], [nobodyOn]);
+    await p.fill('First name', 'Sam');
+    await p.fill('Last name', 'Ortiz');
+    await p.press('Add to the roster');
+    expect(p.text()).toContain('Sam Ortiz is on the sign-in roster already. To change them, use Change beside their name.');
+    expect([p.field('First name'), p.field('Last name')]).toEqual(['Sam', 'Ortiz']);
+    await p.close();
   });
 });
