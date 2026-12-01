@@ -59,7 +59,8 @@ export { KEEP_BYTES, keepFrom, trimReceived } from './keep';
  *   makes of the two, with its words, and S is R's version, so what the phone
  *   added goes to the company on top of the version it was put on. A request's
  *   completion made here that onTop does not take also takes back the date
- *   fixed it wrote on the phone's copy of its exam.
+ *   fixed it wrote on the phone's copy of its exam, unless the company holds
+ *   that copy as it is: a date fixed the company holds is never taken back.
  *
  * In a browser (`web`) every sentence says "this browser" where it would say
  * "this phone".
@@ -293,8 +294,19 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
   const fresh: ReceiveNotice[] = [];
   let mrfSeq = state.mrfSeq;
   let cursor = r.cursor;
-  /** onTop's context, with the phone's exams as the page has left them so far: a completion not taken reopens its line. */
-  const withExams: OnTopContext = { ...ctx, examOf: (examId) => recordsOf('exam').get(examId) as AreaExam | undefined };
+  /**
+   * onTop's context, with the phone's exams as the page has left them so far: a completion not taken reopens its line.
+   * Never an exam the company holds as it is, its version the one the company confirmed and its key not unconfirmed: a
+   * date fixed on it is the company's, and is never taken back.
+   */
+  const withExams: OnTopContext = {
+    ...ctx,
+    examOf: (examId) => {
+      const exam = recordsOf('exam').get(examId) as AreaExam | undefined;
+      const key = `exam:${examId}`;
+      return exam && revOf(exam) === synced[key] && unconfirmed[key] !== true ? undefined : exam;
+    },
+  };
 
   // 1. The seven kinds, by the table.
   for (const row of rows) {

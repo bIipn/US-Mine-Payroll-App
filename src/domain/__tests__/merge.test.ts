@@ -804,6 +804,39 @@ it('a completion made here that is not taken takes back the date fixed it wrote 
   }
 });
 
+it('a completion made here that is not taken never takes back a date fixed the company holds: one on the person’s own exam, taken while the completion came back stale', () => {
+  // Bo made the exam and sent request #1042 on line two, which was assigned to him. With no signal he completed it, and
+  // the completion wrote its date fixed on his own line. Both went in one send: the company took the date fixed (the
+  // exam's maker may record one himself), and the completion came back stale, as the office had given the request to
+  // Avery first.
+  const found = examined('ex_bo', BO, at(20, 6));
+  const exam = { ...found, rows: found.rows.map((r) => (r.id === 'row-2' ? { ...r, mrfId: 'mrf_1042' } : r)) };
+  const asked: Mrf = { ...assigned(requested('mrf_1042', 1042, BO, at(20, 7)), ANA, BO, at(20, 8)), examId: 'ex_bo', findingKey: 'row:row-2' };
+  const bos = completed(asked, BO, at(20, 11), 'Guard bolted back on');
+  const fixed = { ...exam, rows: exam.rows.map((r) => (r.id === 'row-2' ? { ...r, fixed: { at: at(20, 11), by: BO, note: 'Guard bolted back on' } } : r)) };
+  const toAvery = assigned(asked, ANA, AVERY, at(20, 9));
+  // The exam with its date fixed is the version the company confirmed; the request is changed here.
+  const before = holding(holding(phone({}, { role: 'employee' }), 'exam', fixed, fixed), 'mrf', bos, asked);
+  const notice = 'Request #1042 was not taken as completed: it is assigned to Avery Quill now. Your remarks are kept here: “Guard bolted back on”.';
+
+  // The request's row alone; then the exam's on the same page, after it as the company's list has them, or before it.
+  for (const page of [[rowOf('mrf', toAvery)], [rowOf('mrf', toAvery), rowOf('exam', fixed)], [rowOf('exam', fixed), rowOf('mrf', toAvery)]]) {
+    const after = mergePage(before, page, reader(BO));
+    expect(after.mrfs).toEqual([toAvery]);
+    // The line keeps the date fixed the company holds, and nothing says the condition is open again.
+    expect(after.exams).toEqual([fixed]);
+    expect(words(after)).toEqual([notice]);
+    // In step with the company: nothing waits, so nothing would take the date fixed off there.
+    expect(waiting(after)).toEqual([]);
+  }
+
+  // With no proof the company holds that version (unconfirmed), the date fixed is taken back, as from a copy changed here.
+  const unproven = holding(holding(phone({}, { role: 'employee', unconfirmed: { 'exam:ex_bo': true } }), 'exam', fixed, fixed), 'mrf', bos, asked);
+  const reopened = mergePage(unproven, [rowOf('mrf', toAvery)], reader(BO));
+  expect(reopened.exams).toEqual([exam]);
+  expect(words(reopened)).toEqual([`${notice} The condition on the pre shift exam is open again.`]);
+});
+
 it('what was signed stands as the company has it: the phone’s copy of a checklist or an exam never wins, and only its additions go on', () => {
   // Sam's checklist and exam. The phone's copies differ from what was signed (as no build of the app writes them): other
   // answers and lines, and besides, a decision, a request pointer and a date fixed. The company's moved: another

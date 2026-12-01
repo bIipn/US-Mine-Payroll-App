@@ -48,7 +48,8 @@ export interface OnTopContext {
   unitOf(equipmentId: string | undefined): string;
   /**
    * The phone's copy of an exam, as the merge has it so far: a completion made here that is not taken takes back the
-   * date fixed it wrote there. Left out, nothing is taken back.
+   * date fixed it wrote there. None for a copy the company holds as it is, as a date fixed there is the company's.
+   * Left out, nothing is taken back.
    */
   examOf?(examId: string): AreaExam | undefined;
 }

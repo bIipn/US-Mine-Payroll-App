@@ -1755,6 +1755,69 @@ describe('sending, in an order the server can take', () => {
     stop();
   });
 
+  it('before stage D: a completion made with no signal on a request given to someone else first is not taken, and the date fixed it wrote on the person’s own exam stands, as the company took it', async () => {
+    // Lee Park found the loose rail on his own exam and sent a request on that line, which Ana Diaz assigned to him.
+    // Migrations 1 to 3: a change made from an older version is superseded. An exam's maker may record a date fixed
+    // himself, and the first date fixed on a line stands: a change that takes one off is refused as signed.
+    const { app, useStore, stop } = phone();
+    useStore.setState({ shifts: [] });
+    const g = useStore.getState;
+    const avery = g().employees.find((e) => e.lastName === 'Quill')!;
+    const server = company(app, { standing: { role: 'employee', name: LEE, person: null, personFrom: null } });
+    server.hold('employee', lee);
+    const found = examOf('ex-lee', 'emp-lee', NOW - 3 * HOUR);
+    const sentOn = { ...found, rows: found.rows.map((r) => (r.id === 'r1' ? { ...r, mrfId: 'mrf-3' } : r)) };
+    server.hold('exam', sentOn);
+    const request = requestOf('mrf-3', 103, {
+      requestedBy: 'emp-lee',
+      examId: 'ex-lee',
+      findingKey: 'row:r1',
+      assignedTo: 'emp-lee',
+      history: [
+        { at: NOW - 2 * HOUR, by: 'emp-lee', status: 'open' },
+        { at: NOW - HOUR, by: 'emp-ana', status: 'open', assignedTo: 'emp-lee' },
+      ],
+    });
+    server.hold('mrf', request);
+    const takesAFixOff = (change: Change) => {
+      const theirs = server.rows.find((r) => r.kind === 'exam' && r.id === change.id)?.data as AreaExam | undefined;
+      const mine = change.record as AreaExam | null;
+      return change.kind === 'exam' && !!theirs && !!mine && theirs.rows.some((r) => r.fixed && !mine.rows.find((l) => l.id === r.id)?.fixed);
+    };
+    const sent = keeping(server, app, (change) => (takesAFixOff(change) ? 'signed' : null));
+    server.connect();
+    await run();
+    expect(g().session?.employeeId).toBe('emp-lee');
+
+    // With no signal, Lee completes the request: the completion, and the date fixed on his own line.
+    expect(g().completeMrf('mrf-3', { remarks: 'Rail welded back on' })).toEqual({ ok: true });
+    // Meanwhile Ana gives the request to Avery on the dashboard.
+    const toAvery: Mrf = { ...request, assignedTo: avery.id, history: [...request.history, { at: NOW - 30 * MINUTE, by: 'emp-ana', status: 'open', assignedTo: avery.id }] };
+    server.hold('mrf', toAvery);
+    sent.asked.length = 0;
+    sent.took.length = 0;
+    await app.sync.syncNow();
+    await run();
+    // His own exam goes with the completion. The completion was made from the version before: stale. The date fixed is
+    // taken, as his own.
+    expect(sent.asked.map((a) => a.keys)).toEqual([['mrf:mrf-3', 'exam:ex-lee']]);
+    expect(sent.took).toEqual(['exam:ex-lee']);
+    // Read again: the company's request stands and Lee's completion is not taken. The date fixed the company holds stays,
+    // and nothing says the condition is open again.
+    const s = g();
+    expect(s.mrfs.find((m) => m.id === 'mrf-3')).toEqual(toAvery);
+    expect(s.exams.find((x) => x.id === 'ex-lee')!.rows[0].fixed).toMatchObject({ by: 'emp-lee', note: 'Rail welded back on' });
+    expect(s.receiving!.notices.map((n) => n.words)).toEqual([
+      'Request #103 was not taken as completed: it is assigned to Avery Quill now. Your remarks are kept here: “Rail welded back on”.',
+    ]);
+    // In step with the company: nothing held, nothing waiting.
+    expect(s.synced['exam:ex-lee']).toBe(app.domain.revOf(s.exams.find((x) => x.id === 'ex-lee')));
+    expect(s.receiving!.held).toEqual({});
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 0, notTaken: 0 });
+    expect(fixedAtTheCompany(server)).toMatchObject({ by: 'emp-lee', note: 'Rail welded back on' });
+    stop();
+  });
+
   it('reads and sends again when a change of the seven kinds was made from an older version, and ends in step', async () => {
     const { app, useStore, stop } = phone();
     useStore.setState({ shifts: [] });
