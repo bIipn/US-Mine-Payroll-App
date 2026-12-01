@@ -321,8 +321,10 @@ describe('what push_records answered', () => {
     // Every kind comes with the read in use: each is read as the four kinds always were.
     expect(readPushAnswer(answer, many, SYNC_KINDS)).toEqual({
       // A reason the phone does not know still counts as sent, as it does for the four kinds.
+      // So does `taken` on a unit, which is no answer of the four kinds' (below).
       took: [
         { key: 'mrf:m2', rev: 'r13' },
+        { key: 'equipment:u1', rev: 'r8' },
         { key: 'denied:d2', rev: 'r14' },
       ],
       stale: [
@@ -330,7 +332,6 @@ describe('what push_records answered', () => {
         { key: 'mrf:m1', rev: 'r2' },
         { key: 'exam:x1', rev: 'r3' },
         { key: 'leave:l1', rev: 'deleted' },
-        { key: 'equipment:u1', rev: 'r8' },
         { key: 'areaSheet:a1', rev: 'r9' },
       ],
       floored: [{ key: 'equipment:u2', rev: 'r12', floor: 'defect' }],
@@ -349,15 +350,20 @@ describe('what push_records answered', () => {
     const some = readPushAnswer(answer, many, [...REFERENCE_KINDS, 'shift']);
     expect(some.stale).toEqual([
       { key: 'shift:s1', rev: 'r1' },
-      { key: 'equipment:u1', rev: 'r8' },
       { key: 'areaSheet:a1', rev: 'r9' },
     ]);
     expect(some.unconfirmed.map((c) => c.key)).toEqual(['mrf:m1', 'exam:x1', 'leave:l1', 'inspection:i1', 'opLog:o1', 'denied:d1', 'denied:d2']);
 
-    // The server never answers `taken` for the four kinds (a record of theirs it already holds is `copy`).
-    // Were it to, the change is stale with the rest, whichever read is in use: never counted as sent.
-    const unit = [change('equipment:u1', 'r8')];
-    expect(readPushAnswer({ accepted: [], ignored: [{ key: 'equipment:u1', rev: 'r8', reason: 'taken' }] }, unit)).toEqual({ ...nothing, stale: [{ key: 'equipment:u1', rev: 'r8' }] });
+    // `taken` is the server's answer for a record another account sent first, which only the seven kinds are:
+    // a record of the four kinds it already holds is `copy`. So `taken` is stale for each of the seven, and for
+    // one of the four it is read as it always was, whichever read is in use: counted as sent, and not listed.
+    for (const kind of SYNC_KINDS) {
+      const one = [change(`${kind}:k1`, 'r1')];
+      const taken = { accepted: [], ignored: [{ key: `${kind}:k1`, rev: 'r1', reason: 'taken' }] };
+      const four = (REFERENCE_KINDS as readonly string[]).includes(kind);
+      expect({ kind, ...readPushAnswer(taken, one, SYNC_KINDS) }).toEqual({ kind, ...nothing, [four ? 'took' : 'stale']: [{ key: `${kind}:k1`, rev: 'r1' }] });
+      if (four) expect({ kind, ...readPushAnswer(taken, one) }).toEqual({ kind, ...nothing, took: [{ key: `${kind}:k1`, rev: 'r1' }] });
+    }
   });
 
   it("reads the seven kinds' answers as today when only the four are received, listing the refusals it counts as sent in unconfirmed", () => {
@@ -402,9 +408,8 @@ describe('what push_records answered', () => {
       held: answer.held.map((c) => `${c.key.split(':')[1]} ${c.reason}`),
     });
     for (const kind of SYNC_KINDS) {
-      // `taken` is left out for the four kinds: the server never answers it for them (the test above).
-      const asked = reasons.filter((reason) => !(reason === 'taken' && four.includes(kind)));
-      const batch = asked.map((reason) => change(`${kind}:${reason}`, 'r1'));
+      // Every answer of every kind, 132 in all: none is left out.
+      const batch = reasons.map((reason) => change(`${kind}:${reason}`, 'r1'));
       const answer = { accepted: [], ignored: batch.map(({ key, id }) => ({ key, rev: 'r1', reason: id, ...(id === 'open_request' ? { floor: 'defect' } : null) })) };
       const before = !four.includes(kind)
         ? // One of the seven kinds: held for this sign-in, or the server keeps what it had and it counts as sent.
@@ -415,8 +420,8 @@ describe('what push_records answered', () => {
             held: ['supervisor_only supervisor_only', 'not_yours not_yours', 'signed signed'],
           }
         : {
-            // Only a unit has a floor.
-            took: kind === 'equipment' ? ['duplicate'] : ['duplicate', 'open_request'],
+            // Only a unit has a floor. `taken` is no answer of the four kinds', and counted as sent like any other the phone does not know.
+            took: kind === 'equipment' ? ['taken', 'duplicate'] : ['taken', 'duplicate', 'open_request'],
             stale: ['superseded', 'copy', 'deleted'],
             floored: kind === 'equipment' ? ['open_request defect'] : [],
             held: ['malformed malformed', 'private private', 'too_large too_large', 'supervisor_only supervisor_only', 'not_yours not_yours', 'signed signed'],
