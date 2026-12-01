@@ -20,6 +20,7 @@ import {
   readPushAnswer,
   readRows,
   readStanding,
+  readTrouble,
   readWaitingRequests,
   roleWords,
   serverWords,
@@ -27,7 +28,7 @@ import {
   type JoinAnswer,
   type ServerCompany,
 } from '../serverAnswers';
-import type { Change } from '../sync';
+import { missingRead, REFERENCE_KINDS, SYNC_KINDS, type Change } from '../sync';
 
 // Made-up companies and people only: this repository is public.
 const PIT_A: ServerCompany = { id: 'c-a', name: 'Test Pit A', role: 'employee', state: 'NV' };
@@ -210,7 +211,7 @@ describe('what push_records answered', () => {
   };
   const batch = [change('shift:s1', 'r1'), change('employee:e1', 'r2'), change('leave:l1', 'deleted')];
 
-  const nothing = { took: [], stale: [], floored: [], held: [] };
+  const nothing = { took: [], stale: [], floored: [], held: [], unconfirmed: [] };
 
   it('holds what the server will not take from this account instead of counting it as sent', () => {
     const answer = {
@@ -273,7 +274,190 @@ describe('what push_records answered', () => {
         { key: 'exam:x1', rev: 'r7', reason: 'not_yours' },
         { key: 'equipment:u3', rev: 'r8', reason: 'malformed' },
       ],
+      // Counted as sent, and listed: no proof the server holds that version.
+      unconfirmed: [
+        { key: 'shift:s2', rev: 'r5' },
+        { key: 'mrf:m1', rev: 'r9' },
+        { key: 'inspection:i1', rev: 'r10' },
+      ],
     });
+  });
+
+  it('counts superseded, copy, taken and deleted on a received kind as stale, and malformed, private and too_large as held', () => {
+    const many = [
+      change('shift:s1', 'r1'),
+      change('mrf:m1', 'r2'),
+      change('exam:x1', 'r3'),
+      change('leave:l1', 'deleted'),
+      change('inspection:i1', 'r5'),
+      change('opLog:o1', 'r6'),
+      change('denied:d1', 'r7'),
+      change('equipment:u1', 'r8'),
+      change('areaSheet:a1', 'r9'),
+      change('shift:s2', 'r10'),
+      change('exam:x2', 'r11'),
+      change('equipment:u2', 'r12'),
+      change('mrf:m2', 'r13'),
+      change('denied:d2', 'r14'),
+    ];
+    const answer = {
+      accepted: [{ key: 'mrf:m2', rev: 'r13' }],
+      ignored: [
+        { key: 'shift:s1', rev: 'r1', reason: 'superseded' },
+        { key: 'mrf:m1', rev: 'r2', reason: 'copy' },
+        { key: 'exam:x1', rev: 'r3', reason: 'taken' },
+        { key: 'leave:l1', rev: 'deleted', reason: 'deleted' },
+        { key: 'inspection:i1', rev: 'r5', reason: 'malformed', problem: 'Change 5 is a checklist with no answers.' },
+        { key: 'opLog:o1', rev: 'r6', reason: 'private' },
+        { key: 'denied:d1', rev: 'r7', reason: 'too_large' },
+        { key: 'equipment:u1', rev: 'r8', reason: 'taken' },
+        { key: 'areaSheet:a1', rev: 'r9', reason: 'superseded' },
+        { key: 'shift:s2', rev: 'r10', reason: 'signed' },
+        { key: 'exam:x2', rev: 'r11', reason: 'not_yours' },
+        { key: 'equipment:u2', rev: 'r12', reason: 'open_request', floor: 'defect' },
+        { key: 'denied:d2', rev: 'r14', reason: 'duplicate' },
+      ],
+    };
+    // Every kind comes with the read in use: each is read as the four kinds always were.
+    expect(readPushAnswer(answer, many, SYNC_KINDS)).toEqual({
+      // A reason the phone does not know still counts as sent, as it does for the four kinds.
+      took: [
+        { key: 'mrf:m2', rev: 'r13' },
+        { key: 'denied:d2', rev: 'r14' },
+      ],
+      stale: [
+        { key: 'shift:s1', rev: 'r1' },
+        { key: 'mrf:m1', rev: 'r2' },
+        { key: 'exam:x1', rev: 'r3' },
+        { key: 'leave:l1', rev: 'deleted' },
+        { key: 'equipment:u1', rev: 'r8' },
+        { key: 'areaSheet:a1', rev: 'r9' },
+      ],
+      floored: [{ key: 'equipment:u2', rev: 'r12', floor: 'defect' }],
+      held: [
+        { key: 'inspection:i1', rev: 'r5', reason: 'malformed' },
+        { key: 'opLog:o1', rev: 'r6', reason: 'private' },
+        { key: 'denied:d1', rev: 'r7', reason: 'too_large' },
+        { key: 'shift:s2', rev: 'r10', reason: 'signed' },
+        { key: 'exam:x2', rev: 'r11', reason: 'not_yours' },
+      ],
+      // Only a kind that does not come is listed here.
+      unconfirmed: [],
+    });
+
+    // Kind by kind: with the four and the shifts received, a shift is stale and a request is counted as sent, as before.
+    const some = readPushAnswer(answer, many, [...REFERENCE_KINDS, 'shift']);
+    expect(some.stale).toEqual([
+      { key: 'shift:s1', rev: 'r1' },
+      { key: 'equipment:u1', rev: 'r8' },
+      { key: 'areaSheet:a1', rev: 'r9' },
+    ]);
+    expect(some.unconfirmed.map((c) => c.key)).toEqual(['mrf:m1', 'exam:x1', 'leave:l1', 'inspection:i1', 'opLog:o1', 'denied:d1', 'denied:d2']);
+
+    // The server never answers `taken` for the four kinds (a record of theirs it already holds is `copy`).
+    // Were it to, the change is stale with the rest, whichever read is in use: never counted as sent.
+    const unit = [change('equipment:u1', 'r8')];
+    expect(readPushAnswer({ accepted: [], ignored: [{ key: 'equipment:u1', rev: 'r8', reason: 'taken' }] }, unit)).toEqual({ ...nothing, stale: [{ key: 'equipment:u1', rev: 'r8' }] });
+  });
+
+  it("reads the seven kinds' answers as today when only the four are received, listing the refusals it counts as sent in unconfirmed", () => {
+    const seven = ['shift', 'denied', 'leave', 'inspection', 'opLog', 'exam', 'mrf'] as const;
+    // Every reason the server sets a change aside for that is not about this phone's sign-in.
+    const setAside = ['superseded', 'copy', 'taken', 'deleted', 'malformed', 'private', 'too_large', 'duplicate'] as const;
+    const many = seven.flatMap((kind) => setAside.map((reason) => change(`${kind}:${reason}`, `r-${reason}`)));
+    const answer = { accepted: [], ignored: many.map(({ key, rev, id }) => ({ key, rev, reason: id })) };
+    const counted = many.map(({ key, rev }) => ({ key, rev }));
+    // The server keeps what it had, and the phone counts each as sent, as it always has. Each is listed too.
+    expect(readPushAnswer(answer, many, REFERENCE_KINDS)).toEqual({ ...nothing, took: counted, unconfirmed: counted });
+    expect(readPushAnswer(answer, many)).toEqual({ ...nothing, took: counted, unconfirmed: counted });
+
+    // What the server took is not listed, nor what it holds for this phone's sign-in, which is not counted as sent.
+    const mine = [change('leave:l1', 'r1'), change('shift:s1', 'r2'), change('exam:x1', 'r3'), change('mrf:m1', 'r4')];
+    const refused = {
+      accepted: [{ key: 'leave:l1', rev: 'r1' }],
+      ignored: [
+        { key: 'shift:s1', rev: 'r2', reason: 'signed' },
+        { key: 'exam:x1', rev: 'r3', reason: 'not_yours' },
+        { key: 'mrf:m1', rev: 'r4', reason: 'supervisor_only' },
+      ],
+    };
+    expect(readPushAnswer(refused, mine, REFERENCE_KINDS)).toEqual({
+      ...nothing,
+      took: [{ key: 'leave:l1', rev: 'r1' }],
+      held: [
+        { key: 'shift:s1', rev: 'r2', reason: 'signed' },
+        { key: 'exam:x1', rev: 'r3', reason: 'not_yours' },
+        { key: 'mrf:m1', rev: 'r4', reason: 'supervisor_only' },
+      ],
+    });
+  });
+
+  it('reads every kind’s answers as it did before a phone received the seven kinds, when no kinds are named', () => {
+    const four: readonly string[] = REFERENCE_KINDS;
+    const reasons = ['superseded', 'copy', 'deleted', 'taken', 'malformed', 'private', 'too_large', 'supervisor_only', 'not_yours', 'signed', 'duplicate', 'open_request'] as const;
+    const lists = (answer: ReturnType<typeof readPushAnswer>) => ({
+      took: answer.took.map((c) => c.key.split(':')[1]),
+      stale: answer.stale.map((c) => c.key.split(':')[1]),
+      floored: answer.floored.map((c) => `${c.key.split(':')[1]} ${c.floor}`),
+      held: answer.held.map((c) => `${c.key.split(':')[1]} ${c.reason}`),
+    });
+    for (const kind of SYNC_KINDS) {
+      // `taken` is left out for the four kinds: the server never answers it for them (the test above).
+      const asked = reasons.filter((reason) => !(reason === 'taken' && four.includes(kind)));
+      const batch = asked.map((reason) => change(`${kind}:${reason}`, 'r1'));
+      const answer = { accepted: [], ignored: batch.map(({ key, id }) => ({ key, rev: 'r1', reason: id, ...(id === 'open_request' ? { floor: 'defect' } : null) })) };
+      const before = !four.includes(kind)
+        ? // One of the seven kinds: held for this sign-in, or the server keeps what it had and it counts as sent.
+          {
+            took: ['superseded', 'copy', 'deleted', 'taken', 'malformed', 'private', 'too_large', 'duplicate', 'open_request'],
+            stale: [],
+            floored: [],
+            held: ['supervisor_only supervisor_only', 'not_yours not_yours', 'signed signed'],
+          }
+        : {
+            // Only a unit has a floor.
+            took: kind === 'equipment' ? ['duplicate'] : ['duplicate', 'open_request'],
+            stale: ['superseded', 'copy', 'deleted'],
+            floored: kind === 'equipment' ? ['open_request defect'] : [],
+            held: ['malformed malformed', 'private private', 'too_large too_large', 'supervisor_only supervisor_only', 'not_yours not_yours', 'signed signed'],
+          };
+      expect({ kind, ...lists(readPushAnswer(answer, batch)) }).toEqual({ kind, ...before });
+      // The four kinds are what is received when none are named.
+      expect(lists(readPushAnswer(answer, batch, REFERENCE_KINDS))).toEqual(before);
+    }
+  });
+
+  it('a not_yours answer on a key the caller names counts as stale', () => {
+    const fixes = [change('exam:x1', 'r1'), change('inspection:i1', 'r2'), change('exam:x2', 'r3'), change('exam:x3', 'r4')];
+    const answer = {
+      accepted: [],
+      ignored: [
+        { key: 'exam:x1', rev: 'r1', reason: 'not_yours' },
+        { key: 'inspection:i1', rev: 'r2', reason: 'not_yours' },
+        { key: 'exam:x2', rev: 'r3', reason: 'not_yours' },
+        { key: 'exam:x3', rev: 'r4', reason: 'signed' },
+      ],
+    };
+    const named = new Set(['exam:x1', 'inspection:i1', 'exam:x3']);
+    // Whichever read is in use.
+    for (const received of [REFERENCE_KINDS, SYNC_KINDS]) {
+      expect(readPushAnswer(answer, fixes, received, named)).toEqual({
+        ...nothing,
+        stale: [
+          { key: 'exam:x1', rev: 'r1' },
+          { key: 'inspection:i1', rev: 'r2' },
+        ],
+        // A key that was not named is held as before, and so is a named one the server refused for another reason.
+        held: [
+          { key: 'exam:x2', rev: 'r3', reason: 'not_yours' },
+          { key: 'exam:x3', rev: 'r4', reason: 'signed' },
+        ],
+      });
+      // With no keys named, every one is held.
+      for (const none of [undefined, new Set<string>()]) {
+        expect(readPushAnswer(answer, fixes, received, none)).toMatchObject({ stale: [], held: [{ key: 'exam:x1' }, { key: 'inspection:i1' }, { key: 'exam:x2' }, { key: 'exam:x3' }] });
+      }
+    }
   });
 
   it('only counts what was in the batch, at the version that was sent', () => {
@@ -377,8 +561,19 @@ describe('what read_shared_records and the roster answered', () => {
     expect(readRows([])).toEqual([]);
   });
 
+  it('reads rows of every kind, and throws on a kind the app does not have', () => {
+    const page = SYNC_KINDS.map((kind, i) => ({ kind, id: kind === 'settings' ? 'company' : `${kind}-1`, rev: `r${i}`, seq: i + 1, deleted: false, data: { id: `${kind}-1` } }));
+    expect(readRows(page)).toEqual(page);
+    expect(readRows(page).map((r) => r.kind)).toEqual(['settings', 'employee', 'equipment', 'areaSheet', 'shift', 'denied', 'leave', 'inspection', 'opLog', 'exam', 'mrf']);
+    // A record taken out of the company's records comes as a deletion, with no data.
+    expect(readRows([{ kind: 'leave', id: 'lv-1', rev: 'deleted', seq: '12', deleted: true, data: null }])).toEqual([{ kind: 'leave', id: 'lv-1', rev: 'deleted', seq: 12, deleted: true, data: null }]);
+    for (const kind of ['badge', 'payRate', 'Shift', 'shifts', '', 7, null, undefined]) {
+      expect(() => readRows([page[4], { ...row, kind }])).toThrow(/does not understand/);
+    }
+  });
+
   it('throws on a page it cannot read, so the round treats it as one that did not get through', () => {
-    for (const bad of [null, {}, [null], [{ ...row, kind: 'shift' }], [{ ...row, seq: 'x' }], [{ ...row, id: 3 }], [{ ...row, deleted: 'no' }], [{ ...row, rev: undefined }]]) {
+    for (const bad of [null, {}, [null], [{ ...row, kind: 'badge' }], [{ ...row, seq: 'x' }], [{ ...row, id: 3 }], [{ ...row, deleted: 'no' }], [{ ...row, rev: undefined }]]) {
       expect(() => readRows(bad)).toThrow(/does not understand/);
     }
   });
@@ -404,6 +599,33 @@ describe('what read_shared_records and the roster answered', () => {
       trouble: 'closed',
       message: 'MineMuster is not active for this company.',
     });
+  });
+
+  it('marks a read the server does not have yet, and no other failure of the read', () => {
+    const none = { code: 'PGRST202', message: 'Could not find the function public.read_company_records(after, company_id, max, since) in the schema cache', status: 404 };
+    const missing = readTrouble(none);
+    expect(missing).toMatchObject({ trouble: 'server', message: 'The company server is not ready to take records yet.', missingRead: true });
+    expect(missing).toBeInstanceOf(Error);
+    expect(missingRead(missing)).toBe(true);
+    // The same answer to any other call is not marked.
+    expect(missingRead(pushTrouble(none))).toBe(false);
+    // Every other failure of the read says what it always has, with no mark.
+    const others = [
+      undefined,
+      { message: 'TypeError: Failed to fetch' },
+      { message: 'AbortError: The operation was aborted.' },
+      { code: 'PGRST301' },
+      { code: 'PT404', message: 'No such company.', status: 404 },
+      { code: 'PT402', message: 'MineMuster is not active for this company.', status: 402 },
+      { code: '42501' },
+      { code: 'PGRST002', status: 503 },
+      { code: 'XX000', status: 500 },
+    ];
+    for (const e of others) {
+      const error = readTrouble(e);
+      expect({ trouble: error.trouble, message: error.message }).toEqual({ trouble: pushTrouble(e).trouble, message: pushTrouble(e).message });
+      expect(missingRead(error)).toBe(false);
+    }
   });
 });
 

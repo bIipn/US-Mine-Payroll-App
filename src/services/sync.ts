@@ -341,7 +341,7 @@ async function receive(target: SyncTransport, company: string, account: string, 
     const asked = Date.now();
     let rows;
     try {
-      rows = await callWithin((s) => target.pull!(r.cursor, r.pageSize, s), SEND_TIMEOUT_MS, signal);
+      rows = await callWithin((s) => target.pull!(r.cursor, r.pageSize, null, 'reference', s), SEND_TIMEOUT_MS, signal);
     } catch (error) {
       if (timedOut(error) && current()) store().setReceivePageSize(ctx, Math.max(1, Math.floor(r.pageSize / 2)));
       throw error;

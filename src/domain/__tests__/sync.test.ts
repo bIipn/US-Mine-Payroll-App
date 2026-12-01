@@ -7,6 +7,7 @@ import {
   DELETED,
   fitsServer,
   markSent,
+  missingRead,
   receiveWords,
   retryDelay,
   revOf,
@@ -15,6 +16,7 @@ import {
   SERVER_LIMITS,
   sortedChanges,
   stableJson,
+  SYNC_KINDS,
   syncWords,
   type Change,
   type PushAnswer,
@@ -40,7 +42,7 @@ const data: SyncData = { ...seed, denied: [], settings };
 /** Nobody is held back: the sample crew counts as the company's own people here. */
 const none = new Set<string>();
 /** The server took every one of these. */
-const answer = (took: readonly Pick<Change, 'key' | 'rev'>[]): PushAnswer => ({ took: [...took], stale: [], floored: [], held: [] });
+const answer = (took: readonly Pick<Change, 'key' | 'rev'>[]): PushAnswer => ({ took: [...took], stale: [], floored: [], held: [], unconfirmed: [] });
 
 describe('what a phone sends to the company’s server', () => {
   const all = changesToSend(data, {}, none);
@@ -172,6 +174,41 @@ describe('sending what is waiting', () => {
     expect(synced['settings:company']).toBeUndefined();
   });
 
+  it('hands every call the kinds the phone receives and the keys that are stale if refused', async () => {
+    type Asked = { size: number; received: unknown; staleIfRefused: unknown };
+    const serverWith = (bad?: string) => {
+      const asked: Asked[] = [];
+      const push = async (sent: readonly Change[], _signal?: AbortSignal, received?: readonly string[], staleIfRefused?: ReadonlySet<string>) => {
+        asked.push({ size: sent.length, received, staleIfRefused });
+        if (bad && sent.some((c) => c.key === bad)) throw sendError('refused', 'The server would not take a record as it is.');
+        return answer(sent.map(({ key, rev }) => ({ key, rev })));
+      };
+      return { asked, push };
+    };
+    const named = new Set([changes[3].key]);
+
+    // Every batch of the round is read the same way.
+    const server = serverWith();
+    await sendWaiting(changes, server, () => undefined, { batch: 100, received: SYNC_KINDS, staleIfRefused: named });
+    expect(server.asked).toEqual([
+      { size: 100, received: SYNC_KINDS, staleIfRefused: named },
+      { size: 100, received: SYNC_KINDS, staleIfRefused: named },
+      { size: 50, received: SYNC_KINDS, staleIfRefused: named },
+    ]);
+
+    // So is each part of a batch split to find the change it was turned down for.
+    const refusing = serverWith(changes[1].key);
+    const result = await sendWaiting(changes.slice(0, 4), refusing, () => undefined, { received: SYNC_KINDS, staleIfRefused: named });
+    expect(result.stuck.map((c) => c.key)).toEqual([changes[1].key]);
+    expect(refusing.asked.length).toBeGreaterThan(1);
+    expect(refusing.asked.every((call) => call.received === SYNC_KINDS && call.staleIfRefused === named)).toBe(true);
+
+    // With neither named, the transport is handed neither, and reads the answers as it always has.
+    const plain = serverWith();
+    await sendWaiting(changes.slice(0, 2), plain, () => undefined);
+    expect(plain.asked).toEqual([{ size: 2, received: undefined, staleIfRefused: undefined }]);
+  });
+
   it('waits longer after each failure, up to five minutes', () => {
     expect([1, 2, 3, 4].map(retryDelay)).toEqual([5_000, 10_000, 20_000, 40_000]);
     expect(retryDelay(20)).toBe(300_000);
@@ -272,6 +309,18 @@ describe('what the review of sending found', () => {
     expect(result).toMatchObject({ sent: 0, failed: true, trouble: 'unreachable' });
     // The request itself is aborted, so a hung one does not stay open behind the next try.
     expect(signals[0]?.aborted).toBe(true);
+  });
+});
+
+describe('a read the server does not have yet', () => {
+  it('is told from every other failure by its mark', () => {
+    const notReady = sendError('server', 'The company server is not ready to take records yet.');
+    expect(missingRead(Object.assign(notReady, { missingRead: true }))).toBe(true);
+    // The same words with no mark, any other failure, and anything that is not a failure at all.
+    expect(missingRead(sendError('server', 'The company server is not ready to take records yet.'))).toBe(false);
+    expect(missingRead(sendError('unreachable', 'No answer from the server'))).toBe(false);
+    expect(missingRead(Object.assign(sendError('server', 'x'), { missingRead: 'yes' }))).toBe(false);
+    for (const other of [null, undefined, 'PGRST202', 202, {}, new Error('Could not find the function')]) expect(missingRead(other)).toBe(false);
   });
 });
 

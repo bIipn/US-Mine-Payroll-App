@@ -18,6 +18,7 @@ import {
   readPushAnswer,
   readRows,
   readStanding,
+  readTrouble,
   readWaitingRequests,
   serverWords,
   settleDeletion,
@@ -446,36 +447,45 @@ async function usableSession() {
   return found.data.session;
 }
 
-/** The answer's data, or the SendError saying why there is none. The status is on the answer, not on its error: a server that is down says so with it. */
-async function answered(call: Call, signal?: AbortSignal): Promise<unknown> {
+/**
+ * The answer's data, or the SendError saying why there is none (`trouble` reads the problem: `pushTrouble`,
+ * unless the call has its own). The status is on the answer, not on its error: a server that is down says so with it.
+ */
+async function answered(call: Call, signal?: AbortSignal, trouble: typeof pushTrouble = pushTrouble): Promise<unknown> {
   let answer: Answer;
   try {
     answer = await (signal && call.abortSignal ? call.abortSignal(signal) : call);
   } catch (error) {
-    throw pushTrouble(problemOf(error));
+    throw trouble(problemOf(error));
   }
-  if (answer.error) throw pushTrouble({ ...problemOf(answer.error), ...(answer.status ? { status: answer.status } : null) });
+  if (answer.error) throw trouble({ ...problemOf(answer.error), ...(answer.status ? { status: answer.status } : null) });
   return answer.data;
 }
 
 /**
  * The company's server, for the round in `sync.ts`: it sends a batch of records
- * with push_records and answers what became of each; it reads the company's
- * settings, roster, fleet and area sheets after a cursor with
- * read_shared_records; it reads this phone's sign-in's own row of the roster
- * (none: not on the roster); and it reads the company's own row, for a company
- * that never sent its settings. Anything that goes wrong throws, saying why
- * (`SendTrouble`), and the round is tried again later.
+ * with push_records and answers what became of each, read by the kinds the
+ * phone receives; it reads the company's records after a cursor, either the
+ * settings, roster, fleet and area sheets with read_shared_records
+ * (`'reference'`), or every kind the sign-in may read with
+ * read_company_records (`'all'`), within a window or with none; it reads this
+ * phone's sign-in's own row of the roster (none: not on the roster); and it
+ * reads the company's own row, for a company that never sent its settings.
+ * Anything that goes wrong throws, saying why (`SendTrouble`), and the round
+ * is tried again later; a server that does not have read_company_records yet
+ * says so with an error `missingRead` knows.
  */
 export function companyTransport(companyId: string): SyncTransport {
   return {
     company: companyId,
-    async push(changes, signal) {
+    async push(changes, signal, received, staleIfRefused) {
       await usableSession();
-      return readPushAnswer(await answered(api().rpc('push_records', { company_id: companyId, changes }), signal), changes);
+      return readPushAnswer(await answered(api().rpc('push_records', { company_id: companyId, changes }), signal), changes, received, staleIfRefused);
     },
-    async pull(after, max, signal) {
+    async pull(after, max, since, which, signal) {
       await usableSession();
+      // Every argument is named, a null window too: PostgREST finds the function by the names it is sent.
+      if (which === 'all') return readRows(await answered(api().rpc('read_company_records', { company_id: companyId, after, max, since }), signal, readTrouble));
       return readRows(await answered(api().rpc('read_shared_records', { company_id: companyId, after, max }), signal));
     },
     async standing(signal) {

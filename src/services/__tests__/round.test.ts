@@ -34,11 +34,13 @@ const COMPANY = { id: 'c-a', name: 'Test Pit A', role: 'supervisor' as const, us
 const settle = async () => {
   for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
 };
-const took = (changes: readonly { key: string; rev: string }[]): PushAnswer => ({ took: changes.map(({ key, rev }) => ({ key, rev })), stale: [], floored: [], held: [] });
+const took = (changes: readonly { key: string; rev: string }[]): PushAnswer => ({ took: changes.map(({ key, rev }) => ({ key, rev })), stale: [], floored: [], held: [], unconfirmed: [] });
 
 /** The company's server: what it holds, and every call made to it, in order. */
 function company(app: Loaded, options: { standing?: Standing | null; settings?: boolean } = {}) {
   const calls: string[] = [];
+  /** Which read each pull asked for, and its window. */
+  const reads: string[] = [];
   // The company's settings, the same as the phone's: nothing about them to send.
   const rows = options.settings === false ? [] : [rowOf(app, 'settings', app.domain.sharedSettings(app.store.useStore.getState().settings))];
   let answer: (changes: readonly { key: string; kind: string; rev: string }[]) => PushAnswer = took;
@@ -49,8 +51,9 @@ function company(app: Loaded, options: { standing?: Standing | null; settings?: 
       calls.push(`push ${[...new Set(changes.map((c) => c.kind))].join(',')}`);
       return answer(changes);
     },
-    async pull(after: number, max: number) {
+    async pull(after: number, max: number, since: number | null, which: 'reference' | 'all', _signal?: AbortSignal) {
       calls.push(`pull ${after}`);
+      reads.push(`${which}, since ${String(since)}`);
       return pull ? pull(after, max) : rows.filter((r) => r.seq > after).slice(0, max);
     },
     async standing() {
@@ -64,6 +67,7 @@ function company(app: Loaded, options: { standing?: Standing | null; settings?: 
   };
   return {
     calls,
+    reads,
     rows,
     transport,
     answerWith: (next: typeof answer) => (answer = next),
@@ -102,6 +106,8 @@ describe('a round', () => {
     server.connect();
     await settle();
     expect(server.calls).toEqual(['push shift', 'standing', 'pull 0', 'pull 2']);
+    // Every page is asked of the read of the four kinds, which has no window.
+    expect(server.reads).toEqual(['reference, since null', 'reference, since null']);
     expect(useStore.getState().areaSheets).toEqual([sheet()]);
     expect(useStore.getState().receiving).toMatchObject({ role: 'supervisor', name: AVERY, cursor: 2 });
 
@@ -148,7 +154,7 @@ describe('a round', () => {
     server.connect();
     await settle();
     server.calls.length = 0;
-    server.answerWith((changes) => ({ took: [], stale: changes.map(({ key, rev }) => ({ key, rev })), floored: [], held: [] }));
+    server.answerWith((changes) => ({ took: [], stale: changes.map(({ key, rev }) => ({ key, rev })), floored: [], held: [], unconfirmed: [] }));
     useStore.setState({ areaSheets: [sheet({ title: 'Test bench north' })] });
     await app.sync.syncNow();
     expect(server.calls).toEqual(['standing', 'pull 2', 'push areaSheet', 'pull 2', 'push areaSheet', 'pull 2', 'push areaSheet']);
@@ -158,7 +164,7 @@ describe('a round', () => {
   it('holds what the company would not take from this sign-in, counts it apart, and does not send it again', async () => {
     const { app, useStore, stop } = phone();
     const server = company(app);
-    server.answerWith((changes) => ({ took: [], stale: [], floored: [], held: changes.map(({ key, rev }) => ({ key, rev, reason: 'supervisor_only' as const })) }));
+    server.answerWith((changes) => ({ took: [], stale: [], floored: [], held: changes.map(({ key, rev }) => ({ key, rev, reason: 'supervisor_only' as const })), unconfirmed: [] }));
     server.connect();
     await settle();
     // The company's first answer about the sign-in (a supervisor's, from not knowing) lets what was held go once more.

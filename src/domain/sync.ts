@@ -363,26 +363,38 @@ export function troubleOf(error: unknown): SendTrouble {
 
 /**
  * The server's answer to a send, by what the phone does with each change:
- * - `took`: the server has it, or keeps what it had of one of the seven kinds a phone makes. Counted as sent.
- * - `stale`: of the four kinds, made from a version the server no longer holds. Read the company's records again, then send.
+ * - `took`: the server has it, or keeps what it had of a kind this phone does not receive. Counted as sent.
+ * - `stale`: of a kind the phone receives, made from a version the server no longer holds. Read the company's records again, then send.
  * - `floored`: a unit's status better than the company's open requests on it; `floor` is the best it may be.
  * - `held`: the server would not take it from this phone's sign-in. Not sent again until the record or the role changes.
+ * - `unconfirmed`: those of `took` the server set aside, of a kind this phone does not receive. Counted as sent,
+ *   as they always were, but no proof that the server holds that version.
  */
 export interface PushAnswer {
   took: Pick<Change, 'key' | 'rev'>[];
   stale: Pick<Change, 'key' | 'rev'>[];
   floored: (Pick<Change, 'key' | 'rev'> & { floor: EquipmentStatus })[];
   held: (Pick<Change, 'key' | 'rev'> & { reason: HeldReason })[];
+  unconfirmed: Pick<Change, 'key' | 'rev'>[];
 }
 
 /** The company's server, as the phone sees it: it takes records, answers what it did with each, and hands over the company's. */
 export interface SyncTransport {
   /** The company the records go to. */
   readonly company?: string;
-  /** `signal` is aborted when the phone stops waiting for the answer. */
-  push(changes: readonly Change[], signal?: AbortSignal): Promise<PushAnswer>;
-  /** The four kinds after a cursor, at most `max` rows, in seq order. An empty page is the end. */
-  pull?(after: number, max: number, signal?: AbortSignal): Promise<ReceivedRow[]>;
+  /**
+   * `signal` is aborted when the phone stops waiting for the answer. The answer is read by the kinds the
+   * phone receives (`received`; the four, when left out), and a key in `staleIfRefused` that the server
+   * would not take from this sign-in (`not_yours`) counts as stale, not held.
+   */
+  push(changes: readonly Change[], signal?: AbortSignal, received?: readonly SyncKind[], staleIfRefused?: ReadonlySet<string>): Promise<PushAnswer>;
+  /**
+   * The company's records after a cursor, at most `max` rows, in seq order. An empty page is the end.
+   * `'reference'` reads the four kinds (read_shared_records), which has no window. `'all'` reads every kind
+   * the sign-in may read (read_company_records): within the window when `since` is a time in ms, and
+   * everything when it is null. A server that does not have that read yet throws an error `missingRead` knows.
+   */
+  pull?(after: number, max: number, since: number | null, which: 'reference' | 'all', signal?: AbortSignal): Promise<ReceivedRow[]>;
   /** This phone's sign-in's own row of the roster; null when it is not on the roster. */
   standing?(signal?: AbortSignal): Promise<Standing | null>;
   /** The company's own row, for a company that never sent its settings. */
@@ -401,6 +413,10 @@ export interface SendOptions {
   still?: () => boolean;
   /** Aborts the call under way, such as when the phone is disconnected. */
   signal?: AbortSignal;
+  /** The kinds the phone receives, which the transport reads each answer by. Left out, the four. */
+  received?: readonly SyncKind[];
+  /** Keys whose change counts as stale, not held, when the server would not take it from this sign-in (`not_yours`). */
+  staleIfRefused?: ReadonlySet<string>;
 }
 
 export interface SendResult {
@@ -421,6 +437,10 @@ export interface SendResult {
 /** A call that had no answer in time: it counts as not getting through, and was aborted. */
 export type TimedOut = SendError & { timedOut: true };
 export const timedOut = (error: unknown): error is TimedOut => !!error && typeof error === 'object' && (error as { timedOut?: unknown }).timedOut === true;
+
+/** A read the server does not have yet (read_company_records, before its migration is live): the phone reads the four kinds instead. */
+export type MissingRead = SendError & { missingRead: true };
+export const missingRead = (error: unknown): error is MissingRead => !!error && typeof error === 'object' && (error as { missingRead?: unknown }).missingRead === true;
 
 /**
  * One call to the server, given up on after `timeoutMs` or when `outer` is
@@ -447,8 +467,14 @@ export function callWithin<T>(call: (signal?: AbortSignal) => Promise<T>, timeou
   });
 }
 
-const pushOnce = (transport: SyncTransport, part: readonly Change[], timeoutMs: number, outer?: AbortSignal) =>
-  callWithin((signal) => transport.push(part, signal), timeoutMs, outer);
+const pushOnce = (
+  transport: SyncTransport,
+  part: readonly Change[],
+  timeoutMs: number,
+  outer?: AbortSignal,
+  received?: readonly SyncKind[],
+  staleIfRefused?: ReadonlySet<string>,
+) => callWithin((signal) => transport.push(part, signal, received, staleIfRefused), timeoutMs, outer);
 
 /**
  * Send what is waiting, a batch at a time, noting each batch the server took
@@ -463,7 +489,7 @@ export async function sendWaiting(
   changes: readonly Change[],
   transport: SyncTransport,
   took: (answer: PushAnswer) => void,
-  { batch = BATCH, timeoutMs = SEND_TIMEOUT_MS, still = () => true, signal }: SendOptions = {},
+  { batch = BATCH, timeoutMs = SEND_TIMEOUT_MS, still = () => true, signal, received, staleIfRefused }: SendOptions = {},
 ): Promise<SendResult> {
   const result: SendResult = { sent: 0, failed: false, trouble: null, problem: null, stuck: [], stopped: false };
   const size = Math.max(1, Math.min(batch, SERVER_LIMITS.changes));
@@ -477,7 +503,7 @@ export async function sendWaiting(
   const send = async (part: readonly Change[]): Promise<boolean> => {
     if (!going()) return false;
     try {
-      const answer = await pushOnce(transport, part, timeoutMs, signal);
+      const answer = await pushOnce(transport, part, timeoutMs, signal, received, staleIfRefused);
       if (!going()) return false;
       took(answer);
       result.sent += answer.took.length;

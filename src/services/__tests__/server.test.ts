@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { SEND_TIMEOUT_MS, type Change } from '../../domain/sync';
+import { missingRead, SEND_TIMEOUT_MS, SYNC_KINDS, type Change } from '../../domain/sync';
 
 // A made-up project: no request leaves the test.
 jest.mock('../../config', () => ({ SERVER: { url: 'https://example.supabase.co', key: 'sb_publishable_test' } }));
@@ -465,7 +465,38 @@ describe('sending records', () => {
       stale: [],
       floored: [],
       held: [{ key: 'employee:e1', rev: 'r2', reason: 'supervisor_only' }],
+      unconfirmed: [],
     });
+  });
+
+  it('reads the answer by the kinds the phone receives, and by the keys that are stale if refused', async () => {
+    const sent = [change('shift:s1', 'r1'), change('exam:x1', 'r2')];
+    mockRpc.mockResolvedValue({
+      data: { accepted: [], ignored: [{ key: 'shift:s1', rev: 'r1', reason: 'superseded' }, { key: 'exam:x1', rev: 'r2', reason: 'not_yours' }] },
+      error: null,
+    });
+    const link = server.companyTransport('c-a');
+    // With neither named, as it always has: the four kinds are the ones received.
+    expect(await link.push(sent)).toEqual({
+      took: [{ key: 'shift:s1', rev: 'r1' }],
+      stale: [],
+      floored: [],
+      held: [{ key: 'exam:x1', rev: 'r2', reason: 'not_yours' }],
+      unconfirmed: [{ key: 'shift:s1', rev: 'r1' }],
+    });
+    const stop = new AbortController();
+    expect(await link.push(sent, stop.signal, SYNC_KINDS, new Set(['exam:x1']))).toEqual({
+      took: [],
+      stale: [{ key: 'shift:s1', rev: 'r1' }, { key: 'exam:x1', rev: 'r2' }],
+      floored: [],
+      held: [],
+      unconfirmed: [],
+    });
+    // The server is sent the same either way: only the reading of its answer differs.
+    expect(mockRpc.mock.calls).toEqual([
+      ['push_records', { company_id: 'c-a', changes: sent }],
+      ['push_records', { company_id: 'c-a', changes: sent }],
+    ]);
   });
 
   it('hands the call a signal that can stop it', async () => {
@@ -517,19 +548,83 @@ describe('reading the company’s records', () => {
     mockTable = () => ({ data: null, error: null });
   });
 
-  it('reads the four kinds after the cursor, through read_shared_records', async () => {
-    const row = { kind: 'equipment', id: 'eq_t14', rev: 'r1', seq: 8, deleted: false, data: { id: 'eq_t14' } };
-    mockRpc.mockResolvedValueOnce({ data: [row], error: null });
+  it('pull reads read_company_records with the window, and read_shared_records for the reference read', async () => {
+    const unit = { kind: 'equipment', id: 'eq_t14', rev: 'r1', seq: 8, deleted: false, data: { id: 'eq_t14' } };
+    const shift = { kind: 'shift', id: 'sh-1', rev: 'r2', seq: 9, deleted: false, data: { id: 'sh-1' } };
+    const since = Date.parse('2026-11-23T08:00:00Z');
     const link = server.companyTransport('c-a');
-    expect(await link.pull!(7, 200)).toEqual([row]);
-    expect(mockRpc).toHaveBeenCalledWith('read_shared_records', { company_id: 'c-a', after: 7, max: 200 });
+
+    // Every kind the sign-in may read, within the window.
+    mockRpc.mockResolvedValueOnce({ data: [unit, shift], error: null });
+    expect(await link.pull!(7, 200, since, 'all')).toEqual([unit, shift]);
+    expect(mockRpc).toHaveBeenLastCalledWith('read_company_records', { company_id: 'c-a', after: 7, max: 200, since });
+    // With no window, null goes as null: everything after the cursor, whatever its age.
+    mockRpc.mockResolvedValueOnce({ data: [], error: null });
+    expect(await link.pull!(9, 500, null, 'all')).toEqual([]);
+    expect(mockRpc).toHaveBeenLastCalledWith('read_company_records', { company_id: 'c-a', after: 9, max: 500, since: null });
+
+    // The four kinds, as before: the read of the four kinds takes no window, and is sent none.
+    mockRpc.mockResolvedValueOnce({ data: [unit], error: null });
+    expect(await link.pull!(7, 200, null, 'reference')).toEqual([unit]);
+    expect(mockRpc).toHaveBeenLastCalledWith('read_shared_records', { company_id: 'c-a', after: 7, max: 200 });
+    mockRpc.mockResolvedValueOnce({ data: [], error: null });
+    expect(await link.pull!(8, 100, since, 'reference')).toEqual([]);
+    expect(mockRpc).toHaveBeenLastCalledWith('read_shared_records', { company_id: 'c-a', after: 8, max: 100 });
+
+    // Either read is handed a signal that can stop it.
+    for (const which of ['all', 'reference'] as const) {
+      const abortSignal = jest.fn(async () => ({ data: [], error: null }));
+      mockRpc.mockReturnValueOnce({ abortSignal });
+      const stop = new AbortController();
+      await link.pull!(0, 200, null, which, stop.signal);
+      expect(abortSignal).toHaveBeenCalledWith(stop.signal);
+    }
+  });
+
+  it('throws missingRead when the server has no read_company_records', async () => {
+    // PostgREST's answer for a function it does not have: the migration is not live yet.
+    const none = { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.read_company_records(after, company_id, max, since) in the schema cache' }, status: 404 };
+    const failure = (asked: Promise<unknown>) => asked.then(() => null, (error: unknown) => error);
+    const link = server.companyTransport('c-a');
+    mockRpc.mockResolvedValueOnce(none);
+    const missing = await failure(link.pull!(0, 200, null, 'all'));
+    expect(missing).toMatchObject({ trouble: 'server', missingRead: true });
+    expect(missingRead(missing)).toBe(true);
+
+    // The read of the four kinds is on every server: the same answer to it is a failure like any other.
+    mockRpc.mockResolvedValueOnce(none);
+    const reference = await failure(link.pull!(0, 200, null, 'reference'));
+    expect(reference).toMatchObject({ trouble: 'server' });
+    expect(missingRead(reference)).toBe(false);
+
+    // Any other failure of the new read is thrown as it always was.
+    const others: [unknown, string][] = [
+      [{ data: null, error: { code: 'PT402', message: 'MineMuster is not active for this company.' }, status: 402 }, 'closed'],
+      [{ data: null, error: { code: 'PT404', message: 'No such company.' }, status: 404 }, 'not_member'],
+      [{ data: null, error: { code: 'PGRST301', message: 'JWT expired' }, status: 401 }, 'signed_out'],
+      [{ data: null, error: { code: 'XX000', message: 'bad gateway' }, status: 502 }, 'unreachable'],
+    ];
+    for (const [answer, trouble] of others) {
+      mockRpc.mockResolvedValueOnce(answer);
+      const failed = await failure(link.pull!(0, 200, null, 'all'));
+      expect(failed).toMatchObject({ trouble });
+      expect(missingRead(failed)).toBe(false);
+    }
+    mockRpc.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const noSignal = await failure(link.pull!(0, 200, null, 'all'));
+    expect(noSignal).toMatchObject({ trouble: 'unreachable' });
+    expect(missingRead(noSignal)).toBe(false);
+    // A page that is not rows is one that did not get through.
+    mockRpc.mockResolvedValueOnce({ data: [{ kind: 'badge', id: 'b-1', rev: 'r1', seq: 1, deleted: false, data: {} }], error: null });
+    await expect(link.pull!(0, 200, null, 'all')).rejects.toThrow(/does not understand/);
   });
 
   it('says MineMuster stopped for the company, and reads nothing without a session', async () => {
     mockRpc.mockResolvedValueOnce({ data: null, error: { code: 'PT402', message: 'MineMuster is not active for this company.' }, status: 402 });
-    await expect(server.companyTransport('c-a').pull!(0, 200)).rejects.toMatchObject({ trouble: 'closed' });
+    await expect(server.companyTransport('c-a').pull!(0, 200, null, 'reference')).rejects.toMatchObject({ trouble: 'closed' });
     mockAuth.getSession.mockResolvedValue({ data: { session: null }, error: null });
-    await expect(server.companyTransport('c-a').pull!(0, 200)).rejects.toMatchObject({ trouble: 'signed_out' });
+    await expect(server.companyTransport('c-a').pull!(0, 200, null, 'reference')).rejects.toMatchObject({ trouble: 'signed_out' });
+    await expect(server.companyTransport('c-a').pull!(0, 200, null, 'all')).rejects.toMatchObject({ trouble: 'signed_out' });
     await expect(server.companyTransport('c-a').standing!()).rejects.toMatchObject({ trouble: 'signed_out' });
     expect(mockRpc).toHaveBeenCalledTimes(1);
   });
@@ -1045,6 +1140,24 @@ describe('a request that gets no answer', () => {
       await jest.advanceTimersByTimeAsync(2_000);
       expect(finding).toEqual({ outcome: 'answered', value: { ok: false, error: UNREACHABLE } });
       expect(mockFetch.mock.calls[mockFetch.mock.calls.length - 1][0]).toBe(`${BASE}/rest/v1/rpc/my_companies`);
+    });
+
+    it('the read of every kind with no answer is given up after 30 seconds, in the words of no signal', async () => {
+      mockFetch.mockImplementation(noAnswer);
+      const now = Math.floor(Date.now() / 1000);
+      await safeStorage.setItem(KEY, JSON.stringify({ access_token: token('u-sam', now + 3600), refresh_token: 'r-1', token_type: 'bearer', expires_in: 3600, expires_at: now + 3600, user: SAM_USER }));
+      const app = restartedApp();
+      const reading = watch(app.companyTransport('c-a').pull!(0, 200, null, 'all'));
+      await jest.advanceTimersByTimeAsync(SEND_TIMEOUT_MS - 1_000);
+      expect(reading.outcome).toBeUndefined();
+      await jest.advanceTimersByTimeAsync(2_000);
+      expect(reading).toMatchObject({ outcome: 'failed', value: { trouble: 'unreachable', message: UNREACHABLE } });
+      // Given up, not missing: the phone does not go back to the read of the four kinds for want of signal.
+      expect(missingRead(reading.value)).toBe(false);
+      // It went to the new read, with every argument named: no window is sent as null, not left out.
+      const [url, init] = mockFetch.mock.calls[mockFetch.mock.calls.length - 1];
+      expect(url).toBe(`${BASE}/rest/v1/rpc/read_company_records`);
+      expect(JSON.parse(String(init.body))).toEqual({ company_id: 'c-a', after: 0, max: 200, since: null });
     });
 
     it('a refresh with no answer is given up, the session kept, and the next round sends once answers come again', async () => {

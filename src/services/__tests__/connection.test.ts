@@ -125,7 +125,7 @@ const settle = async () => {
 
 type Push = { companyId: string; keys: string[]; signal?: AbortSignal; answer: () => void };
 
-/** The server: my_companies answers with `companies`, and push_records answers at once, or only when the test lets it. */
+/** The server: my_companies answers with `companies`, either read of the company’s records with an empty page, and push_records at once, or only when the test lets it. */
 function fakeServer({ hold = false, companies = [PIT_A] as { id: string; name: string; role: string }[] } = {}) {
   const pushes: Push[] = [];
   mockRpc.mockImplementation((fn: string, args: { company_id: string; changes: { key: string; rev: string }[] }) => {
@@ -134,7 +134,7 @@ function fakeServer({ hold = false, companies = [PIT_A] as { id: string; name: s
     const call = { then: answer.then.bind(answer), abortSignal: (signal: AbortSignal) => ((push && (push.signal = signal)), call) };
     let push: Push | null = null;
     if (fn === 'my_companies') resolve({ data: companies, error: null });
-    else if (fn === 'read_shared_records') resolve({ data: [], error: null });
+    else if (fn === 'read_shared_records' || fn === 'read_company_records') resolve({ data: [], error: null });
     else if (fn === 'push_records') {
       push = {
         companyId: args.company_id,
