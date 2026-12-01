@@ -84,6 +84,16 @@ describe('the strip', () => {
     expect(said).not.toContain('2 records');
   });
 
+  it('gives no count while the company sign-in is signed out: back in range, nothing goes until the person signs in again', async () => {
+    useSyncStatus.setState({ online: false, server: true, checking: false, trouble: 'signed_out', waiting: 2, stuck: 0, unread: 0 });
+    root = createRoot();
+    const r = root;
+    await act(async () => r.render(React.createElement(SignalFrame, null, React.createElement(Text, null, 'The screen'))));
+    const said = text(r.container.toJSON());
+    expect(said).toContain(NOTHING_LOST);
+    expect(said).not.toContain('2 records');
+  });
+
   /** How many records a line says are saved on this phone, or null when it gives no count. */
   function savedCount(line: string): number | null {
     const said = /(\d+) records? (?:is |are )?saved on this phone/.exec(line);

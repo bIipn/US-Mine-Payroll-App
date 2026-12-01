@@ -298,7 +298,7 @@ describe('what a person is told about their records', () => {
     // A record that will send: as before.
     expect(syncWords({ ...base, online: false, waiting: 1 }, at)).toEqual({ title: 'No signal', sub: '1 record saved on this phone. They send when you are back in range.', done: false, warn: false });
     expect(syncWords({ ...base, online: false, waiting: 3, stuck: 1, unread: 1 }, at).title).toBe('No signal');
-    expect(syncWords({ ...base, sending: true, waiting: 3, stuck: 1 }, at).title).toBe('Sending 3 records');
+    expect(syncWords({ ...base, sending: true, waiting: 3, stuck: 1 }, at).title).toBe('Sending 2 records');
   });
 
   it('with no signal, counts only what will send once back in range, as the strip across the top does', () => {
@@ -310,6 +310,21 @@ describe('what a person is told about their records', () => {
     expect(syncWords({ ...base, online: false, waiting: 3, stuck: 1, unread: 1 }, at)).toEqual(backInRange('1 record'));
     // With nothing beside what will send: as before.
     expect(syncWords({ ...base, online: false, waiting: 3 }, at)).toEqual(backInRange('3 records'));
+  });
+
+  it('with signal, counts only what will send in every line that says the records go: sending, failed and waiting', () => {
+    // Beside a record the server will not take as it is, or one that waits for a row of the company's this version
+    // could not read, each line names only what a round would still send (sendable), as the no-signal line does.
+    expect(syncWords({ ...base, sending: true, waiting: 3, stuck: 1 }, at).title).toBe('Sending 2 records');
+    expect(syncWords({ ...base, failed: true, trouble: 'unreachable', waiting: 3, unread: 1 }, at)).toEqual({
+      title: '2 records waiting',
+      sub: 'The server could not be reached. The phone tries again by itself.',
+      done: false,
+      warn: false,
+    });
+    expect(syncWords({ ...base, waiting: 3, stuck: 1 }, at)).toEqual({ title: '2 records waiting', sub: 'They send in a few seconds.', done: false, warn: false });
+    // With nothing beside what will send: as before.
+    expect(syncWords({ ...base, waiting: 3 }, at)).toEqual({ title: '3 records waiting', sub: 'They send in a few seconds.', done: false, warn: false });
   });
 });
 

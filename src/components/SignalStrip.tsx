@@ -31,8 +31,11 @@ export function SignalFrame({ children }: { children: React.ReactNode }) {
   const online = useSyncStatus((s) => s.online);
   const server = useSyncStatus((s) => s.server);
   // Only what will send once back in range: never what the server will not take as it is, what waits for records from
-  // the company that could not be read, or anything while nothing can go (sendable).
-  const willSend = useSyncStatus((s) => sendable({ waiting: s.waiting, stuck: s.stuck, unread: s.unread, trouble: s.trouble }));
+  // the company that could not be read, or anything while nothing can go (sendable). Nor anything while the company
+  // sign-in is signed out: back in range, nothing goes until the person signs in again.
+  const willSend = useSyncStatus((s) =>
+    s.trouble === 'signed_out' ? 0 : sendable({ waiting: s.waiting, stuck: s.stuck, unread: s.unread, trouble: s.trouble }),
+  );
   const checking = useSyncStatus((s) => !!s.checking);
   const insets = useSafeAreaInsets();
   const [height, setHeight] = useState(0);

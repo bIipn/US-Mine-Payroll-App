@@ -344,9 +344,10 @@ export function waitingToRead(sorted: Pick<SortedChanges, 'afterRequests' | 'unr
 }
 
 /**
- * Everything that waits, in the order a round sends it: what it sends first, what after its read, what behind the
- * request changes, and what waits for a row of the company's this version could not read. Never what the company
- * would not take (`notTaken`). The one sum of what waits: changesToSend, the round and the store all count by it.
+ * Everything that waits: what a pass sends first (`now`), what goes only after the round's read (`afterReceive`), what
+ * goes once the pass's request changes are answered (`afterRequests`), and what waits for a row of the company's this
+ * version could not read (`unread`). Never what the company would not take (`notTaken`). The one sum of what waits:
+ * changesToSend, the round and the store all count by it.
  */
 export function waitingOf(sorted: Pick<SortedChanges, 'now' | 'afterReceive' | 'afterRequests' | 'unread'>): Change[] {
   return [...sorted.now, ...sorted.afterReceive, ...sorted.afterRequests, ...sorted.unread];
@@ -709,14 +710,16 @@ export function syncWords(status: SyncStatus, time: (ms: number) => string): { t
   // What waits for records from the company that could not be read on this phone goes only once those can be read, so
   // this line gives no time. The line under it, about the company's records (receiveWords), says which and what to do.
   if (unread && unread + stuck >= waiting) return say(count!, 'They stay saved on this phone until the server has them.', false, true);
-  // With no signal, only what a round would still send is counted (sendable), as the strip across the top counts it,
-  // so the two never name different numbers. That is at least one here: every case where none would send is said above.
-  if (!online) return say('No signal', `${records(sendable(status))} saved on this phone. They send when you are back in range.`);
-  if (sending) return say(`Sending ${records(waiting)}`, 'They stay saved on this phone until the server has them.');
+  // Every line from here says, or implies, that the records go, so each counts only what a round would still send
+  // (sendable). With no signal that is what the strip across the top counts, so the two never name different numbers.
+  // That is at least one here: every case where none would send is said above.
+  const n = sendable(status);
+  if (!online) return say('No signal', `${records(n)} saved on this phone. They send when you are back in range.`);
+  if (sending) return say(`Sending ${records(n)}`, 'They stay saved on this phone until the server has them.');
   if (failed) {
-    return say(count!, trouble === 'server' && problem ? `${problem} The phone tries again by itself.` : 'The server could not be reached. The phone tries again by itself.');
+    return say(`${records(n)} waiting`, trouble === 'server' && problem ? `${problem} The phone tries again by itself.` : 'The server could not be reached. The phone tries again by itself.');
   }
-  return say(count!, 'They send in a few seconds.');
+  return say(`${records(n)} waiting`, 'They send in a few seconds.');
 }
 
 /** What the records row knows about the company's records on a connected phone. */
