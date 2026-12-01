@@ -8,7 +8,7 @@
 // checklist or exam; and what a record it sends names comes too, to a fixed point. With no window, every
 // record the caller may read comes.
 //
-// Made-up people, units and areas; the companies are "Test Pit A" to "Test Pit Q". The records are in
+// Made-up people, units and areas; the companies are "Test Pit A" to "Test Pit K". The records are in
 // the shapes the app writes (sampleRecord), and the window's cases are the phones' own
 // (src/domain/__tests__/fixtures/keep.json).
 
@@ -197,7 +197,7 @@ describe('who reads what', () => {
   let boss;
   let riley;
   let bo;
-  let dee;
+  let avery;
   const lee = 'emp_lee';
   const pushed = {};
 
@@ -213,7 +213,7 @@ describe('who reads what', () => {
     boss = a.owner;
     riley = await newMember(db, a, 'Riley', 'Quinn');
     bo = await newMember(db, a, 'Bo', 'Lark');
-    dee = await secondSupervisor(db, a, 'Dee', 'Hale');
+    avery = await secondSupervisor(db, a, 'Avery', 'Quill');
 
     // The office: the four kinds, paid leave, a unit and a day of leave taken off, and the supervisor's own time.
     const gone = await taken(boss, a.id, [change('equipment', 'eq_t15', unitOf('eq_t15', { unit: 'T-15' })), change('leave', 'lv_gone', leaveOf('lv_gone', 'emp_bo', RECENT))]);
@@ -253,10 +253,10 @@ describe('who reads what', () => {
     };
     await taken(boss, a.id, change('shift', 'sh_riley', pushed.correction, first.rev));
 
-    // Dee sends a shift and a turned-down punch as a supervisor, is made crew, and sends another of each.
-    await taken(dee, a.id, [change('shift', 'sh_dee_sup', shiftOf('sh_dee_sup', 'emp_dee', RECENT)), change('denied', 'dn_dee_sup', deniedOf('dn_dee_sup', 'emp_dee', RECENT))]);
-    await db.as(boss).query("update public.roster set role = 'employee' where id = $1", [a.rows['Dee Hale']]);
-    await taken(dee, a.id, [change('shift', 'sh_dee_crew', shiftOf('sh_dee_crew', 'emp_dee', RECENT + HOUR)), change('denied', 'dn_dee_crew', deniedOf('dn_dee_crew', 'emp_dee', RECENT + HOUR))]);
+    // Avery sends a shift and a turned-down punch as a supervisor, is made crew, and sends another of each.
+    await taken(avery, a.id, [change('shift', 'sh_avery_sup', shiftOf('sh_avery_sup', 'emp_avery', RECENT)), change('denied', 'dn_avery_sup', deniedOf('dn_avery_sup', 'emp_avery', RECENT))]);
+    await db.as(boss).query("update public.roster set role = 'employee' where id = $1", [a.rows['Avery Quill']]);
+    await taken(avery, a.id, [change('shift', 'sh_avery_crew', shiftOf('sh_avery_crew', 'emp_avery', RECENT + HOUR)), change('denied', 'dn_avery_crew', deniedOf('dn_avery_crew', 'emp_avery', RECENT + HOUR))]);
   });
 
   it('gives a supervisor every kind by seq, payroll IDs and deletions included', async () => {
@@ -290,7 +290,7 @@ describe('who reads what', () => {
       }
       assert.ok(got.has('shift:sh_riley') && got.has('denied:dn_riley'), `since ${since}: Riley's own time`);
       assert.deepEqual(rows.find((r) => r.id === 'sh_riley').data, pushed.correction, "the supervisor's correction of Riley's shift");
-      for (const key of ['shift:sh_bo', 'denied:dn_bo', 'shift:sh_boss', 'denied:dn_boss', 'shift:sh_dee_sup', 'denied:dn_dee_sup', 'shift:sh_dee_crew', 'denied:dn_dee_crew']) {
+      for (const key of ['shift:sh_bo', 'denied:dn_bo', 'shift:sh_boss', 'denied:dn_boss', 'shift:sh_avery_sup', 'denied:dn_avery_sup', 'shift:sh_avery_crew', 'denied:dn_avery_crew']) {
         assert.ok(!got.has(key), `since ${since}: not ${key}`);
       }
       assert.deepEqual(new Set(rows.map((r) => r.kind)), new Set([...SHARED, ...SEVEN.filter((kind) => kind !== 'leave')]), `since ${since}: no leave`);
@@ -298,11 +298,11 @@ describe('who reads what', () => {
       assert.doesNotMatch(JSON.stringify(rows), /payrollId/, 'no payroll ID anywhere');
     }
 
-    // Dee is crew now: the time Dee's account sent as crew comes, and what it sent as a supervisor does not.
+    // Avery is crew now: the time Avery's account sent as crew comes, and what it sent as a supervisor does not.
     for (const since of [null, CREW_WINDOW]) {
-      const got = keysOf(await readAll(dee, a.id, { since }));
-      assert.ok(got.has('shift:sh_dee_crew') && got.has('denied:dn_dee_crew'), `since ${since}: sent as crew`);
-      assert.ok(!got.has('shift:sh_dee_sup') && !got.has('denied:dn_dee_sup'), `since ${since}: not what was sent as a supervisor`);
+      const got = keysOf(await readAll(avery, a.id, { since }));
+      assert.ok(got.has('shift:sh_avery_crew') && got.has('denied:dn_avery_crew'), `since ${since}: sent as crew`);
+      assert.ok(!got.has('shift:sh_avery_sup') && !got.has('denied:dn_avery_sup'), `since ${since}: not what was sent as a supervisor`);
       assert.ok(!got.has('shift:sh_riley'), `since ${since}: not another person's`);
     }
   });
@@ -318,22 +318,64 @@ describe('who reads what', () => {
     }
 
     // A member taken off the roster.
-    await addToRoster(db, boss, a.id, { first: 'Gus', last: 'Webb' }, a.rows);
-    const gus = await newMember(db, a, 'Gus', 'Webb');
-    assert.ok((await read(gus, a.id, { since: CREW_WINDOW })).length > 0);
-    await db.as(boss).query('update public.roster set active = false where id = $1', [a.rows['Gus Webb']]);
-    await refused(read(gus, a.id, { since: CREW_WINDOW }), NOT_FOUND, /^No such company\.$/);
-    await refused(read(gus, a.id), NOT_FOUND, /^No such company\.$/);
+    await addToRoster(db, boss, a.id, { first: 'Lee', last: 'Park' }, a.rows);
+    const leePark = await newMember(db, a, 'Lee', 'Park');
+    assert.ok((await read(leePark, a.id, { since: CREW_WINDOW })).length > 0);
+    await db.as(boss).query('update public.roster set active = false where id = $1', [a.rows['Lee Park']]);
+    await refused(read(leePark, a.id, { since: CREW_WINDOW }), NOT_FOUND, /^No such company\.$/);
+    await refused(read(leePark, a.id), NOT_FOUND, /^No such company\.$/);
 
     // A company without MineMuster: its supervisor is told so, and its crew read as before.
-    const c = await startCompany(db, { name: 'Test Pit C', state: 'NV', supervisor: ['Cal', 'Nunez'], roster: [{ first: 'Jo', last: 'Vale' }], comped: false });
-    const jo = await newMember(db, c, 'Jo', 'Vale');
+    const c = await startCompany(db, { name: 'Test Pit C', state: 'NV', roster: [{ first: 'Avery', last: 'Quill' }], comped: false });
+    const quill = await newMember(db, c, 'Avery', 'Quill');
     await taken(c.owner, c.id, change('equipment', 'eq_c1', unitOf('eq_c1')));
-    await taken(jo, c.id, change('inspection', 'in_jo', checklistOf('in_jo', 'emp_jo', RECENT)));
+    await taken(quill, c.id, change('inspection', 'in_avery', checklistOf('in_avery', 'emp_avery', RECENT)));
     for (const since of [null, CREW_WINDOW]) {
       await refused(read(c.owner, c.id, { since }), NOT_ACTIVE, /not active/);
-      assert.deepEqual((await readAll(jo, c.id, { since })).map(keyOf), ['equipment:eq_c1', 'inspection:in_jo'], `since ${since}`);
+      assert.deepEqual((await readAll(quill, c.id, { since })).map(keyOf), ['equipment:eq_c1', 'inspection:in_avery'], `since ${since}`);
     }
+  });
+
+  it("keeps the shifts and turned-down punches of a deleted crew account from the rest of the crew, with or without a window, and gives them to a supervisor", async () => {
+    // Besides Bo's day: a shift Bo left open long ago, written then, and one a supervisor has taken off.
+    const open = shiftOf('sh_bo_open', 'emp_bo', OLD, { open: true });
+    const gone = shiftOf('sh_bo_gone', 'emp_bo', RECENT - DAY);
+    const [, sentGone] = await taken(bo, a.id, [change('shift', open.id, open), change('shift', gone.id, gone)]);
+    await writtenAt(a.id, 'shift', open.id, OLD);
+    await taken(boss, a.id, change('shift', gone.id, null, sentGone.rev));
+
+    // Bo's account is deleted (Delete my account, or a supervisor's Delete sign-in). The records stay with the
+    // company, and nothing on them says any longer which account sent them.
+    await db.admin('delete from auth.users where id = $1', [bo]);
+    assert.deepEqual(
+      await db.adminRows("select id, created_by from public.records where company_id = $1 and id in ('sh_bo', 'dn_bo', 'sh_bo_open', 'sh_bo_gone') order by id", [a.id]),
+      ['dn_bo', 'sh_bo', 'sh_bo_gone', 'sh_bo_open'].map((id) => ({ id, created_by: null })),
+    );
+
+    const bos = ['shift:sh_bo', 'denied:dn_bo', 'shift:sh_bo_open', 'shift:sh_bo_gone'];
+    const check = async (when) => {
+      for (const reader of [riley, avery]) {
+        for (const since of [null, CREW_WINDOW]) {
+          const got = keysOf(await readAll(reader, a.id, { since }));
+          for (const key of bos) assert.ok(!got.has(key), `${when}, crew since ${since}: not ${key}`);
+        }
+      }
+      for (const since of [null, SUPERVISOR_WINDOW]) {
+        const got = keysOf(await readAll(boss, a.id, { since }));
+        for (const key of bos) assert.ok(got.has(key), `${when}, a supervisor since ${since}: ${key}`);
+      }
+    };
+    await check("once Bo's account is deleted");
+
+    // A supervisor closes the shift Bo left open: written now, and still not the crew's to read.
+    const left = await stored(a.id, 'shift', open.id);
+    const closed = {
+      ...left.data,
+      clockOut: { at: OLD + 8 * HOUR },
+      edits: [{ at: NOW, byEmployeeId: 'emp_sam', field: 'clockOut', to: OLD + 8 * HOUR, reason: 'Left without clocking out.' }],
+    };
+    await taken(boss, a.id, change('shift', open.id, closed, left.rev));
+    await check('once a supervisor closes the shift Bo left open');
   });
 });
 
@@ -372,8 +414,8 @@ describe('the window', () => {
   it("leaves out other people's closed records older than since, and returns every record the fixture says a phone keeps, for the reader it names", async () => {
     assert.equal(KEEP.reader, 'emp_bo');
     for (const [role, keeps, days, name] of [
-      ['supervisor', 'supervisorKeeps', 70, 'Test Pit K'],
-      ['crew', 'crewKeeps', 7, 'Test Pit L'],
+      ['supervisor', 'supervisorKeeps', 70, 'Test Pit F'],
+      ['crew', 'crewKeeps', 7, 'Test Pit G'],
     ]) {
       // The reader is Bo Lark, a supervisor in one company and crew in the other. Everyone else's records
       // reach the server from the company's owner, a supervisor, who may send each of them.
@@ -419,22 +461,22 @@ describe('the window', () => {
   });
 
   it("sends another person's old record that was closed since, whatever its time, so a phone that held it open sees it closed", async () => {
-    const m = await startCompany(db, { name: 'Test Pit M', state: 'NV', roster: [{ first: 'Riley J', last: 'Quinn' }, { first: 'Bo', last: 'Lark' }] });
-    const riley = await newMember(db, m, 'Riley', 'Quinn');
-    const bo = await newMember(db, m, 'Bo', 'Lark');
+    const company = await startCompany(db, { name: 'Test Pit H', state: 'NV', roster: [{ first: 'Riley J', last: 'Quinn' }, { first: 'Bo', last: 'Lark' }] });
+    const riley = await newMember(db, company, 'Riley', 'Quinn');
+    const bo = await newMember(db, company, 'Bo', 'Lark');
 
     // Bo's records from 100 days ago, each still open, and written then. The exam's Bad Order is for safe access.
     const exam = examOf('ex_open', 'emp_bo', OLD, [OK_LINE, badLine('row-2', { column: 'access' })]);
     const checklist = checklistOf('in_ran', 'emp_bo', OLD);
     const use = useOf('op_open', 'emp_bo', 'in_ran', OLD, { open: true });
     const shift = shiftOf('sh_open', 'emp_bo', OLD, { open: true });
-    const opened = await taken(bo, m.id, [change('exam', exam.id, exam), change('inspection', checklist.id, checklist), change('opLog', use.id, use), change('shift', shift.id, shift)]);
-    for (const c of opened) await writtenAt(m.id, c.kind, c.id, OLD);
+    const opened = await taken(bo, company.id, [change('exam', exam.id, exam), change('inspection', checklist.id, checklist), change('opLog', use.id, use), change('shift', shift.id, shift)]);
+    for (const c of opened) await writtenAt(company.id, c.kind, c.id, OLD);
 
     // Riley's phone and the supervisor's hold them open.
-    const crewRead = await readAll(riley, m.id, { since: CREW_WINDOW });
+    const crewRead = await readAll(riley, company.id, { since: CREW_WINDOW });
     assert.ok(['exam:ex_open', 'opLog:op_open'].every((key) => keysOf(crewRead).has(key)));
-    const officeRead = await readAll(m.owner, m.id, { since: SUPERVISOR_WINDOW });
+    const officeRead = await readAll(company.owner, company.id, { since: SUPERVISOR_WINDOW });
     assert.ok(['exam:ex_open', 'opLog:op_open', 'shift:sh_open'].every((key) => keysOf(officeRead).has(key)));
     const crewCursor = Number(crewRead.at(-1).seq);
     const officeCursor = Number(officeRead.at(-1).seq);
@@ -443,11 +485,11 @@ describe('the window', () => {
     const fixed = { ...exam, rows: [OK_LINE, badLine('row-2', { column: 'access', fixed: NOW })] };
     const ended = { ...use, endAt: OLD + 8 * HOUR, endMeter: 1208 };
     const closed = { ...shift, clockOut: { at: OLD + 8 * HOUR } };
-    await taken(bo, m.id, [change('exam', exam.id, fixed, opened[0].rev), change('opLog', use.id, ended, opened[2].rev), change('shift', shift.id, closed, opened[3].rev)]);
+    await taken(bo, company.id, [change('exam', exam.id, fixed, opened[0].rev), change('opLog', use.id, ended, opened[2].rev), change('shift', shift.id, closed, opened[3].rev)]);
 
-    const crewNext = await readAll(riley, m.id, { since: CREW_WINDOW, after: crewCursor });
+    const crewNext = await readAll(riley, company.id, { since: CREW_WINDOW, after: crewCursor });
     assert.deepEqual(new Map(crewNext.map((r) => [keyOf(r), r.data])), new Map([['exam:ex_open', fixed], ['opLog:op_open', ended]]), "Riley's phone sees them closed");
-    const officeNext = await readAll(m.owner, m.id, { since: SUPERVISOR_WINDOW, after: officeCursor });
+    const officeNext = await readAll(company.owner, company.id, { since: SUPERVISOR_WINDOW, after: officeCursor });
     assert.deepEqual(new Map(officeNext.map((r) => [keyOf(r), r.data])), new Map([['exam:ex_open', fixed], ['opLog:op_open', ended], ['shift:sh_open', closed]]), "the supervisor's phone sees them closed");
 
     // They came because they were written since: had they been closed long ago, they would not.
@@ -457,23 +499,23 @@ describe('the window', () => {
       ['shift', 'sh_open'],
       ['inspection', 'in_ran'],
     ]) {
-      await writtenAt(m.id, kind, id, OLD);
+      await writtenAt(company.id, kind, id, OLD);
     }
-    const crewAgain = keysOf(await readAll(riley, m.id, { since: CREW_WINDOW }));
-    const officeAgain = keysOf(await readAll(m.owner, m.id, { since: SUPERVISOR_WINDOW }));
+    const crewAgain = keysOf(await readAll(riley, company.id, { since: CREW_WINDOW }));
+    const officeAgain = keysOf(await readAll(company.owner, company.id, { since: SUPERVISOR_WINDOW }));
     for (const key of ['exam:ex_open', 'opLog:op_open', 'inspection:in_ran']) assert.ok(!crewAgain.has(key) && !officeAgain.has(key), key);
     assert.ok(!officeAgain.has('shift:sh_open'));
   });
 
   it("returns the caller's own records whatever their age, and the request their checklist or exam names", async () => {
-    const n = await startCompany(db, { name: 'Test Pit N', state: 'NV', roster: [{ first: 'Riley J', last: 'Quinn' }, { first: 'Bo', last: 'Lark' }] });
-    const riley = await newMember(db, n, 'Riley', 'Quinn');
-    const bo = await newMember(db, n, 'Bo', 'Lark');
-    const office = n.owner;
+    const company = await startCompany(db, { name: 'Test Pit I', state: 'NV', roster: [{ first: 'Riley J', last: 'Quinn' }, { first: 'Bo', last: 'Lark' }] });
+    const riley = await newMember(db, company, 'Riley', 'Quinn');
+    const bo = await newMember(db, company, 'Bo', 'Lark');
+    const office = company.owner;
     const old = (at) => OLD - at * DAY;
 
     // Riley's own, closed and from long ago. Bo's first checklist for the light, which Riley's later one went on.
-    const own = await taken(riley, n.id, [
+    const own = await taken(riley, company.id, [
       change('shift', 'sh_riley', shiftOf('sh_riley', 'emp_riley', old(100))),
       change('denied', 'dn_riley', deniedOf('dn_riley', 'emp_riley', old(100))),
       change('inspection', 'in_riley_ran', checklistOf('in_riley_ran', 'emp_riley', old(100))),
@@ -483,13 +525,13 @@ describe('the window', () => {
       change('exam', 'ex_riley_bo', examOf('ex_riley_bo', 'emp_riley', old(90), [OK_LINE, badLine('row-2', { fixed: old(89), mrfId: 'mrf_line' })])),
       change('inspection', 'in_riley_again', checklistOf('in_riley_again', 'emp_riley', old(80), { badOrder: true, mrfId: 'mrf_first' })),
     ]);
-    const others = await taken(bo, n.id, [
+    const others = await taken(bo, company.id, [
       change('inspection', 'in_bo_first', checklistOf('in_bo_first', 'emp_bo', old(81), { badOrder: true, mrfId: 'mrf_first' })),
       change('inspection', 'in_bo_other', checklistOf('in_bo_other', 'emp_bo', old(81), { badOrder: true, mrfId: 'mrf_other' })),
     ]);
     // Requests another person made, all completed long ago: each names one of Riley's records, or one of Bo's.
     const done = (id, extra, at) => completedAt(requestOf(id, 'emp_bo', at, extra), at + DAY);
-    const requests = await taken(office, n.id, [
+    const requests = await taken(office, company.id, [
       // Riley's checklist and exam line were sent on these, and each names them back.
       change('mrf', 'mrf_checklist', done('mrf_checklist', { inspectionId: 'in_riley_bo' }, old(90))),
       change('mrf', 'mrf_line', done('mrf_line', { examId: 'ex_riley_bo', findingKey: 'row:row-2' }, old(90))),
@@ -501,30 +543,30 @@ describe('the window', () => {
       // Made from Bo's other checklist, and nothing of Riley's names it.
       change('mrf', 'mrf_other', done('mrf_other', { inspectionId: 'in_bo_other' }, old(81))),
     ]);
-    for (const c of [...own, ...others, ...requests]) await writtenAt(n.id, c.kind, c.id, recordTime(c.kind, c.record));
+    for (const c of [...own, ...others, ...requests]) await writtenAt(company.id, c.kind, c.id, recordTime(c.kind, c.record));
 
-    const got = keysOf(await readAll(riley, n.id, { since: CREW_WINDOW }));
+    const got = keysOf(await readAll(riley, company.id, { since: CREW_WINDOW }));
     for (const c of own) assert.ok(got.has(c.key), `own: ${c.key}`);
     for (const id of ['mrf_checklist', 'mrf_line', 'mrf_from_checklist', 'mrf_from_exam', 'mrf_first']) assert.ok(got.has(`mrf:${id}`), id);
     for (const key of ['mrf:mrf_other', 'inspection:in_bo_first', 'inspection:in_bo_other']) assert.ok(!got.has(key), `not ${key}`);
 
     // A supervisor's own records come whatever their age too.
-    const supervisorsOwn = await taken(office, n.id, [change('shift', 'sh_sam', shiftOf('sh_sam', 'emp_sam', old(200))), change('leave', 'lv_bo', leaveOf('lv_bo', 'emp_bo', old(200)))]);
-    for (const c of supervisorsOwn) await writtenAt(n.id, c.kind, c.id, old(200));
-    const officeGot = keysOf(await readAll(office, n.id, { since: SUPERVISOR_WINDOW }));
+    const supervisorsOwn = await taken(office, company.id, [change('shift', 'sh_sam', shiftOf('sh_sam', 'emp_sam', old(200))), change('leave', 'lv_bo', leaveOf('lv_bo', 'emp_bo', old(200)))]);
+    for (const c of supervisorsOwn) await writtenAt(company.id, c.kind, c.id, old(200));
+    const officeGot = keysOf(await readAll(office, company.id, { since: SUPERVISOR_WINDOW }));
     for (const key of ['shift:sh_sam', 'leave:lv_bo']) assert.ok(officeGot.has(key), key);
     for (const key of ['shift:sh_riley', 'inspection:in_riley_ran']) assert.ok(!officeGot.has(key), `not ${key}`);
   });
 
   it('returns what a row it sends names, to a fixed point: the request on a checklist\'s or an exam line\'s mrfId, the checklist a use names, and the uses that name a checklist', async () => {
-    const p = await startCompany(db, { name: 'Test Pit P', state: 'NV', roster: [{ first: 'Riley J', last: 'Quinn' }] });
-    const riley = await newMember(db, p, 'Riley', 'Quinn');
-    const office = p.owner;
+    const company = await startCompany(db, { name: 'Test Pit J', state: 'NV', roster: [{ first: 'Riley J', last: 'Quinn' }] });
+    const riley = await newMember(db, company, 'Riley', 'Quinn');
+    const office = company.owner;
     const old = (days) => OLD - days * DAY;
     const done = (id, extra, at) => completedAt(requestOf(id, 'emp_bo', at, extra), at + HOUR);
 
     // Other people's records from long ago, sent in this order, each written when it happened.
-    const sent = await taken(office, p.id, [
+    const sent = await taken(office, company.id, [
       // A: a use not ended, under a checklist whose request was completed, with another use of it ended.
       change('mrf', 'mrf_a', done('mrf_a', { inspectionId: 'in_a' }, old(30))),
       change('inspection', 'in_a', checklistOf('in_a', 'emp_bo', old(30), { badOrder: true, mrfId: 'mrf_a' })),
@@ -548,12 +590,12 @@ describe('the window', () => {
       change('opLog', 'op_e', useOf('op_e', 'emp_ana', 'in_e', old(5))),
       change('opLog', 'op_e_open', useOf('op_e_open', 'emp_ana', 'in_e', old(5), { open: true })),
     ]);
-    for (const c of sent) await writtenAt(p.id, c.kind, c.id, recordTime(c.kind, c.record));
+    for (const c of sent) await writtenAt(company.id, c.kind, c.id, recordTime(c.kind, c.record));
     // E's checklist was taken off long ago. A deletion always comes, and so does the use not ended; the ended
     // use does not, since a checklist that is not there links nothing: not to itself, nor to its other uses.
     const checklistE = sent.find((c) => c.id === 'in_e');
-    await taken(office, p.id, change('inspection', 'in_e', null, checklistE.rev));
-    await writtenAt(p.id, 'inspection', 'in_e', old(4));
+    await taken(office, company.id, change('inspection', 'in_e', null, checklistE.rev));
+    await writtenAt(company.id, 'inspection', 'in_e', old(4));
 
     const expected = [
       'mrf:mrf_a',
@@ -567,7 +609,7 @@ describe('the window', () => {
       'opLog:op_e_open',
       'inspection:in_e',
     ];
-    const whole = await readAll(riley, p.id, { since: CREW_WINDOW });
+    const whole = await readAll(riley, company.id, { since: CREW_WINDOW });
     assert.deepEqual(whole.map(keyOf), expected, 'each in its own place by seq, none of D, and of E the open use and the deletion');
     const removed = whole.at(-1);
     assert.deepEqual({ deleted: removed.deleted, rev: removed.rev, data: removed.data }, { deleted: true, rev: DELETED, data: {} });
@@ -579,22 +621,22 @@ describe('the window', () => {
       ['exam:ex_b', 'mrf:mrf_b'],
     ]) {
       const end = whole.findIndex((r) => keyOf(r) === linker);
-      const page = await read(riley, p.id, { since: CREW_WINDOW, max: end + 1 });
+      const page = await read(riley, company.id, { since: CREW_WINDOW, max: end + 1 });
       assert.equal(keyOf(page.at(-1)), linker);
       assert.ok(!keysOf(page).has(linked), `${linked} is not on the page that ends at ${linker}`);
-      const next = await read(riley, p.id, { since: CREW_WINDOW, after: Number(page.at(-1).seq) });
+      const next = await read(riley, company.id, { since: CREW_WINDOW, after: Number(page.at(-1).seq) });
       assert.ok(keysOf(next).has(linked), `${linked} is on the next page`);
     }
-    assert.deepEqual((await readAll(riley, p.id, { since: CREW_WINDOW, max: 1 })).map(keyOf), expected);
+    assert.deepEqual((await readAll(riley, company.id, { since: CREW_WINDOW, max: 1 })).map(keyOf), expected);
     for (let after = 0; after < whole.length; after += 1) {
       const cursor = after === 0 ? 0 : Number(whole[after - 1].seq);
-      assert.deepEqual((await read(riley, p.id, { since: CREW_WINDOW, after: cursor })).map(keyOf), expected.slice(after), `after ${cursor}`);
+      assert.deepEqual((await read(riley, company.id, { since: CREW_WINDOW, after: cursor })).map(keyOf), expected.slice(after), `after ${cursor}`);
     }
   });
 
   it('returns a record whose time is not a number', async () => {
-    const q = await startCompany(db, { name: 'Test Pit Q', state: 'NV', roster: [{ first: 'Riley J', last: 'Quinn' }] });
-    const riley = await newMember(db, q, 'Riley', 'Quinn');
+    const company = await startCompany(db, { name: 'Test Pit K', state: 'NV', roster: [{ first: 'Riley J', last: 'Quinn' }] });
+    const riley = await newMember(db, company, 'Riley', 'Quinn');
     const author = await db.newAccount('crew');
     // Rows no phone sends, so written straight into the table, by another person's account, long ago.
     const without = (record, field) => {
@@ -622,14 +664,14 @@ describe('the window', () => {
       await db.admin(
         `insert into public.records (company_id, kind, id, rev, data, seq, created_by, created_by_supervisor, updated_by, updated_at)
          values ($1, $2, $3, $4, $5, $6, $7, false, $7, to_timestamp($8 / 1000.0))`,
-        [q.id, kind, id, `v${i + 1}`, JSON.stringify(data), i + 1, author, OLD],
+        [company.id, kind, id, `v${i + 1}`, JSON.stringify(data), i + 1, author, OLD],
       );
     }
-    await db.admin('insert into public.record_counters (company_id, seq) values ($1, $2)', [q.id, rows.length]);
+    await db.admin('insert into public.record_counters (company_id, seq) values ($1, $2)', [company.id, rows.length]);
 
-    const office = keysOf(await readAll(q.owner, q.id, { since: SUPERVISOR_WINDOW }));
+    const office = keysOf(await readAll(company.owner, company.id, { since: SUPERVISOR_WINDOW }));
     assert.deepEqual([...office].sort(), ['denied:dn_none', 'exam:ex_text', 'inspection:in_text', 'leave:lv_text', 'mrf:mrf_text', 'opLog:op_none', 'shift:sh_text']);
-    const crew = keysOf(await readAll(riley, q.id, { since: CREW_WINDOW }));
+    const crew = keysOf(await readAll(riley, company.id, { since: CREW_WINDOW }));
     assert.deepEqual([...crew].sort(), ['exam:ex_text', 'inspection:in_text', 'mrf:mrf_text', 'opLog:op_none']);
   });
 });
@@ -638,7 +680,7 @@ describe('the window', () => {
 
 describe('paging', () => {
   it('gives at most 500 rows a call, at least 1, and 200 when no size is asked for', async () => {
-    const d = await startCompany(db, { name: 'Test Pit D', state: 'NV', supervisor: ['Dov', 'Reyes'] });
+    const d = await startCompany(db, { name: 'Test Pit D', state: 'NV' });
     await db.admin(
       `insert into public.records (company_id, kind, id, rev, data, seq, created_by, created_by_supervisor, updated_by)
        select $1, case when g % 2 = 0 then 'equipment' else 'inspection' end, 'r_' || g, 'v' || g,
@@ -704,11 +746,11 @@ function nodesOf(plan, list = []) {
 
 describe('the plan', () => {
   it('reads a made-up year of a 40-person company through records_seq', async () => {
-    const e = await startCompany(db, { name: 'Test Pit E', state: 'NV', supervisor: ['Eve', 'Moss'], roster: [{ first: 'Cy', last: 'Vance' }] });
-    const cy = await newMember(db, e, 'Cy', 'Vance');
-    // Person 1 is the supervisor and person 7 is Cy; everyone else has an account of their own.
+    const e = await startCompany(db, { name: 'Test Pit E', state: 'NV', roster: [{ first: 'Bo', last: 'Lark' }] });
+    const bo = await newMember(db, e, 'Bo', 'Lark');
+    // Person 1 is the supervisor, Sam Ortiz, and person 7 is Bo Lark; everyone else has an account of their own.
     const accounts = [e.owner];
-    for (let person = 2; person <= 40; person += 1) accounts.push(person === 7 ? cy : await db.newAccount('crew'));
+    for (let person = 2; person <= 40; person += 1) accounts.push(person === 7 ? bo : await db.newAccount('crew'));
     const start = NOW - 366 * DAY;
 
     // A year: a shift for each person five days a week; turned-down punches and paid leave now and then; thirty
@@ -792,9 +834,9 @@ describe('the plan', () => {
     const startOfDay = (t) => t - (t % DAY);
     const reads = [
       ['the supervisor, within 70 days', e.owner, startOfDay(startOfDay(NOW) - 70 * DAY)],
-      ['the crew member, within 7 days', cy, startOfDay(startOfDay(NOW) - 7 * DAY)],
+      ['the crew member, within 7 days', bo, startOfDay(startOfDay(NOW) - 7 * DAY)],
       ['the supervisor, with no window', e.owner, null],
-      ['the crew member, with no window', cy, null],
+      ['the crew member, with no window', bo, null],
     ];
     // Each read several times over, so that the plan PostgreSQL keeps for the function, made for the values or
     // for any, is the one looked at as well as the first.
@@ -835,7 +877,7 @@ describe('the plan', () => {
 
     // And the reads themselves: everything a supervisor may read with no window, and less within one.
     const office = await readAll(e.owner, e.id, { since: reads[0][2] });
-    const crew = await readAll(cy, e.id, { since: reads[1][2] });
+    const crew = await readAll(bo, e.id, { since: reads[1][2] });
     assert.equal((await readAll(e.owner, e.id)).length, rows);
     assert.ok(office.length > 4000 && office.length < rows / 2, `${office.length} of ${rows}`);
     assert.ok(crew.length > 300 && crew.length < office.length, `${crew.length} of ${rows}`);

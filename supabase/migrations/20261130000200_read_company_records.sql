@@ -33,8 +33,11 @@
 --     followed: the phone keeps it if it has it. The set a read returns is
 --     defined over the company's rows whatever their seq, and a page is that
 --     set's rows after the cursor, in seq order, so a row that comes through a
---     link comes at its own seq, and a cursor never passes a row it has not
---     read.
+--     link comes at its own seq. Within one read the cursor never passes a row
+--     of the set it has not read; a row the window passed over is not sent
+--     again when a later record comes to name it (a use made today under a
+--     checklist from long before the window), only when the row itself
+--     changes.
 --  4. Three indexes for the links read backwards: the uses made under a
 --     checklist, the checklists sent on a request, and the exams with a line
 --     sent on a request.
@@ -48,10 +51,12 @@
 -- planner statistics, so the planner takes every company for a small one and
 -- would read every use, checklist or exam of the company instead.
 --
--- Each index is partial on a field as well as a kind, so that no lookup of a
--- record by its key (push_records', or this read's) takes it for a short cut to
--- the company's records of that kind. The planner takes no statistics from a
--- partial index, so an estimate still says nothing about another company.
+-- The two btree indexes are partial on a field as well as a kind, so that no
+-- lookup of a record by its key (push_records', or this read's) takes one for a
+-- short cut to the company's records of that kind. The GIN index serves only
+-- its own test (@>), which no such lookup makes. All three are partial, and the
+-- planner takes no statistics from a partial index, so an estimate still says
+-- nothing about another company.
 
 -- The uses made under a checklist.
 create index records_oplog_inspection on public.records (company_id, (data ->> 'inspectionId'))
@@ -77,11 +82,12 @@ create index records_exam_mrf on public.records
 -- is. One cursor serves every kind: push_records holds the company's counter
 -- row until it commits, so what a reader sees is always a prefix in seq order.
 --
--- With no window, it is one statement through records_seq. With one, the rows
--- after the cursor are read through records_seq one at a time, whether each
--- comes is worked out as it is read (comes), and the loop stops when the page
--- is full. The statement that pages has only the company and the cursor in its
--- WHERE, so nothing in the rest can lead the planner to another index.
+-- Both reads are one statement: the rows after the cursor, read through
+-- records_seq one at a time, whether each comes worked out as it is read
+-- (comes), and the loop stops when the page is full. Who reads what is the
+-- first test of comes, one rule for both reads; with no window it is the only
+-- one. The statement has only the company and the cursor in its WHERE, so
+-- nothing in the rest can lead the planner to another index.
 --
 -- Nothing here needs a sort, and the function turns sorting off. With no
 -- planner statistics the planner takes a company of thousands of records for
@@ -124,32 +130,23 @@ begin
     return;
   end if;
 
-  -- No window: every record the caller may read. Who reads what is written so
-  -- that no index serves it, and the statement pages through records_seq.
-  if read_company_records.since is null then
-    return query
-      select r.kind, r.id, r.rev, r.seq, r.deleted,
-             case when r.kind = 'employee' and not supervisor then r.data - 'payrollId' else r.data end
-      from public.records r
-      where r.company_id = read_company_records.company_id
-        and r.seq > coalesce(read_company_records.after, 0)
-        and (supervisor
-             or (r.kind <> 'leave'
-                 and (r.kind not in ('shift', 'denied') or (r.created_by = caller and not r.created_by_supervisor))))
-      order by r.seq
-      limit page;
-    return;
-  end if;
-
+  -- Null with no window.
   since_at := pg_catalog.to_timestamp(read_company_records.since / 1000.0);
   for candidate in
     select r.kind, r.id, r.rev, r.seq, r.deleted,
            case when r.kind = 'employee' and not supervisor then r.data - 'payrollId' else r.data end as data,
            case
-             -- Who reads what.
-             when not (supervisor
-                       or (r.kind <> 'leave'
-                           and (r.kind not in ('shift', 'denied') or (r.created_by = caller and not r.created_by_supervisor)))) then false
+             -- Who reads what, the one rule of both reads: a supervisor, every kind; anyone else, the kinds named
+             -- here, and of the shifts and turned-down punches only those their own account sent as crew. A kind
+             -- not named, or a row whose sending account is gone (created_by null), is not theirs. Never null.
+             when not (case
+                         when supervisor then true
+                         when r.kind in ('settings', 'employee', 'equipment', 'areaSheet', 'inspection', 'opLog', 'exam', 'mrf') then true
+                         when r.kind in ('shift', 'denied') then r.created_by is not distinct from caller and not r.created_by_supervisor
+                         else false
+                       end) then false
+             -- No window: every record the caller may read.
+             when read_company_records.since is null then true
              -- The four kinds every phone works from, and every deletion.
              when r.kind in ('settings', 'employee', 'equipment', 'areaSheet') or r.deleted then true
              -- A request made from a checklist or an exam the caller's account sent first.
@@ -277,7 +274,7 @@ begin
       and r.seq > coalesce(read_company_records.after, 0)
     order by r.seq
   loop
-    continue when not candidate.comes;
+    continue when candidate.comes is not true;
     kind := candidate.kind;
     id := candidate.id;
     rev := candidate.rev;
