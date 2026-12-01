@@ -895,6 +895,27 @@ describe('at each start', () => {
     expect(s().receiving).toEqual({ ...whole, epoch: 4, cursor: 60 });
   });
 
+  it('on a phone that has read every kind whole, reads on under a new epoch where its read is already below the first row it passed over', () => {
+    connect('supervisor');
+    // The last read, from 0, ended at 50, below the row passed over earlier at 61: nothing after 50 came to this sign-in.
+    const whole = {
+      ...s().receiving!,
+      reads: RECEIVE_READS,
+      epoch: 3,
+      cursor: 50,
+      caughtUpAt: at(6),
+      wholeAt: at(5),
+      unreadable: ['inspection:in-x'],
+      unreadableSeq: { 'inspection:in-x': 61 },
+      unreadableIn: { 'inspection:in-x': 3 },
+    };
+    useStore.setState({ receiving: whole });
+    s().readUnreadableAgain();
+    // The read goes on from where it is, which brings the row's place again, with no window: under a new epoch, so the
+    // end of that read tells whether this sign-in still receives the row (src/domain/merge.ts).
+    expect(s().receiving).toEqual({ ...whole, epoch: 4 });
+  });
+
   it('leaves the time screens and the safety log as they were on a phone that has read every kind', () => {
     connect('supervisor');
     // Sunday, September 6: where the phone's records of other people start.

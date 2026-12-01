@@ -69,9 +69,12 @@ export { KEEP_BYTES, keepFrom, trimReceived } from './keep';
  * row's place on the company's list (unreadableSeq) and the epoch it was last
  * passed over in (unreadableIn), and the phone's copy and version stay as they
  * were. A key leaves the list, its place and epoch with it, when its row is
- * read or deleted, or at the empty page that ends a read when it was last
- * passed over in an earlier epoch. Applying the same page twice changes nothing
- * the second time.
+ * read or deleted, or at the empty page that ends a read that would have
+ * brought its row, when it was last passed over in an earlier epoch: any read
+ * for a key of the four kinds, and only a read of every kind with no window for
+ * one of the seven. A read that cannot tell keeps such a key, as of its own
+ * epoch (see mergeRows). Applying the same page twice changes nothing the
+ * second time.
  *
  * Nothing private is written: what comes back is the eleven kinds' lists (the
  * settings with their four shared fields as the company has them, and the
@@ -378,7 +381,7 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
 
   // 2. The four kinds, with the requests and the uses as the page left them. Only an empty page is the end of a read,
   // whatever share of it is of the four kinds, so mergeRows is told: at the end it lets go of the rows passed over in
-  // an earlier epoch.
+  // an earlier epoch that the read would have brought.
   const end = rows.length === 0;
   const shifts = listOf<Shift>('shift');
   const opLogs = listOf<OperatingLog>('opLog');
@@ -582,9 +585,14 @@ const REMOVAL_NOT_A_SUPERVISOR = (unit: string, web: boolean) => `Taking unit ${
  * epoch it was last passed over in, and the phone's copy and version stay as
  * they were. Applying the same page twice changes nothing the second time.
  * At the end of a read (`end`: an empty page), a row passed over in an earlier
- * epoch that did not come in this one leaves the list: every epoch's read
- * begins at or below each listed row's place, so this sign-in no longer
- * receives it, or the read's window left it out.
+ * epoch that did not come in this one leaves the list when the read would have
+ * brought it. Every epoch's read begins at or below each listed row's place;
+ * every read brings each row of the four kinds after where it began, and a
+ * read of every kind with no window each row of the seven this sign-in
+ * receives. So such a row did not come because this sign-in no longer receives
+ * it. A read with a window, or of the four kinds alone, cannot tell for a row
+ * of the seven: it keeps it, with its place, as of this epoch, for the next
+ * read that can (a start's, on a phone that has read every kind whole).
  *
  * The rule in one sentence: a person is always the company's version; what the
  * phone has not changed takes the server's version; what it has changed is
@@ -761,11 +769,20 @@ export function mergeRows(
     fleet.set(row.id, next);
   }
 
-  // At the end of a read, what was last passed over in an earlier epoch did not come in this one: it leaves the list,
-  // with its place and its epoch. One with no epoch noted counts as lower than any.
+  // At the end of a read, what was last passed over in an earlier epoch and did not come in this one leaves the list,
+  // with its place and its epoch, when this read would have brought it. Every read brings each row of the four kinds
+  // after where it began; only a read of every kind with no window brings each row of the seven this sign-in receives,
+  // and an epoch's first such read is a start's, on a phone that has read every kind whole (wholeAt). A read with a
+  // window, or of the four kinds alone, cannot tell for a row of the seven: it keeps it, as of this epoch, so no later
+  // read of the epoch, which goes on from the cursor above it, lets it go. One with no epoch noted counts as lower than any.
   if (end) {
+    const tells = r.reads >= RECEIVE_READS && r.wholeAt !== null;
     for (const key of [...unreadable]) {
       if ((unreadableIn[key] ?? -1) >= r.epoch) continue;
+      if (!tells && !isReference(key.slice(0, key.indexOf(':')))) {
+        unreadableIn[key] = r.epoch;
+        continue;
+      }
       unreadable.delete(key);
       delete unreadableSeq[key];
       delete unreadableIn[key];

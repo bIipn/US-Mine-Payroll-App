@@ -75,10 +75,11 @@ type SavedMrf = { status?: string; completedAt?: number; completedBy?: string; r
  * window once the phone has read every kind. An older build did not keep it,
  * so the next start reads the rows it passed over again from the start, once.
  * It also keeps the epoch each was last passed over in (`unreadableIn`): one
- * that does not come in a read to its end, which begins at or below it, leaves
- * the list. An older build did not keep that either: −1, lower than any epoch,
- * so the first read to the end after it judges every row it lists. Nothing else
- * changes, and a phone that keeps nothing about receiving still keeps nothing.
+ * that does not come in a read to its end that would have brought it, which
+ * begins at or below it, leaves the list (src/domain/merge.ts). An older build
+ * did not keep that either: −1, lower than any epoch, so the first such read
+ * after it judges every row it lists. Nothing else changes, and a phone that
+ * keeps nothing about receiving still keeps nothing.
  *
  * A build keeps every record that people entered. A preview that holds the
  * sample crew (`samples`) clears its "sample data loaded" marker instead, so

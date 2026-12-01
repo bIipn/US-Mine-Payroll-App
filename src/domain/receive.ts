@@ -85,9 +85,11 @@ export interface Receiving {
   unreadableSeq: Readonly<Record<string, number>>;
   /**
    * The epoch each row on `unreadable` was last passed over in. Every epoch's read begins at or below each listed
-   * row's place, so at the empty page that ends a read, a row last passed over in an earlier epoch did not come in
-   * this one: this sign-in no longer receives it, or the read's window left it out. It leaves the list then
-   * (src/domain/merge.ts). −1 where it is not known (the version 13 step): lower than any epoch.
+   * row's place, so at the empty page that ends a read that would have brought it (any read, for a row of the four
+   * kinds; a read of every kind with no window, for a row of the seven), a row last passed over in an earlier epoch
+   * that did not come is one this sign-in no longer receives. It leaves the list then (src/domain/merge.ts). A read
+   * with a window, or of the four kinds alone, cannot tell for a row of the seven, and keeps it as of its own epoch.
+   * −1 where it is not known (the version 13 step): lower than any epoch.
    */
   unreadableIn: Readonly<Record<string, number>>;
   /** Changes the server would not take from this phone's sign-in: key -> the rev it refused and why; `seen` once Done was tapped. */

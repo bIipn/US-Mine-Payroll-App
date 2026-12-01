@@ -961,11 +961,13 @@ it('passes over a row of the seven kinds that is not the strict shape, holds a p
 });
 
 it('at the end of a read lets go of a row passed over in an earlier epoch that did not come in this one, and keeps the rest', () => {
-  // A supervisor's phone reading under epoch 4, from 0. It passed three rows over: Bo's shift and a request in epoch 3,
-  // and Sam's paid leave in this one. Every epoch's read begins at or below each listed row's place.
+  // A supervisor's phone that has read every kind whole, reading under epoch 4 from just below the first row it passed
+  // over, with no window: a start's read. It passed three rows over: Bo's shift and a request in epoch 3, and Sam's
+  // paid leave in this one. Every epoch's read begins at or below each listed row's place.
   const listed = {
     epoch: 4,
     cursor: 170,
+    wholeAt: NOW - DAY,
     unreadable: ['shift:sh_bo', 'mrf:mrf_1042', 'leave:lv_sam'],
     unreadableSeq: { 'shift:sh_bo': 150, 'mrf:mrf_1042': 160, 'leave:lv_sam': 170 },
     unreadableIn: { 'shift:sh_bo': 3, 'mrf:mrf_1042': 3, 'leave:lv_sam': 4 },
@@ -984,9 +986,9 @@ it('at the end of a read lets go of a row passed over in an earlier epoch that d
     expect(mergePage(read, rows, reader(ANA, true)).receiving).toMatchObject({ unreadable: listed.unreadable, unreadableIn: page.receiving.unreadableIn });
   }
 
-  // The empty page ends it. Bo's shift did not come in this epoch: this sign-in no longer receives it, or the read's
-  // window left it out. It leaves the list with its place and its epoch. The request that came again and the leave
-  // passed over in this epoch stay.
+  // The empty page ends it. Bo's shift did not come in this epoch, whose read, of every kind with no window, brings
+  // every row this sign-in receives after where it began: this sign-in no longer receives it. It leaves the list with
+  // its place and its epoch. The request that came again and the leave passed over in this epoch stay.
   const end = mergePage(read, [], reader(ANA, true));
   expect(end.receiving.unreadable).toEqual(['mrf:mrf_1042', 'leave:lv_sam']);
   expect(end.receiving.unreadableSeq).toEqual({ 'mrf:mrf_1042': 180, 'leave:lv_sam': 170 });
@@ -997,6 +999,34 @@ it('at the end of a read lets go of a row passed over in an earlier epoch that d
   expect(end.synced).toEqual(read.synced);
   // And the next empty page of the same epoch lets nothing more go.
   expect(mergePage({ ...read, ...end }, [], reader(ANA, true)).receiving.unreadable).toEqual(['mrf:mrf_1042', 'leave:lv_sam']);
+});
+
+it('at the end of a read with a window, or of the four kinds alone, keeps a row of the seven kinds passed over in an earlier epoch, as of this epoch', () => {
+  // A phone under epoch 4, reading from 0. It passed over Bo's shift and a sheet in epoch 3, and a request before it
+  // kept epochs (the version 13 step gives it −1).
+  const listed = {
+    epoch: 4,
+    cursor: 170,
+    unreadable: ['shift:sh_bo', 'areaSheet:old', 'mrf:mrf_1042'],
+    unreadableSeq: { 'shift:sh_bo': 150, 'areaSheet:old': 155, 'mrf:mrf_1042': 0 },
+    unreadableIn: { 'shift:sh_bo': 3, 'areaSheet:old': 3, 'mrf:mrf_1042': -1 },
+  };
+  // The epoch's first read of every kind, within the window (wholeAt not set yet), and a read of the four kinds alone.
+  for (const how of [{ reads: RECEIVE_READS, wholeAt: null }, { reads: 1, wholeAt: null }]) {
+    const read = phone({}, { ...listed, ...how });
+    // Every read brings each row of the four kinds after where it began: the sheet did not come, and it leaves. Neither
+    // read brings every row of the seven kinds this sign-in receives, so it cannot tell whether the shift and the request
+    // still come: they stay, with their places, as of this epoch, for a read that can tell (a start's, with no window).
+    const end = mergePage(read, [], reader(ANA, true));
+    expect(end.receiving.unreadable).toEqual(['shift:sh_bo', 'mrf:mrf_1042']);
+    expect(end.receiving.unreadableSeq).toEqual({ 'shift:sh_bo': 150, 'mrf:mrf_1042': 0 });
+    expect(end.receiving.unreadableIn).toEqual({ 'shift:sh_bo': 4, 'mrf:mrf_1042': 4 });
+    // A later read of the same epoch goes on from the cursor, above them, with no window once the phone has read every
+    // kind whole: its end lets nothing go.
+    const later = mergePage({ ...read, ...end }, [], reader(ANA, true));
+    expect(later.receiving.unreadable).toEqual(['shift:sh_bo', 'mrf:mrf_1042']);
+    expect(later.receiving.unreadableIn).toEqual({ 'shift:sh_bo': 4, 'mrf:mrf_1042': 4 });
+  }
 });
 
 // ---- The open shift of the phone's person ---------------------------------------------------------------------

@@ -23,9 +23,9 @@ jest.mock('../../util/hash', () => {
 });
 
 /**
- * Values a newer build writes that this version of the app does not have: a checklist held for parts, and a meal
- * note for an on-duty meal. A row with one is passed over until the test updates the app (`mockUpdated.now`); the
- * app then reads them as values it has, and keeps the row as it came.
+ * Values a newer build writes that this version of the app does not have: a checklist held for parts, a meal note
+ * for an on-duty meal, and a step in a request's history, parts ordered. A row with one is passed over until the test
+ * updates the app (`mockUpdated.now`); the app then reads them as values it has, and keeps the row as it came.
  */
 const mockUpdated = { now: false };
 jest.mock('../../domain/recordShape', () => {
@@ -33,6 +33,9 @@ jest.mock('../../domain/recordShape', () => {
   const asKnown = (kind: string, d: Record<string, unknown>) => {
     if (kind === 'inspection' && d.result === 'held_for_parts') return { ...d, result: 'defect' };
     if (kind === 'shift' && d.mealNote === 'on_duty_meal') return { ...d, mealNote: 'worked_through' };
+    if (kind === 'mrf' && Array.isArray(d.history)) {
+      return { ...d, history: d.history.map((step: { status?: unknown }) => (step?.status === 'parts_ordered' ? { ...step, status: 'in_progress' } : step)) };
+    }
     return d;
   };
   return {
@@ -875,7 +878,7 @@ describe('the company’s records, every kind within the window', () => {
   };
   const NOT_READ_ONE = '1 record from the company could not be read on this phone. Update the app; if that does not fix it, tell the office.';
 
-  it('a supervisor’s phone made crew lets go of another person’s passed-over shift at the next catch-up', async () => {
+  it('a supervisor’s phone made crew lets go of another person’s passed-over shift at the end of the next start’s read, which has no window', async () => {
     const { app, useStore, stop } = phone();
     /** Who the company says the phone's sign-in is: Avery, a supervisor, until the office makes the sign-in crew. */
     const said: { standing: Standing } = { standing: { role: 'supervisor', name: AVERY, person: null, personFrom: null } };
@@ -894,17 +897,29 @@ describe('the company’s records, every kind within the window', () => {
     expect(useStore.getState().receiving?.unreadable).toEqual(['shift:sh-bo']);
     expect(recordsRow(app, useStore)).toEqual({ line: NOT_READ_ONE, warn: true });
 
-    // The office makes the sign-in crew. The next round reads everything again from 0, and Bo's shift does not come: this
-    // sign-in no longer receives it. At the end of that read it leaves the list, and the records row no longer warns.
+    // The office makes the sign-in crew. The next round reads everything again from 0, within a crew's window, and Bo's
+    // shift does not come. A read with a window cannot tell whether this sign-in still receives it, so it stays on the
+    // list, as of that read, and the records row still says so.
     said.standing = { role: 'employee', name: AVERY, person: null, personFrom: null };
     await app.sync.syncNow();
     await run();
-    expect(useStore.getState().receiving).toMatchObject({ role: 'employee', unreadable: [], unreadableSeq: {}, unreadableIn: {} });
-    expect(useStore.getState().receiving?.wholeAt).not.toBeNull();
+    const crew = useStore.getState().receiving!;
+    expect(crew).toMatchObject({ role: 'employee', unreadable: ['shift:sh-bo'], unreadableIn: { 'shift:sh-bo': crew.epoch } });
+    expect(crew.wholeAt).not.toBeNull();
+    expect(recordsRow(app, useStore)).toEqual({ line: NOT_READ_ONE, warn: true });
+
+    // The next start reads again from just below it, with no window, and Bo's shift does not come: this sign-in no
+    // longer receives it. At the end of that read it leaves the list, and the records row no longer warns.
+    server.reads.length = 0;
+    useStore.getState().readUnreadableAgain();
+    await app.sync.syncNow();
+    await run();
+    expect(new Set(server.reads)).toEqual(new Set(['all, since null']));
+    expect(useStore.getState().receiving).toMatchObject({ unreadable: [], unreadableSeq: {}, unreadableIn: {} });
     expect(recordsRow(app, useStore)).toMatchObject({ warn: false });
     expect(recordsRow(app, useStore)?.line).toMatch(/^The company’s records last came at /);
 
-    // The next start reads nothing again: the read goes on from where it was.
+    // The start after reads nothing again: the read goes on from where it was.
     const { epoch, cursor } = useStore.getState().receiving!;
     useStore.getState().readUnreadableAgain();
     expect(useStore.getState().receiving).toMatchObject({ epoch, cursor });
@@ -957,6 +972,143 @@ describe('the company’s records, every kind within the window', () => {
     expect(r()).toMatchObject({ unreadable: [], unreadableSeq: {}, unreadableIn: {} });
     expect(ids(useStore.getState().inspections)).toEqual(['in-open']);
     expect(recordsRow(app, useStore)).toMatchObject({ warn: false });
+    stop();
+  });
+
+  /** Bo Lark's maintenance request on the phone: the returned function stops, and answers what it was after each write. */
+  const watchRequest = (useStore: ReturnType<typeof phone>['useStore']) => {
+    const seen: string[] = [];
+    const unwatch = useStore.subscribe((state) => {
+      const request = state.mrfs.find((m) => m.id === 'mr-bo');
+      seen.push(!request ? 'gone' : request.status === 'completed' ? 'completed' : 'open');
+    });
+    return () => (unwatch(), seen);
+  };
+
+  /**
+   * Avery's crew phone, holding Bo Lark's open maintenance request. The next day a mechanic completed it on a newer
+   * build, whose history has a step this version does not have: the phone read the completion and passed it over, so
+   * it holds the request open still.
+   */
+  const holdingBosOpenRequest = async () => {
+    const { app, useStore, stop } = phone();
+    const said: { standing: Standing } = { standing: { role: 'employee', name: AVERY, person: null, personFrom: null } };
+    const server = company(app, said);
+    const open: Mrf = {
+      id: 'mr-bo',
+      number: 1002,
+      requestedBy: 'emp-bo',
+      createdAt: NOW - DAY,
+      location: 'Wash bay',
+      description: 'Wash bay door sticks.',
+      priority: 'routine',
+      items: [],
+      taggedOut: false,
+      status: 'open',
+      history: [{ at: NOW - DAY, by: 'emp-bo', status: 'open' }],
+    };
+    server.hold('mrf', open, { at: NOW - DAY });
+    server.connect();
+    await run();
+    // Open, it comes to a crew sign-in whatever its age.
+    expect(useStore.getState().mrfs).toContainEqual(open);
+
+    jest.setSystemTime(NOW + DAY);
+    const partsOrdered = { at: NOW + DAY - HOUR, by: 'emp-ana', status: 'parts_ordered' } as unknown as Mrf['history'][number];
+    const done: Mrf = {
+      ...open,
+      status: 'completed',
+      completedAt: NOW + DAY,
+      completedBy: 'emp-ana',
+      remarks: 'Planed the door and greased the track.',
+      history: [...open.history, partsOrdered, { at: NOW + DAY, by: 'emp-ana', status: 'completed' }],
+    };
+    const completion = server.hold('mrf', done);
+    await app.sync.syncNow();
+    await run();
+    expect(useStore.getState().receiving).toMatchObject({ unreadable: ['mrf:mr-bo'], unreadableSeq: { 'mrf:mr-bo': completion.seq } });
+    expect(useStore.getState().mrfs).toContainEqual(open);
+    // The next day an area sheet changed, and the phone read past it: a read from where it is now does not bring the
+    // completion.
+    jest.setSystemTime(NOW + 2 * DAY);
+    server.hold('areaSheet', sheet());
+    await app.sync.syncNow();
+    await run();
+    expect(useStore.getState().areaSheets).toEqual([sheet()]);
+    expect(useStore.getState().receiving!.cursor).toBeGreaterThan(completion.seq);
+    return { app, useStore, stop, said, server, completion };
+  };
+
+  /** The app is updated and starts again: its round, and what Bo's request was on the phone after each write. */
+  const updatedStart = async (app: Loaded, useStore: ReturnType<typeof phone>['useStore']) => {
+    mockUpdated.now = true;
+    const stopWatching = watchRequest(useStore);
+    useStore.getState().readUnreadableAgain();
+    await app.sync.syncNow();
+    await run();
+    return stopWatching();
+  };
+
+  it('a passed-over completion of a request the phone holds open stays on the list through a read with a window, and comes once the app is updated', async () => {
+    const { app, useStore, stop, said, completion } = await holdingBosOpenRequest();
+    const avery = useStore.getState().employees.find((e) => e.lastName === 'Quill')!;
+
+    // On the tenth day the office links the sign-in's row to Avery: the next round reads everything again from 0, within
+    // a crew's window. The completion is closed and Bo's, and both its time and its last write are older than the window,
+    // so it does not come. That read cannot tell whether this sign-in still receives it: it stays on the list, with its
+    // place, and the records row still says to update the app.
+    jest.setSystemTime(NOW + 10 * DAY);
+    said.standing = { ...said.standing, person: avery.id };
+    await app.sync.syncNow();
+    await run();
+    const linked = useStore.getState().receiving!;
+    expect(linked).toMatchObject({ person: avery.id, unreadable: ['mrf:mr-bo'], unreadableSeq: { 'mrf:mr-bo': completion.seq }, unreadableIn: { 'mrf:mr-bo': linked.epoch } });
+    expect(linked.wholeAt).not.toBeNull();
+    expect(recordsRow(app, useStore)).toEqual({ line: NOT_READ_ONE, warn: true });
+
+    // The next day the app is updated. Its start reads again from just below the completion, with no window: the
+    // completion comes, and the request is completed on the phone. Then, closed and older than the window, it goes.
+    jest.setSystemTime(NOW + 11 * DAY);
+    const seen = await updatedStart(app, useStore);
+    expect(seen).toContain('completed');
+    expect(seen[seen.length - 1]).toBe('gone');
+    expect(useStore.getState().receiving?.unreadable).toEqual([]);
+    expect(recordsRow(app, useStore)).toMatchObject({ warn: false });
+    stop();
+  });
+
+  it('a passed-over completion of a request the phone holds open stays on the list while the phone reads the four kinds alone, and comes once the app is updated', async () => {
+    const { app, useStore, stop, server } = await holdingBosOpenRequest();
+
+    // On the tenth day the company's server is without the read of every kind for a while: the phone reads the settings,
+    // roster, fleet and area sheets alone, from 0. That read cannot bring the completion: it stays on the list.
+    jest.setSystemTime(NOW + 10 * DAY);
+    let live = false;
+    server.pullWith(async (after, max, since, which) => {
+      if (which === 'all' && !live) throw Object.assign(app.domain.sendError('server', 'The company server is not ready to take records yet.'), { missingRead: true as const });
+      return server.serve(after, max, since, which);
+    });
+    await app.sync.syncNow();
+    await run();
+    const four = useStore.getState().receiving!;
+    expect(four).toMatchObject({ reads: 1, unreadable: ['mrf:mr-bo'], unreadableIn: { 'mrf:mr-bo': four.epoch } });
+    expect(recordsRow(app, useStore)).toEqual({ line: NOT_READ_ONE, warn: true });
+
+    // The server has the read again. Once 30 minutes have passed the phone reads everything again from 0, within a crew's
+    // window: the completion, older than the window, does not come, and it stays on the list.
+    live = true;
+    server.reads.length = 0;
+    await jest.advanceTimersByTimeAsync(40 * MINUTE);
+    expect(server.reads).toContain(`all, since ${app.keep.keepFrom(Date.now(), 'employee')}`);
+    const windowed = useStore.getState().receiving!;
+    expect(windowed).toMatchObject({ reads: 2, unreadable: ['mrf:mr-bo'], unreadableIn: { 'mrf:mr-bo': windowed.epoch } });
+    expect(windowed.wholeAt).not.toBeNull();
+
+    // Updated, the app reads it at its next start, with no window: the request is completed on the phone, then goes.
+    const seen = await updatedStart(app, useStore);
+    expect(seen).toContain('completed');
+    expect(seen[seen.length - 1]).toBe('gone');
+    expect(useStore.getState().receiving?.unreadable).toEqual([]);
     stop();
   });
 
