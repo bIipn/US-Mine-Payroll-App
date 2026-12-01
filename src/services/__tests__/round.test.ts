@@ -2,14 +2,32 @@
 // first, then who the phone's sign-in is, then the company's records page by page, then the phone's
 // changes of the four kinds made from what it just read. Made-up company, people, units and sheets;
 // no request leaves the test.
+import type { TimedKind } from '../../domain/keep';
 import type { PushAnswer, ReceivedRow, Standing } from '../../domain/sync';
+import type { Mrf } from '../../domain/types';
 
 jest.mock('expo-network', () => ({
   getNetworkStateAsync: async () => ({ isConnected: true }),
   addNetworkStateListener: () => ({ remove() {} }),
 }));
 
-type Loaded = { sync: typeof import('../sync'); store: typeof import('../../store/useStore'); domain: typeof import('../../domain/sync') };
+/** The reminders a round hands over again: here only that it did, and when. */
+const mockHandOver = jest.fn();
+jest.mock('../reminders', () => ({ syncReminders: async () => mockHandOver() }));
+
+/** Every SHA-256 the app works out, by what it was worked out from: a record's version is one. */
+const mockHashed: string[] = [];
+jest.mock('../../util/hash', () => {
+  const actual = jest.requireActual<typeof import('../../util/hash')>('../../util/hash');
+  return { ...actual, sha256: (text: string) => (mockHashed.push(text), actual.sha256(text)) };
+});
+
+type Loaded = {
+  sync: typeof import('../sync');
+  store: typeof import('../../store/useStore');
+  domain: typeof import('../../domain/sync');
+  keep: typeof import('../../domain/keep');
+};
 
 /** A build that connects: not a preview, no sample crew, a server named. */
 function build(): Loaded {
@@ -23,7 +41,7 @@ function build(): Loaded {
   };
   let loaded: Loaded | undefined;
   jest.isolateModules(() => {
-    loaded = { sync: require('../sync'), store: require('../../store/useStore'), domain: require('../../domain/sync') };
+    loaded = { sync: require('../sync'), store: require('../../store/useStore'), domain: require('../../domain/sync'), keep: require('../../domain/keep') };
   });
   process.env = saved;
   return loaded!;
@@ -36,25 +54,51 @@ const settle = async () => {
 };
 const took = (changes: readonly { key: string; rev: string }[]): PushAnswer => ({ took: changes.map(({ key, rev }) => ({ key, rev })), stale: [], floored: [], held: [], unconfirmed: [] });
 
+type Which = 'reference' | 'all';
+const REFERENCE: readonly string[] = ['settings', 'employee', 'equipment', 'areaSheet'];
+
 /** The company's server: what it holds, and every call made to it, in order. */
 function company(app: Loaded, options: { standing?: Standing | null; settings?: boolean } = {}) {
   const calls: string[] = [];
   /** Which read each pull asked for, and its window. */
   const reads: string[] = [];
+  /** The abort signal each pull was handed. */
+  const signals: (AbortSignal | undefined)[] = [];
   // The company's settings, the same as the phone's: nothing about them to send.
   const rows = options.settings === false ? [] : [rowOf(app, 'settings', app.domain.sharedSettings(app.store.useStore.getState().settings))];
+  /** Of a row of the seven kinds: when the company last wrote it, and whether this phone's sign-in sent it first. */
+  const written = new Map<ReceivedRow, { at: number; own: boolean }>();
   let answer: (changes: readonly { key: string; kind: string; rev: string }[]) => PushAnswer = took;
-  let pull: ((after: number, max: number) => Promise<ReceivedRow[]>) | null = null;
+  let pull: ((after: number, max: number, since: number | null, which: Which) => Promise<ReceivedRow[]>) | null = null;
+  /**
+   * Whether a read sends a row, as the server's do (spec section 2): the four kinds' read those four alone; every
+   * kind's read every kind, and within its window a row of the seven kinds only when it is a deletion, this sign-in
+   * sent it first, it is open, or its time or its last write is at or after the window's start.
+   */
+  const sends = (row: ReceivedRow, since: number | null, which: Which) => {
+    if (REFERENCE.includes(row.kind)) return true;
+    if (which === 'reference') return false;
+    if (since === null || row.deleted) return true;
+    const kind = row.kind as TimedKind;
+    const data = row.data as object;
+    const requests = rows.filter((r) => r.kind === 'mrf' && !r.deleted).map((r) => r.data as Mrf);
+    const time = app.keep.recordTime(kind, data);
+    const { at, own } = written.get(row) ?? { at: time ?? 0, own: false };
+    return own || app.keep.stillOpen(kind, data, requests) || time === null || time >= since || at >= since;
+  };
+  /** What the company sends a read after a cursor. */
+  const serve = async (after: number, max: number, since: number | null, which: Which) => rows.filter((r) => r.seq > after && sends(r, since, which)).slice(0, max);
   const transport = {
     company: COMPANY.id,
     async push(changes: readonly { key: string; kind: string; rev: string }[]) {
       calls.push(`push ${[...new Set(changes.map((c) => c.kind))].join(',')}`);
       return answer(changes);
     },
-    async pull(after: number, max: number, since: number | null, which: 'reference' | 'all', _signal?: AbortSignal) {
+    async pull(after: number, max: number, since: number | null, which: Which, signal?: AbortSignal) {
       calls.push(`pull ${after}`);
       reads.push(`${which}, since ${String(since)}`);
-      return pull ? pull(after, max) : rows.filter((r) => r.seq > after).slice(0, max);
+      signals.push(signal);
+      return pull ? pull(after, max, since, which) : serve(after, max, since, which);
     },
     async standing() {
       calls.push('standing');
@@ -68,11 +112,25 @@ function company(app: Loaded, options: { standing?: Standing | null; settings?: 
   return {
     calls,
     reads,
+    signals,
     rows,
+    serve,
     transport,
     answerWith: (next: typeof answer) => (answer = next),
     pullWith: (next: typeof pull) => (pull = next),
     connect: () => app.sync.setSyncTransport(transport),
+    /**
+     * The company writes a record: its row takes the place of the one the company had of it, with the next seq.
+     * `at` is when it was written (now, unless given); `own`, that this phone's sign-in sent it first.
+     */
+    hold: (kind: ReceivedRow['kind'], data: { id: string } & object, { at = Date.now(), own = false } = {}) => {
+      const was = rows.findIndex((r) => r.kind === kind && r.id === data.id);
+      if (was >= 0) rows.splice(was, 1);
+      const row = rowOf(app, kind, data);
+      written.set(row, { at, own });
+      rows.push(row);
+      return row;
+    },
   };
 }
 
@@ -105,9 +163,9 @@ describe('a round', () => {
     server.rows.push(rowOf(app, 'areaSheet', sheet()));
     server.connect();
     await settle();
-    expect(server.calls).toEqual(['push shift', 'standing', 'pull 0', 'pull 2']);
-    // Every page is asked of the read of the four kinds, which has no window.
-    expect(server.reads).toEqual(['reference, since null', 'reference, since null']);
+    expect(server.calls).toEqual(['push shift', 'standing', 'pull 0', 'pull 2', 'pull 0', 'pull 2']);
+    // A fresh sign-in reads the four kinds first, then every kind from 0 in the same round.
+    expect(server.reads.map((read) => read.split(',')[0])).toEqual(['reference', 'reference', 'all', 'all']);
     expect(useStore.getState().areaSheets).toEqual([sheet()]);
     expect(useStore.getState().receiving).toMatchObject({ role: 'supervisor', name: AVERY, cursor: 2 });
 
@@ -188,6 +246,8 @@ describe('a round', () => {
     await settle();
     expect(server.calls).toEqual(['push shift', 'standing', 'pull 0']);
     app.sync.setSyncTransport(null);
+    // The read under way was handed the round's abort signal, and is aborted with it.
+    expect(server.signals.map((signal) => signal?.aborted)).toEqual([true]);
     answer([rowOf(app, 'areaSheet', sheet())]);
     await settle();
     expect(useStore.getState().areaSheets).toEqual([]);
@@ -201,7 +261,7 @@ describe('a round', () => {
     const server = company(app, { settings: false });
     server.connect();
     await settle();
-    expect(server.calls).toEqual(['push shift', 'standing', 'pull 0', 'companyRow', 'push settings']);
+    expect(server.calls).toEqual(['push shift', 'standing', 'pull 0', 'companyRow', 'pull 0', 'push settings']);
     expect(useStore.getState().settings.company).toMatchObject({ name: 'Test Pit A', state: 'NV' });
     server.calls.length = 0;
     await app.sync.syncNow();
@@ -267,6 +327,322 @@ describe('what the server will not take as it is', () => {
     server.answerWith(took);
     useStore.setState({ shifts: [{ ...shift, clockOut: { at: shift.clockOut.at + 60_000 } }] });
     expect(status()).toMatchObject({ waiting: 1, stuck: 0 });
+    stop();
+  });
+});
+
+// ---- Every kind of record, within the window --------------------------------------------------------------
+
+describe('the company’s records, every kind within the window', () => {
+  // Wednesday, November 18, 2026, 10 AM, by the phone's clock.
+  const NOW = new Date(2026, 10, 18, 10, 0).getTime();
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+  const DAY = 24 * HOUR;
+  const LEE = { firstName: 'Lee', lastName: 'Park' };
+  /** Lee Park on the company's roster. */
+  const lee = { id: 'emp-lee', ...LEE, role: 'employee' as const, active: true };
+  /** An equipment checklist marked all OK, signed at `at`: closed, as nothing on it is a Bad Order. */
+  const checklist = (id: string, employeeId: string, at: number) => ({
+    id,
+    equipmentId: 'eq-test',
+    employeeId,
+    templateId: 'operator_equipment_checklist',
+    templateVersion: 1,
+    startedAt: at - 10 * MINUTE,
+    submittedAt: at,
+    meter: 1200,
+    answers: [{ itemId: 'tires', answer: 'ok' }],
+    result: 'pass',
+  });
+  const ids = (records: readonly { id: string }[]) => records.map((r) => r.id).sort();
+  /** Lets a round run to its end on the fake clock: the warm-up's turns, the reads and the sends. */
+  const run = () => jest.advanceTimersByTimeAsync(100);
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(NOW);
+    mockHandOver.mockReset();
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it('at start-up works out every record’s version in chunks before anything counts, saying it is checking', async () => {
+    const { app, useStore, stop } = phone();
+    // 130 shifts made on this phone, besides the roster and the rest: more than a chunk of 50.
+    const made = Array.from({ length: 130 }, (_, i) => ({ ...shift, id: `sh-${i + 1}` }));
+    useStore.setState({ shifts: made });
+    const status = () => app.sync.useSyncStatus.getState();
+    const server = company(app);
+    /** The shifts whose version has been worked out, once for each time it was. */
+    const hashed = () => mockHashed.filter((text) => text.includes('"employeeId":"emp-test"')).map((text) => /"id":"([^"]+)"/.exec(text)![1]);
+    /** Each change of what the records row says, with how many calls the company had had by then. */
+    const said: { checking?: boolean; waiting: number; calls: number }[] = [];
+    const unwatch = app.sync.useSyncStatus.subscribe((s) => said.push({ checking: s.checking, waiting: s.waiting, calls: server.calls.length }));
+    mockHashed.length = 0;
+
+    server.connect();
+    // Nothing has counted what waits: the records row says the phone is checking, and nothing has gone.
+    expect(status()).toMatchObject({ server: true, checking: true, waiting: 0 });
+    expect(app.domain.syncWords(status(), String)).toEqual({ title: 'Checking what is sent', sub: 'Everything is saved on this phone.', done: false, warn: false });
+    // The first chunk of 50 records is done; the rest wait for the screen's next turns.
+    const { employees, equipment, areaSheets } = useStore.getState();
+    expect(hashed()).toHaveLength(50 - employees.length - equipment.length - areaSheets.length);
+    // A record signed meanwhile is not counted yet either.
+    const extra = { ...shift, id: 'sh-extra' };
+    useStore.setState({ shifts: [...made, extra] });
+    expect(status()).toMatchObject({ checking: true, waiting: 0 });
+
+    await run();
+    unwatch();
+    // The first count came once every version was worked out, ahead of the first send: every record made here.
+    expect(said.find((s) => !s.checking)).toEqual({ checking: false, waiting: 131, calls: 0 });
+    expect(server.calls.slice(0, 2)).toEqual(['push shift', 'push shift']);
+    expect(status()).toMatchObject({ checking: false, waiting: 0 });
+    // Each version was worked out once: the counts and the round after the warm-up found them done.
+    expect(hashed().sort()).toEqual(ids([...made, extra]));
+
+    // Once per start of the app: connected again, it counts at once.
+    app.sync.setSyncTransport(null);
+    server.connect();
+    expect(status().checking).toBe(false);
+    expect(hashed()).toHaveLength(131);
+    stop();
+  });
+
+  it('a fresh sign-in reads the four kinds to an empty page first, opens the account, then reads everything from 0 in the same round', async () => {
+    const { app, useStore, stop } = phone();
+    const avery = useStore.getState().employees.find((e) => e.lastName === 'Quill')!;
+    const server = company(app);
+    server.hold('areaSheet', sheet());
+    // A shift of Avery's that another phone sent: not one of the four kinds.
+    const elsewhere = { id: 'sh-avery', employeeId: avery.id, clockIn: { at: NOW - 3 * HOUR }, clockOut: { at: NOW - HOUR }, lunches: [], breaks: [] };
+    server.hold('shift', elsewhere, { at: NOW - HOUR, own: true });
+    /** Whether the account was open as each read was asked. */
+    const asked: string[] = [];
+    server.pullWith(async (after, max, since, which) => {
+      asked.push(`${which} from ${after}: ${useStore.getState().session ? 'open' : 'not open'}`);
+      return server.serve(after, max, since, which);
+    });
+    server.connect();
+    await run();
+    // The four kinds to an empty page, which opens Avery's account; then every kind from 0, within a supervisor's window.
+    expect(asked).toEqual(['reference from 0: not open', 'reference from 2: not open', 'all from 0: open', 'all from 3: open']);
+    const since = app.keep.keepFrom(NOW, 'supervisor');
+    expect(server.reads).toEqual(['reference, since null', 'reference, since null', `all, since ${since}`, `all, since ${since}`]);
+    expect(server.calls).toEqual(['push shift', 'standing', 'pull 0', 'pull 2', 'pull 0', 'pull 3']);
+    expect(useStore.getState().session?.employeeId).toBe(avery.id);
+    expect(useStore.getState().shifts).toContainEqual(elsewhere);
+    expect(useStore.getState().receiving).toMatchObject({ reads: 2, cursor: 3 });
+    expect(useStore.getState().receiving?.wholeAt).not.toBeNull();
+    // Every read was handed the round's abort signal.
+    expect(server.signals.map((signal) => signal?.aborted)).toEqual([false, false, false, false]);
+    stop();
+  });
+
+  it('falls back to the four kinds when the new read is missing, and tries it again after 30 minutes', async () => {
+    const { app, useStore, stop } = phone();
+    const server = company(app);
+    server.hold('areaSheet', sheet());
+    /** Whether the server has the read of every kind: not until its migration is live. */
+    let live = false;
+    server.pullWith(async (after, max, since, which) => {
+      if (which === 'all' && !live) throw Object.assign(app.domain.sendError('server', 'The company server is not ready to take records yet.'), { missingRead: true as const });
+      return server.serve(after, max, since, which);
+    });
+    const windowed = () => `all, since ${app.keep.keepFrom(Date.now(), 'supervisor')}`;
+    server.connect();
+    await run();
+    // The four kinds, which open the account; the new read, missing; the four kinds again from 0, in the same round.
+    expect(server.reads).toEqual(['reference, since null', 'reference, since null', windowed(), 'reference, since null', 'reference, since null']);
+    expect(useStore.getState().receiving).toMatchObject({ reads: 1, cursor: 2, wholeAt: null, keptFrom: null });
+    expect(useStore.getState().areaSheets).toEqual([sheet()]);
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ failed: false, trouble: null });
+
+    // For 30 minutes, the read every five minutes is the four kinds'.
+    server.reads.length = 0;
+    await jest.advanceTimersByTimeAsync(29 * MINUTE);
+    expect(server.reads.length).toBeGreaterThan(0);
+    expect(server.reads.filter((read) => !read.startsWith('reference'))).toEqual([]);
+    // So is a fresh sign-in's meanwhile: it reads the four kinds to the end, and does not ask for every kind.
+    useStore.setState({ receiving: null });
+    server.reads.length = 0;
+    await app.sync.syncNow();
+    await run();
+    expect(server.reads).toEqual(['reference, since null', 'reference, since null']);
+    expect(useStore.getState().receiving).toMatchObject({ reads: 1, cursor: 2 });
+
+    // Then the new read is tried again, and the server has it now: every kind from 0, within the window.
+    live = true;
+    server.reads.length = 0;
+    await jest.advanceTimersByTimeAsync(10 * MINUTE);
+    expect(server.reads).toContain(windowed());
+    expect(useStore.getState().receiving).toMatchObject({ reads: 2, cursor: 2 });
+    expect(useStore.getState().receiving?.wholeAt).not.toBeNull();
+    stop();
+
+    // Kept in memory only: a new start of the app, on a phone left at the four kinds' read, tries the new read at once.
+    const later = phone();
+    const fresh = later.useStore.getState().ensureReceiving()!;
+    later.useStore.setState({ receiving: { ...fresh, role: 'supervisor', name: AVERY, reads: 1, cursor: 2, caughtUpAt: NOW } });
+    const again = company(later.app);
+    again.connect();
+    await run();
+    expect(again.reads[0]).toBe(`all, since ${later.app.keep.keepFrom(Date.now(), 'supervisor')}`);
+    later.stop();
+  });
+
+  it('reads with the window of the sign-in’s role, and trims after a catch-up', async () => {
+    // Bo Lark's equipment checklists, none of them open: from 80 days ago, corrected at the company yesterday; from
+    // 20 days ago; from 2 days ago.
+    const old = checklist('in-old', 'emp-bo', NOW - 80 * DAY);
+    const mid = checklist('in-mid', 'emp-bo', NOW - 20 * DAY);
+    const recent = checklist('in-recent', 'emp-bo', NOW - 2 * DAY);
+    /**
+     * A fresh sign-in reading the company's records to the end, on a phone or in a browser: the reads of every kind,
+     * what came, what stayed, and the most the trims let other people's records take.
+     */
+    const signIn = async (standing: Standing, { people = [] as readonly (typeof lee)[], web = false } = {}) => {
+      const { app, useStore, stop } = phone();
+      // react-native is imported lazily (babel-preset-expo), so the round goes by the Platform this file has.
+      const browser = web ? jest.replaceProperty(require('react-native').Platform as { OS: string }, 'OS', 'web') : null;
+      const server = company(app, { standing });
+      for (const person of people) server.hold('employee', person);
+      server.hold('inspection', old, { at: NOW - DAY });
+      server.hold('inspection', mid, { at: NOW - 20 * DAY });
+      server.hold('inspection', recent, { at: NOW - 2 * DAY });
+      const came = new Set<string>();
+      const unwatch = useStore.subscribe((state) => state.inspections.forEach((i) => came.add(i.id)));
+      const budgets: number[] = [];
+      const { trimKept } = useStore.getState();
+      useStore.setState({ trimKept: (ctx, trim, budget) => (budgets.push(budget), trimKept(ctx, trim, budget)) });
+      try {
+        server.connect();
+        await run();
+      } finally {
+        browser?.restore();
+        unwatch();
+        stop();
+      }
+      return {
+        all: server.reads.filter((read) => read.startsWith('all')),
+        came: [...came].sort(),
+        kept: ids(useStore.getState().inspections),
+        keptFrom: useStore.getState().receiving?.keptFrom,
+        budgets,
+        keepFrom: app.keep.keepFrom,
+      };
+    };
+
+    // A supervisor's phone reads 70 days back. The old checklist comes, as it was written since, and goes after the catch-up.
+    const boss = await signIn({ role: 'supervisor', name: AVERY });
+    const seventyDays = boss.keepFrom(NOW, 'supervisor');
+    expect(boss.all).toEqual([`all, since ${seventyDays}`, `all, since ${seventyDays}`]);
+    expect(boss.came).toEqual(['in-mid', 'in-old', 'in-recent']);
+    expect(boss.kept).toEqual(['in-mid', 'in-recent']);
+    expect(boss.keptFrom).toBe(seventyDays);
+    expect(boss.budgets).toEqual([8_388_608]);
+
+    // A crew sign-in reads 7 days back, the checklist from 20 days ago not at all; in a browser it keeps 1.5 MiB at most.
+    const crew = await signIn({ role: 'employee', name: LEE }, { people: [lee], web: true });
+    const sevenDays = crew.keepFrom(NOW, 'employee');
+    expect(crew.all).toEqual([`all, since ${sevenDays}`, `all, since ${sevenDays}`]);
+    expect(crew.came).toEqual(['in-old', 'in-recent']);
+    expect(crew.kept).toEqual(['in-recent']);
+    expect(crew.keptFrom).toBe(sevenDays);
+    expect(crew.budgets).toEqual([1_572_864]);
+  });
+
+  it('after the whole read, reads with no window, so a record closed elsewhere while the phone was away longer than its window comes closed', async () => {
+    const { app, useStore, stop } = phone();
+    const server = company(app);
+    // Bo Lark is on the clock as the phone first reads every kind: an open shift comes whatever its age.
+    const open = { id: 'sh-bo', employeeId: 'emp-bo', clockIn: { at: NOW - DAY }, lunches: [], breaks: [] };
+    server.hold('shift', open, { at: NOW - DAY });
+    server.connect();
+    await run();
+    expect(useStore.getState().shifts).toContainEqual(open);
+    expect(useStore.getState().receiving?.wholeAt).not.toBeNull();
+
+    // The phone is away 80 days, longer than a supervisor's window. On the fifth day a supervisor set the shift's end.
+    const end = NOW - DAY + 10 * HOUR;
+    const closed = { ...open, clockOut: { at: end }, edits: [{ at: NOW + 5 * DAY, byEmployeeId: 'emp-ana', field: 'clockOut' as const, to: end, reason: 'Forgot to clock out' }] };
+    server.hold('shift', closed, { at: NOW + 5 * DAY });
+    jest.setSystemTime(NOW + 80 * DAY);
+    // A read within the window would pass it over: it is closed, and both its time and its last write are older.
+    const { cursor } = useStore.getState().receiving!;
+    expect(await server.serve(cursor, 200, app.keep.keepFrom(Date.now(), 'supervisor'), 'all')).toEqual([]);
+
+    /** Bo's shift on the phone after each write: open, closed or gone. */
+    const seen: string[] = [];
+    const unwatch = useStore.subscribe((state) => {
+      const bo = state.shifts.find((s) => s.id === 'sh-bo');
+      seen.push(!bo ? 'gone' : bo.clockOut ? 'closed' : 'open');
+    });
+    server.reads.length = 0;
+    await app.sync.syncNow();
+    await run();
+    unwatch();
+    // Every change after the cursor came: Bo's shift came closed, and then, closed and older than the window, it went.
+    expect(server.reads).toEqual(['all, since null', 'all, since null']);
+    expect(seen).toContain('closed');
+    expect(seen[seen.length - 1]).toBe('gone');
+    expect(useStore.getState().shifts.filter((s) => s.employeeId === 'emp-bo' && !s.clockOut)).toEqual([]);
+    stop();
+  });
+
+  it('a first catch-up before the account opens trims nothing of the sign-in’s person', async () => {
+    // Lee Park's crew sign-in, on a phone whose roster does not have Lee yet: the account cannot open.
+    const { app, useStore, stop } = phone();
+    const server = company(app, { standing: { role: 'employee', name: LEE } });
+    // A month-old checklist of Lee's, which Lee's sign-in sent, and one of Bo Lark's, which the company corrected yesterday.
+    server.hold('inspection', checklist('in-lee', 'emp-lee', NOW - 30 * DAY), { at: NOW - 30 * DAY, own: true });
+    server.hold('inspection', checklist('in-bo', 'emp-bo', NOW - 30 * DAY), { at: NOW - DAY });
+    server.connect();
+    await run();
+    // Every kind read to the end and trimmed with nobody known on the phone: nothing came off, Lee's least of all.
+    expect(useStore.getState().session).toBeNull();
+    expect(useStore.getState().receiving).toMatchObject({ reads: 2, keptFrom: app.keep.keepFrom(NOW, 'employee') });
+    expect(ids(useStore.getState().inspections)).toEqual(['in-bo', 'in-lee']);
+
+    // The company sends Lee's own record: the account opens, and the next catch-up goes by Lee.
+    server.hold('employee', lee);
+    await app.sync.syncNow();
+    await run();
+    expect(useStore.getState().session?.employeeId).toBe('emp-lee');
+    expect(ids(useStore.getState().inspections)).toEqual(['in-lee']);
+    stop();
+  });
+
+  it('hands the reminders over again when a page changed the person’s own open shift', async () => {
+    const { app, useStore, stop } = phone();
+    const avery = useStore.getState().employees.find((e) => e.lastName === 'Quill')!;
+    // Avery is on the clock on this phone, and the company has the shift as the phone sent it.
+    const open = { id: 'sh-avery', employeeId: avery.id, clockIn: { at: NOW - 2 * HOUR }, lunches: [], breaks: [] };
+    useStore.setState({ shifts: [open] });
+    const server = company(app);
+    server.connect();
+    await run();
+    expect(useStore.getState().session?.employeeId).toBe(avery.id);
+    expect(useStore.getState().synced['shift:sh-avery']).toBe(app.domain.revOf(open));
+
+    // A page that leaves Avery's shift as it is hands nothing over.
+    server.hold('areaSheet', sheet());
+    await app.sync.syncNow();
+    await run();
+    expect(useStore.getState().areaSheets).toEqual([sheet()]);
+    expect(mockHandOver).not.toHaveBeenCalled();
+
+    // A supervisor set the shift's end on another phone: the page that brings it hands the reminders over again, once
+    // it is applied.
+    const out = NOW - 10 * MINUTE;
+    const closed = { ...open, clockOut: { at: out }, edits: [{ at: NOW - 5 * MINUTE, byEmployeeId: 'emp-ana', field: 'clockOut' as const, to: out, reason: 'Forgot to clock out' }] };
+    server.hold('shift', closed);
+    /** The shift's end as the phone held it each time the reminders were handed over. */
+    const handedOver: (number | undefined)[] = [];
+    mockHandOver.mockImplementation(() => handedOver.push(useStore.getState().shifts.find((s) => s.id === 'sh-avery')?.clockOut?.at));
+    await app.sync.syncNow();
+    await run();
+    expect(handedOver).toEqual([out]);
     stop();
   });
 });

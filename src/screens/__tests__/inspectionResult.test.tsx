@@ -15,6 +15,8 @@ import type { RootStackParamList } from '../../navigation/types';
 jest.mock('../../components/icons', () => new Proxy({}, { get: (_t, name) => (name === '__esModule' ? true : () => null) }));
 jest.mock('../../services/haptics', () => ({ haptic: new Proxy({}, { get: () => () => undefined }) }));
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+// The round hands the reminders over (services/reminders.ts): the phone's notifications are a stand-in, as wherever those load.
+jest.mock('../../services/notifications', () => ({ cancelLocal: async () => undefined, scheduleLocal: async () => undefined }));
 
 // A store build: it holds nobody made up and names nobody. Set before anything below is required.
 const savedEnv = { ...process.env };

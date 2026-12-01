@@ -18,6 +18,7 @@ import {
   stableJson,
   SYNC_KINDS,
   syncWords,
+  warmRevs,
   type Change,
   type PushAnswer,
   type ReceiveView,
@@ -549,7 +550,7 @@ describe('what the records row says about the company’s records', () => {
   });
 
   it('says the roster is on its way, or waits for signal', () => {
-    expect(receiveWords({ ...base, caughtUpAt: null }, at)).toEqual({ line: 'Getting your company’s roster, fleet and area sheets.', warn: false });
+    expect(receiveWords({ ...base, caughtUpAt: null }, at)).toEqual({ line: 'Getting your company’s records.', warn: false });
     expect(receiveWords({ ...base, caughtUpAt: null, online: false }, at)).toEqual({ line: 'No signal. They come when this phone is back in range.', warn: false });
   });
 
@@ -558,6 +559,57 @@ describe('what the records row says about the company’s records', () => {
   });
 
   it('says when the company’s records last came', () => {
-    expect(receiveWords(base, at)).toEqual({ line: 'The company’s roster, fleet and sheets last came at 5.', warn: false });
+    expect(receiveWords(base, at)).toEqual({ line: 'The company’s records last came at 5.', warn: false });
+  });
+
+  it('says what the records row says, in each state', () => {
+    const status: SyncStatus = { online: true, server: true, waiting: 0, sending: false, lastSentAt: 1, failed: false, trouble: null, problem: null, stuck: 0, notTaken: 0 };
+    const checking: SyncStatus = { ...status, checking: true };
+    const checkingWords = { title: 'Checking what is sent', sub: 'Everything is saved on this phone.', done: false, warn: false };
+    // Once after the app starts, while the phone works out what it has sent: with signal or not, whatever the last count.
+    for (const s of [checking, { ...checking, online: false }, { ...checking, waiting: 3 }, { ...checking, waiting: 3, failed: true }]) {
+      expect(syncWords(s, at)).toEqual(checkingWords);
+    }
+    // Signed out, stopped for the company and off the roster still come first; with no server nothing is checked.
+    expect(syncWords({ ...checking, trouble: 'signed_out' }, at)).toMatchObject({ title: 'Signed out of the company server', warn: true });
+    expect(syncWords({ ...checking, trouble: 'closed' }, at).sub).toMatch(/^MineMuster has stopped for this company/);
+    expect(syncWords({ ...checking, trouble: 'not_member' }, at).sub).toMatch(/^This account is not on the company’s roster/);
+    expect(syncWords({ ...checking, server: false }, at).title).toBe('Saved on this phone');
+    // Once it has checked, as before.
+    expect(syncWords({ ...status, checking: false }, at)).toEqual({ title: 'Everything is sent', sub: 'Last sent at 1.', done: true, warn: false });
+    expect(syncWords({ ...status, checking: false, waiting: 2 }, at).title).toBe('2 records waiting');
+
+    // The company's records: on their way, waiting for signal, and when they last came.
+    expect(receiveWords({ ...base, caughtUpAt: null }, at)).toEqual({ line: 'Getting your company’s records.', warn: false });
+    expect(receiveWords({ ...base, caughtUpAt: null, online: false }, at)).toEqual({ line: 'No signal. They come when this phone is back in range.', warn: false });
+    expect(receiveWords({ ...base, caughtUpAt: 7 }, at)).toEqual({ line: 'The company’s records last came at 7.', warn: false });
+  });
+});
+
+describe('working out every record’s version', () => {
+  it('does it a chunk at a time, giving a turn between chunks, and keeps each version with its record', async () => {
+    /** What was read, record by record, and each turn given. */
+    const log: string[] = [];
+    const record = (id: string) => ({
+      id,
+      get read() {
+        if (log[log.length - 1] !== id) log.push(id);
+        return true;
+      },
+    });
+    const lists = [[record('a'), record('b'), record('c')], [], [record('d'), record('e')]];
+    await warmRevs(lists, async () => void log.push('turn'), 2);
+    expect(log).toEqual(['a', 'b', 'turn', 'c', 'd', 'turn', 'e']);
+    // Kept: working any of them out again reads nothing.
+    log.length = 0;
+    for (const list of lists) for (const r of list) revOf(r);
+    expect(log).toEqual([]);
+
+    // Fifty at a time unless told otherwise, with no turn before the first chunk or after the last.
+    let turns = 0;
+    await warmRevs([Array.from({ length: 120 }, (_, i) => ({ id: `r${i}` }))], async () => void (turns += 1));
+    expect(turns).toBe(2);
+    await warmRevs([], async () => void (turns += 1));
+    expect(turns).toBe(2);
   });
 });

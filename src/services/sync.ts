@@ -1,17 +1,21 @@
 import { addNetworkStateListener, getNetworkStateAsync, type NetworkState } from 'expo-network';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { create } from 'zustand';
 
 import { CAN_SEND } from '../config';
 import { checkCompany } from '../domain/company';
+import { RECEIVE_READS } from '../domain/receive';
 import {
   callWithin,
+  missingRead,
   retryDelay,
   SEND_TIMEOUT_MS,
   sendWaiting,
+  sharedSettings,
   sortedChanges,
   timedOut,
   troubleOf,
+  warmRevs,
   type Change,
   type SendResult,
   type SendTrouble,
@@ -22,6 +26,7 @@ import {
 import { SAMPLE_CREW_IDS } from '../store/seed';
 import { useStore, type ReceiveContext, type Store } from '../store/useStore';
 import { receiver } from './receiver';
+import { syncReminders } from './reminders';
 
 /**
  * Keeps the company's server up to date from this phone.
@@ -38,14 +43,25 @@ import { receiver } from './receiver';
  * sheets and other people's records, so none of it can be told apart from the
  * company's own.
  *
+ * Once after the app starts, before anything counts what waits, the version of
+ * every record is worked out a chunk at a time, the screen getting a turn
+ * between chunks; meanwhile the records row says the phone is checking.
+ *
  * A round, one at a time and never in the background:
  *  1. Send what was made here: shifts, turned-down punches, leave,
  *     checklists, end of use, exams and requests, with ahead of them a unit or
  *     a sheet this phone added. A punch never waits behind a read.
  *  2. Ask who this phone's company sign-in is to the company: its own row of
  *     the roster. Not on it ends the round.
- *  3. Read the company's settings, roster, fleet and area sheets after the
- *     phone's cursor, page by page, to an empty page or a minute.
+ *  3. Read the company's records after the phone's cursor, page by page, to an
+ *     empty page or a minute. A fresh sign-in reads the settings, roster, fleet
+ *     and area sheets first, which open the person's account, and then every
+ *     kind from the start in the same round. Every kind is read within the keep
+ *     window of the sign-in's role until the phone has read them all to the end
+ *     once, and with no window after that; each time it reads to the end, the
+ *     phone lets go of the other people's records it does not keep. A server
+ *     without the read of every kind is read for the four kinds, and asked for
+ *     every kind again 30 minutes later.
  *  4. Send the phone's changes of those four kinds, made from the versions
  *     just read. One the server holds a newer version of sends steps 3 and 4
  *     again, at most twice.
@@ -130,12 +146,43 @@ const waitingNow = (): Change[] => {
   return [...sorted.now, ...sorted.afterReceive];
 };
 /**
- * What waits, and how much of it the server will not take as it is: only changes stuck at their present
- * version, never one changed since the server turned it down, which a round sends again.
+ * Once per start of the app, before anything counts what waits (a round, setSyncTransport, or a record
+ * changing): the version of every record the phone sends, worked out a chunk at a time with the screen given
+ * a turn between chunks (warmRevs). revOf keeps each one with its record, so the counts after it are quick;
+ * what it keeps is empty after every start. A round waits for it.
  */
-const waitingCounts = (): Pick<SyncStatus, 'waiting' | 'stuck'> => {
+let warming: Promise<void> | null = null;
+/** Every record's version has been worked out once since the app started. */
+let warm = false;
+function warmedUp(): Promise<void> {
+  if (!warming) {
+    const s = useStore.getState();
+    const sent = [s.employees, s.equipment, s.areaSheets, s.shifts, s.denied, s.leave, s.inspections, s.opLogs, s.exams, s.mrfs, [sharedSettings(s.settings)]];
+    warming = warmRevs(sent, () => new Promise((resolve) => setTimeout(resolve, 0)))
+      .catch(() => undefined)
+      .then(() => {
+        warm = true;
+        // The first count. A round waits for this, so nothing has been sent meanwhile.
+        useSyncStatus.setState(transport || held ? waitingCounts() : { checking: false });
+      });
+  }
+  return warming;
+}
+
+/**
+ * What waits, and how much of it the server will not take as it is: only changes stuck at their present
+ * version, never one changed since the server turned it down, which a round sends again. Until every
+ * record's version has been worked out once since the app started, the counts the status last had, said
+ * as being checked.
+ */
+const waitingCounts = (): Pick<SyncStatus, 'waiting' | 'stuck' | 'checking'> => {
+  if (!warm) {
+    void warmedUp();
+    const last = useSyncStatus.getState();
+    return { waiting: last.waiting, stuck: last.stuck, checking: true };
+  }
   const waiting = waitingNow();
-  return { waiting: waiting.length, stuck: waiting.filter((c) => stuck.get(c.key) === c.rev).length };
+  return { waiting: waiting.length, stuck: waiting.filter((c) => stuck.get(c.key) === c.rev).length, checking: false };
 };
 /** What the company would not take from this sign-in: held at the version refused, or passed over for its role. */
 export const notTakenChanges = (): Change[] => sortedNow().notTaken;
@@ -182,6 +229,8 @@ export function syncSettled(): Promise<void> {
 }
 
 async function round(): Promise<void> {
+  // Nothing counts what waits before every record's version has been worked out once since the app started.
+  if (!warm && (transport || held)) await warmedUp();
   const target = transport;
   if (!target || stopped) return;
   if (retry) {
@@ -324,10 +373,21 @@ async function round(): Promise<void> {
   }
 }
 
+/** How long after the server said it has no read of every kind (its migration not live yet) that read is asked for again. */
+const READ_ALL_AGAIN_MS = 30 * 60_000;
+/** When the read of every kind may be asked for again. In memory only: a new start of the app asks at once. */
+let readAllFrom = 0;
+
 /**
  * Step 3 of a round: the company's records after the phone's cursor, a page at
  * a time, each merged in one write as it comes. True once a page comes back
- * empty. A page that had no answer in time halves the next page, so a big
+ * empty. The read is the four kinds' or every kind's, as `receiving.reads`
+ * says; every kind's is within the keep window of the sign-in's role until the
+ * epoch's first whole read (`wholeAt`), and has none after it, so a record the
+ * phone holds open comes closed however long the phone was away. After every
+ * empty page of every kind's read the phone trims what it keeps, and a page
+ * that changed the open shift of the phone's own people hands the reminders
+ * over again. A page that had no answer in time halves the next page, so a big
  * record on one bar ends as a page of one; a quick page doubles it. A round
  * that spends its minute while pages still come leaves the rest to a round two
  * seconds later.
@@ -335,32 +395,58 @@ async function round(): Promise<void> {
 async function receive(target: SyncTransport, company: string, account: string, current: () => boolean, signal?: AbortSignal): Promise<boolean> {
   // The merge comes with the server code (receiver.ts): a build without it has no transport that reads.
   if (!receiver) return false;
-  const { mergePage } = receiver;
+  const { mergePage, trimReceived, keepFrom, KEEP_BYTES } = receiver;
+  // A browser keeps about 5 MB for a site.
+  const budgetBytes = Platform.OS === 'web' ? KEEP_BYTES.web : KEEP_BYTES.phone;
+  const mayReadAll = () => Date.now() >= readAllFrom;
   const store = useStore.getState;
   const started = Date.now();
+  // The four kinds read to the end before: every kind now, from the start, unless the server was found without that read.
+  const before = store().receiving;
+  if (before && before.reads === 1 && before.caughtUpAt != null && mayReadAll()) store().readsChanged({ company, account, epoch: before.epoch }, RECEIVE_READS);
   while (Date.now() - started < RECEIVE_BUDGET_MS) {
     const r = store().receiving;
     if (!r) return false;
     const ctx = { company, account, epoch: r.epoch };
+    const which = r.reads >= RECEIVE_READS ? 'all' : 'reference';
+    // The window bounds the epoch's first whole read; after it every change after the cursor comes, whatever its age.
+    const since = which === 'all' && r.wholeAt == null ? keepFrom(Date.now(), r.role) : null;
     const asked = Date.now();
     let rows;
     try {
-      rows = await callWithin((s) => target.pull!(r.cursor, r.pageSize, null, 'reference', s), SEND_TIMEOUT_MS, signal);
+      rows = await callWithin((s) => target.pull!(r.cursor, r.pageSize, since, which, s), SEND_TIMEOUT_MS, signal);
     } catch (error) {
+      if (which === 'all' && missingRead(error) && current()) {
+        // The server has no read of every kind yet: the four kinds, as before, and every kind again in 30 minutes.
+        readAllFrom = Date.now() + READ_ALL_AGAIN_MS;
+        if (r.reads !== 1) store().readsChanged(ctx, 1);
+        continue;
+      }
       if (timedOut(error) && current()) store().setReceivePageSize(ctx, Math.max(1, Math.floor(r.pageSize / 2)));
       throw error;
     }
     if (!current()) return false;
     const neverCaughtUp = store().receiving?.caughtUpAt == null;
-    if (!store().applyReceived(ctx, rows, mergePage)) continue;
+    const applied = store().applyReceived(ctx, rows, mergePage);
+    if (!applied) continue;
+    // The page changed the open shift of the phone's own people: the reminders go to the phone again, from the store as it is now.
+    if (applied.ownShiftChanged) void syncReminders();
     if (Date.now() - asked < QUICK_PAGE_MS && rows.length >= r.pageSize) store().setReceivePageSize(ctx, Math.min(500, r.pageSize * 2));
     if (rows.length) continue;
-    // Caught up. A company that never sent its settings: the phone starts from the company's own row.
+    // Caught up. Of other people's records, the phone keeps what the window and the budget let it.
+    if (which === 'all') store().trimKept(ctx, trimReceived, budgetBytes);
+    // A company that never sent its settings: the phone starts from the company's own row.
     const { synced, settings } = store();
     if (neverCaughtUp && target.companyRow && synced['settings:company'] === undefined && checkCompany(settings.company) !== undefined) {
       const row = await callWithin((s) => target.companyRow!(s), SEND_TIMEOUT_MS, signal);
       const now = store().receiving;
       if (row && current() && now) store().takeCompanyRow({ company, account, epoch: now.epoch }, row);
+    }
+    // A fresh sign-in has read the four kinds, which opened the account: every kind now, from the start, in this round.
+    // Opening the account starts no round, so the rest would otherwise wait for the five-minute read.
+    if (which === 'reference' && neverCaughtUp && mayReadAll() && current()) {
+      store().readsChanged(ctx, RECEIVE_READS);
+      continue;
     }
     return true;
   }

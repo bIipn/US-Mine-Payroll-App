@@ -41,6 +41,8 @@ jest.mock('expo-network', () => ({
   getNetworkStateAsync: async () => ({ isConnected: true }),
   addNetworkStateListener: () => ({ remove() {} }),
 }));
+// The round hands the reminders over (reminders.ts): the phone's notifications are a stand-in, as wherever those load.
+jest.mock('../notifications', () => ({ cancelLocal: async () => undefined, scheduleLocal: async () => undefined }));
 
 import { deletionPlan } from '../../domain/accountDeletion';
 
@@ -73,7 +75,7 @@ function fakeServer(bad: string) {
   mockRpc.mockImplementation((fn: string, args: { changes?: { key: string; rev: string }[] }) => {
     let answer: unknown = { data: null, error: null };
     if (fn === 'my_companies') answer = { data: [PIT_A], error: null };
-    else if (fn === 'read_shared_records') answer = { data: [], error: null };
+    else if (fn === 'read_shared_records' || fn === 'read_company_records') answer = { data: [], error: null };
     else if (fn === 'push_records') {
       const keys = args.changes!.map((c) => c.key);
       pushes.push(keys);

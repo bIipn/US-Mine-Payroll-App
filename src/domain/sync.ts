@@ -170,6 +170,28 @@ export function revOf(record: unknown): string {
   return sha256(stableJson(record)).slice(0, 20);
 }
 
+/**
+ * Works out the version of every record in these lists, `chunk` records at a
+ * time, and awaits `pause` between chunks, so a phone with thousands of records
+ * gives the screen a turn while it does. Each version is kept with its record
+ * (revOf), and what counts what waits afterwards finds it done. What revOf
+ * keeps is empty after every start of the app.
+ */
+export async function warmRevs(lists: readonly (readonly object[])[], pause: () => Promise<void>, chunk = 50): Promise<void> {
+  const size = Math.max(1, chunk);
+  let inChunk = 0;
+  for (const list of lists) {
+    for (const record of list) {
+      if (inChunk === size) {
+        await pause();
+        inChunk = 0;
+      }
+      revOf(record);
+      inChunk += 1;
+    }
+  }
+}
+
 /** Whether a held-back person's id is anywhere in the record: its owner, who entered it, who fixed or closed it. */
 function names(value: unknown, holdBack: ReadonlySet<string>): boolean {
   if (typeof value === 'string') return holdBack.has(value);
@@ -559,6 +581,11 @@ export interface SyncStatus {
   stuck: number;
   /** Changes the company would not take from this phone's sign-in (held, or passed over for its role). Counted apart from what waits. */
   notTaken: number;
+  /**
+   * Once after the app starts, the phone works out the version of every record before it counts what waits
+   * (warmRevs): meanwhile `waiting` and `stuck` are the counts it last had.
+   */
+  checking?: boolean;
 }
 
 const records = (n: number) => `${n} ${n === 1 ? 'record' : 'records'}`;
@@ -568,7 +595,7 @@ const records = (n: number) => `${n} ${n === 1 ? 'record' : 'records'}`;
  * clock time ("2:14 PM"). `warn` marks something only a person can put right.
  */
 export function syncWords(status: SyncStatus, time: (ms: number) => string): { title: string; sub: string; done: boolean; warn: boolean } {
-  const { online, server, waiting, sending, lastSentAt, failed, trouble, problem, stuck } = status;
+  const { online, server, waiting, sending, lastSentAt, failed, trouble, problem, stuck, checking } = status;
   const say = (title: string, sub: string, done = false, warn = false) => ({ title, sub, done, warn });
   if (!server) {
     // Two short lines: the More screen shows no more than that.
@@ -587,6 +614,8 @@ export function syncWords(status: SyncStatus, time: (ms: number) => string): { t
   if (trouble === 'not_member') {
     return say(count ?? 'Not sending', `${problem ?? 'This account is not on the company’s roster.'} See your supervisor. Nothing is lost.`, false, true);
   }
+  // Until the phone has worked out what it sent, it says so, signal or not: the last count may be out of date.
+  if (checking) return say('Checking what is sent', 'Everything is saved on this phone.');
   if (!waiting) return say('Everything is sent', lastSentAt ? `Last sent at ${time(lastSentAt)}.` : 'The server has every record on this phone.', true);
   if (!online) return say('No signal', `${records(waiting)} saved on this phone. They send when you are back in range.`);
   if (sending) return say(`Sending ${records(waiting)}`, 'They stay saved on this phone until the server has them.');
@@ -634,7 +663,7 @@ export function receiveWords(v: ReceiveView, time: (ms: number) => string): { li
   if (v.unreadable) {
     return warn(`${records(v.unreadable)} from the company could not be read on this phone. Update the app; if that does not fix it, tell the office.`);
   }
-  if (v.caughtUpAt === null) return plain(v.online ? 'Getting your company’s roster, fleet and area sheets.' : 'No signal. They come when this phone is back in range.');
+  if (v.caughtUpAt === null) return plain(v.online ? 'Getting your company’s records.' : 'No signal. They come when this phone is back in range.');
   if (v.notTaken) return warn(`${v.notTaken} not taken by the company from this phone’s sign-in.`);
-  return plain(`The company’s roster, fleet and sheets last came at ${time(v.caughtUpAt)}.`);
+  return plain(`The company’s records last came at ${time(v.caughtUpAt)}.`);
 }

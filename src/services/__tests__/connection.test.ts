@@ -50,6 +50,8 @@ jest.mock('expo-network', () => ({
   getNetworkStateAsync: async () => ({ isConnected: true }),
   addNetworkStateListener: () => ({ remove() {} }),
 }));
+// The round hands the reminders over (reminders.ts): the phone's notifications are a stand-in, as wherever those load.
+jest.mock('../notifications', () => ({ cancelLocal: async () => undefined, scheduleLocal: async () => undefined }));
 /** The crew-auth function, which the phone asks with fetch: answered here, so no request leaves the test. */
 const realFetch = globalThis.fetch;
 const mockFetch = jest.fn<Promise<Response>, [string, RequestInit]>();

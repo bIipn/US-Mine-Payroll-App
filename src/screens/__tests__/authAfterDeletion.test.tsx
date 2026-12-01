@@ -12,6 +12,8 @@ jest.mock('../../components/WebPageLinks', () => ({ WebPageLinks: () => null }))
 jest.mock('../../services/haptics', () => ({ haptic: new Proxy({}, { get: () => () => undefined }) }));
 jest.mock('expo-network', () => ({ getNetworkStateAsync: async () => ({ isConnected: true }), addNetworkStateListener: () => ({ remove() {} }) }));
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+// The round hands the reminders over (services/reminders.ts): the phone's notifications are a stand-in, as wherever those load.
+jest.mock('../../services/notifications', () => ({ cancelLocal: async () => undefined, scheduleLocal: async () => undefined }));
 // The company server, as connection.ts hands it to the screen: who is signed in to it, and each call a stub.
 jest.mock('../../services/connection', () => {
   const { create } = require('zustand');
