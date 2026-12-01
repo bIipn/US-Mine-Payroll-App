@@ -1633,6 +1633,128 @@ describe('sending, in an order the server can take', () => {
     stop();
   });
 
+  /**
+   * The server once people are linked (stage D): work on a request assigned to Lee is taken from his sign-in only once
+   * the office has linked it to him, and a date fixed on Bo's exam only when a completed request on its line backs it.
+   */
+  const stageD = (linked: { now: boolean }) => (server: ReturnType<typeof company>) => {
+    const backed = () => server.rows.some((r) => r.kind === 'mrf' && (r.data as Mrf | null)?.examId === 'ex-bo' && (r.data as Mrf).status === 'completed');
+    return (change: Change) => (change.kind === 'mrf' && !linked.now ? 'not_yours' : change.kind === 'exam' && !backed() ? 'not_yours' : null);
+  };
+  /** The office links Lee's sign-in to Lee on the Roster page: his sign-in's row now names him. */
+  const linkLee = (server: ReturnType<typeof company>) => {
+    server.transport.standing = async () => {
+      server.calls.push('standing');
+      return { role: 'employee' as const, name: LEE, person: 'emp-lee', personFrom: null };
+    };
+  };
+  const fixedAtTheCompany = (server: ReturnType<typeof company>) => (server.rows.find((r) => r.kind === 'exam')?.data as AreaExam).rows[0].fixed;
+
+  it('stage D: a date fixed behind a completion held as another person’s waits with it, and both go once the office links the sign-in', async () => {
+    const linked = { now: false };
+    const { app, useStore, stop, server, sent } = await leesRequest(stageD(linked));
+    const g = useStore.getState;
+    // Lee's sign-in is not linked to him yet. He completes the request: the completion, and the date fixed on Bo's line.
+    expect(g().completeMrf('mrf-2', { remarks: 'Rail welded back on' })).toEqual({ ok: true });
+    sent.asked.length = 0;
+    await app.sync.syncNow();
+    await run();
+    // The completion is turned down as another person's and held. The date fixed it backs is not sent into a hold of its
+    // own: it waits with the completion, counted as waiting.
+    expect(sent.asked.map((a) => a.keys)).toEqual([['mrf:mrf-2']]);
+    expect(Object.keys(g().receiving!.held)).toEqual(['mrf:mrf-2']);
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 1, notTaken: 1 });
+    expect(keysOf(app.sync.waitingChanges())).toEqual(['exam:ex-bo']);
+
+    // The office links the sign-in: the completion goes again and is taken, and the date fixed goes behind it.
+    linked.now = true;
+    linkLee(server);
+    sent.asked.length = 0;
+    sent.took.length = 0;
+    await app.sync.syncNow();
+    await run();
+    expect(sent.asked.map((a) => a.keys)).toEqual([['mrf:mrf-2'], ['exam:ex-bo']]);
+    expect(sent.took).toEqual(['mrf:mrf-2', 'exam:ex-bo']);
+    expect(fixedAtTheCompany(server)).toMatchObject({ by: 'emp-lee', note: 'Rail welded back on' });
+    expect(g().receiving!.held).toEqual({});
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 0, notTaken: 0 });
+    stop();
+  });
+
+  it('stage D: a completion and the date fixed it backs, both held as another person’s, go once the office links the sign-in', async () => {
+    const linked = { now: false };
+    const { app, useStore, stop, server, sent } = await leesRequest(stageD(linked));
+    const g = useStore.getState;
+    expect(g().completeMrf('mrf-2', { remarks: 'Rail welded back on' })).toEqual({ ok: true });
+    // Both held, as a build before this one left them: it sent the date fixed behind the completion whatever became of it.
+    const s = g();
+    const rev = app.domain.revOf;
+    useStore.setState({
+      receiving: {
+        ...s.receiving!,
+        held: {
+          'mrf:mrf-2': { rev: rev(s.mrfs.find((m) => m.id === 'mrf-2')), reason: 'not_yours' },
+          'exam:ex-bo': { rev: rev(s.exams.find((x) => x.id === 'ex-bo')), reason: 'not_yours' },
+        },
+      },
+    });
+    expect(keysOf(app.sync.notTakenChanges()).sort()).toEqual(['exam:ex-bo', 'mrf:mrf-2']);
+
+    // The office links the sign-in. The completion goes again and is taken, which lets go of the date fixed held behind
+    // it: it goes in the same pass.
+    linked.now = true;
+    linkLee(server);
+    sent.asked.length = 0;
+    sent.took.length = 0;
+    await app.sync.syncNow();
+    await run();
+    expect(sent.asked.map((a) => a.keys)).toEqual([['mrf:mrf-2'], ['exam:ex-bo']]);
+    expect(sent.took).toEqual(['mrf:mrf-2', 'exam:ex-bo']);
+    expect(fixedAtTheCompany(server)).toMatchObject({ by: 'emp-lee', note: 'Rail welded back on' });
+    expect(g().receiving!.held).toEqual({});
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 0, notTaken: 0 });
+    stop();
+  });
+
+  it('before stage D: a completion made with no signal on a request given to someone else first is not taken, and the date fixed it wrote is taken back', async () => {
+    // Migrations 1 to 3: no check of who works a request, but a change made from an older version is superseded, and a
+    // date fixed on Bo's exam is taken only when a completed request on its line backs it.
+    const { app, useStore, stop, server, sent, request } = await leesRequest((server) => {
+      const backed = () => server.rows.some((r) => r.kind === 'mrf' && (r.data as Mrf | null)?.examId === 'ex-bo' && (r.data as Mrf).status === 'completed');
+      return (change) => (change.kind === 'exam' && !backed() ? 'not_yours' : null);
+    });
+    const g = useStore.getState;
+    const avery = g().employees.find((e) => e.lastName === 'Quill')!;
+    // With no signal, Lee completes the request: the completion, and the date fixed on Bo's line.
+    expect(g().completeMrf('mrf-2', { remarks: 'Rail welded back on' })).toEqual({ ok: true });
+    expect(g().exams.find((x) => x.id === 'ex-bo')!.rows[0].fixed).toMatchObject({ by: 'emp-lee' });
+    // Meanwhile Ana gives the request to Avery on the dashboard.
+    const toAvery: Mrf = { ...request, assignedTo: avery.id, history: [...request.history, { at: NOW - 30 * MINUTE, by: 'emp-ana', status: 'open', assignedTo: avery.id }] };
+    server.hold('mrf', toAvery);
+    sent.asked.length = 0;
+    sent.took.length = 0;
+    await app.sync.syncNow();
+    await run();
+    // The completion was made from the version before: stale. The date fixed went behind it, stale if refused, and was refused.
+    expect(sent.asked.map((a) => [a.keys, a.staleIfRefused])).toEqual([
+      [['mrf:mrf-2'], undefined],
+      [['exam:ex-bo'], ['exam:ex-bo']],
+    ]);
+    expect(sent.took).toEqual([]);
+    // Read again: the company's request stands, Lee's completion is not taken, and the date fixed it wrote is taken back.
+    const s = g();
+    expect(s.mrfs.find((m) => m.id === 'mrf-2')).toEqual(toAvery);
+    expect(s.exams.find((x) => x.id === 'ex-bo')!.rows[0].fixed).toBeUndefined();
+    expect(s.receiving!.notices.map((n) => n.words)).toEqual([
+      'Request #102 was not taken as completed: it is assigned to Avery Quill now. Your remarks are kept here: “Rail welded back on”. The condition on the pre shift exam is open again.',
+    ]);
+    // In step with the company: nothing held, nothing waiting.
+    expect(s.receiving!.held).toEqual({});
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 0, notTaken: 0 });
+    expect(fixedAtTheCompany(server)).toBeUndefined();
+    stop();
+  });
+
   it('reads and sends again when a change of the seven kinds was made from an older version, and ends in step', async () => {
     const { app, useStore, stop } = phone();
     useStore.setState({ shifts: [] });

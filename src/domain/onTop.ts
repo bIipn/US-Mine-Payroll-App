@@ -46,14 +46,21 @@ export interface OnTopContext {
   nameOf(employeeId: string | undefined): string;
   /** A unit's number, for the words: "a unit no longer in the fleet" for one the phone does not have. */
   unitOf(equipmentId: string | undefined): string;
+  /**
+   * The phone's copy of an exam, as the merge has it so far: a completion made here that is not taken takes back the
+   * date fixed it wrote there. Left out, nothing is taken back.
+   */
+  examOf?(examId: string): AreaExam | undefined;
 }
 
 interface OnTop {
   record: object;
   words: string[];
+  /** The phone's exam with the date fixed taken back that a completion made here and not taken wrote on it. */
+  exam?: AreaExam;
 }
 
-export function onTop(kind: TimedKind, theirs: object, mine: object, ctx: OnTopContext): { record: object; words: string[] } {
+export function onTop(kind: TimedKind, theirs: object, mine: object, ctx: OnTopContext): OnTop {
   switch (kind) {
     case 'shift':
       return shiftOnTop(theirs as Shift, mine as Shift, ctx);
@@ -263,6 +270,31 @@ function furthest(work: readonly MrfEvent[], L: Mrf): { completed: boolean; rema
   return { completed: false, remarks: work[work.length - 1].note };
 }
 
+const OPEN_AGAIN = 'The condition on the pre shift exam is open again.';
+
+/**
+ * The phone's exam with the date fixed taken back that this completion wrote (completeMrf, withFix): on the line the
+ * request was sent on (`findingKey`), where the date fixed is the completion's own, its time, who did the work and
+ * the remarks. Undefined when the phone does not have the exam, or the line holds another date fixed (the first
+ * stands: it was not this completion's).
+ */
+function reopened(L: Mrf, ctx: OnTopContext): AreaExam | undefined {
+  if (!L.examId || !L.findingKey || L.completedAt == null || L.completedBy == null) return undefined;
+  const exam = ctx.examOf?.(L.examId);
+  if (!exam) return undefined;
+  const fix: ExamFix = { at: L.completedAt, by: L.completedBy, note: L.remarks };
+  const cut = L.findingKey.indexOf(':');
+  const [line, id] = [L.findingKey.slice(0, cut), L.findingKey.slice(cut + 1)];
+  const open = <T extends ExamRow | ExamCondition>(l: T): T => {
+    const { fixed: _, ...rest } = l;
+    return rest as T;
+  };
+  const wrote = (l: ExamRow | ExamCondition) => l.id === id && !!l.fixed && sameFix(l.fixed, fix);
+  if (line === 'row' && exam.rows.some(wrote)) return { ...exam, rows: exam.rows.map((r) => (wrote(r) ? open(r) : r)) };
+  if (line === 'cond' && exam.conditions.some(wrote)) return { ...exam, conditions: exam.conditions.map((c) => (wrote(c) ? open(c) : c)) };
+  return undefined;
+}
+
 /**
  * A request's history is theirs followed by the entries of mine it lacks, where
  * the rules allow them, and its status the further on. An entry was made here
@@ -271,7 +303,11 @@ function furthest(work: readonly MrfEvent[], L: Mrf): { completed: boolean; rema
  * may work the request, a supervisor here (only the phone's person can be) or
  * the person it is assigned to. Entries others made, the phone had from the
  * company: they go on as they are, an assignment among them only where theirs
- * has none this phone had not seen, and nothing is said of them.
+ * has none this phone had not seen, and nothing is said of them. A completion
+ * made here that is not taken also takes back the date fixed it wrote on the
+ * exam line the request was sent on (`exam`), and says the condition is open
+ * again. One completed at the company first is not: the first date fixed on
+ * the line comes with the company's exam (examOnTop).
  */
 function requestOnTop(R: Mrf, L: Mrf, ctx: OnTopContext): OnTop {
   const n = R.number;
@@ -310,12 +346,17 @@ function requestOnTop(R: Mrf, L: Mrf, ctx: OnTopContext): OnTop {
   const mayWork = (e: MrfEvent) => (ctx.supervisor && e.by === ctx.me) || assignedTo === e.by;
   const notTaken = myWork.filter((e) => !mayWork(e));
   for (const e of added) if (e.assignedTo == null && !notTaken.includes(e)) taken.add(e);
+  // A completion made here that is not taken takes back the date fixed it wrote on its exam line: the request is still
+  // open at the company, so the condition is open again.
+  let exam: AreaExam | undefined;
   if (notTaken.length) {
     const { completed, remarks } = furthest(notTaken, L);
+    exam = completed ? reopened(L, ctx) : undefined;
     const whose = assignedTo != null ? `it is assigned to ${ctx.nameOf(assignedTo)} now` : 'it is not assigned to you now';
-    words.push(`Request #${n} was not taken as ${completed ? 'completed' : 'started'}: ${whose}.${remarks ? ` Your remarks are kept here: “${remarks}”.` : ''}`);
+    words.push(`Request #${n} was not taken as ${completed ? 'completed' : 'started'}: ${whose}.${remarks ? ` Your remarks are kept here: “${remarks}”.` : ''}${exam ? ` ${OPEN_AGAIN}` : ''}`);
   }
-  if (!taken.size) return { record: R, words };
+  const reopenedExam = exam ? { exam } : null;
+  if (!taken.size) return { record: R, words, ...reopenedExam };
 
   const put = added.filter((e) => taken.has(e));
   const { completedAt, completedBy, timeSpent, remarks } = L;
@@ -328,5 +369,6 @@ function requestOnTop(R: Mrf, L: Mrf, ctx: OnTopContext): OnTop {
       history: [...R.history, ...put],
     },
     words,
+    ...reopenedExam,
   };
 }

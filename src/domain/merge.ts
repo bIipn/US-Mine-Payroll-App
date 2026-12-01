@@ -57,7 +57,9 @@ export { KEEP_BYTES, keepFrom, trimReceived } from './keep';
  * - R live, L changed here, R.rev === S: L is kept, and it is sent.
  * - R live, L changed here and R moved, or L never confirmed: L is what onTop
  *   makes of the two, with its words, and S is R's version, so what the phone
- *   added goes to the company on top of the version it was put on.
+ *   added goes to the company on top of the version it was put on. A request's
+ *   completion made here that onTop does not take also takes back the date
+ *   fixed it wrote on the phone's copy of its exam.
  *
  * In a browser (`web`) every sentence says "this browser" where it would say
  * "this phone".
@@ -291,6 +293,8 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
   const fresh: ReceiveNotice[] = [];
   let mrfSeq = state.mrfSeq;
   let cursor = r.cursor;
+  /** onTop's context, with the phone's exams as the page has left them so far: a completion not taken reopens its line. */
+  const withExams: OnTopContext = { ...ctx, examOf: (examId) => recordsOf('exam').get(examId) as AreaExam | undefined };
 
   // 1. The seven kinds, by the table.
   for (const row of rows) {
@@ -384,9 +388,11 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
     if (!unproven && row.rev === S) continue; // The company has not moved: it goes in the send.
 
     // Changed here and at the company, or with no proof of what the company took: what the phone added goes on top.
-    const merged = onTop(kind, theirs, mine, ctx);
+    const merged = onTop(kind, theirs, mine, withExams);
     const record = merged.record as Rec;
     if (revOf(record) !== mineRev) put(kind, record);
+    // A completion made here and not taken took back the date fixed it wrote on its exam.
+    if (merged.exam) put('exam', merged.exam);
     took();
     say(merged.words);
   }

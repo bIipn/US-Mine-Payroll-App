@@ -1016,6 +1016,24 @@ describe('the marks of a send', () => {
     expect(s().synced['leave:l1']).toBeUndefined();
   });
 
+  it('lets go of a change to an exam or checklist turned down as another person’s, once a request change naming it is taken', () => {
+    connect('employee');
+    const held = {
+      'exam:ex-1': { rev: 'r1', reason: 'not_yours' as const },
+      'inspection:in-1': { rev: 'r2', reason: 'not_yours' as const, seen: true as const },
+      'exam:ex-2': { rev: 'r3', reason: 'signed' as const },
+      'exam:ex-3': { rev: 'r4', reason: 'not_yours' as const },
+      'mrf:m1': { rev: 'r5', reason: 'not_yours' as const },
+    };
+    useStore.setState({ receiving: { ...s().receiving!, held } });
+    // Another company's answer lets go of nothing.
+    s().releaseNotYours(['exam:ex-1'], 'c-other');
+    expect(s().receiving!.held).toEqual(held);
+    // Only as another person's, and only those named: one turned down for another reason stays, and so do the rest.
+    s().releaseNotYours(['exam:ex-1', 'inspection:in-1', 'exam:ex-2'], COMPANY);
+    expect(s().receiving!.held).toEqual({ 'exam:ex-2': held['exam:ex-2'], 'exam:ex-3': held['exam:ex-3'], 'mrf:m1': held['mrf:m1'] });
+  });
+
   it('keeps a unit at the floor the company’s open requests set, and says so', () => {
     connect('employee');
     const unit = s().equipment[0];

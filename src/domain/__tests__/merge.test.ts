@@ -774,6 +774,36 @@ it('keeps the company’s version with every record it takes as it came, so none
   }
 });
 
+it('a completion made here that is not taken takes back the date fixed it wrote on its exam, which is then in step with the company', () => {
+  // Bo's exam, with request #1042 sent on line two and assigned to Lee. On his phone Lee completed it, and the
+  // completion wrote its date fixed on that line; neither was taken yet. The company gave the request to Avery first.
+  const exam = { ...examined('ex_bo', BO, at(20, 6)), rows: examined('ex_bo', BO, at(20, 6)).rows.map((r) => (r.id === 'row-2' ? { ...r, mrfId: 'mrf_1042' } : r)) };
+  const asked: Mrf = { ...assigned(requested('mrf_1042', 1042, BO, at(20, 7)), ANA, LEE, at(20, 8)), examId: 'ex_bo', findingKey: 'row:row-2' };
+  const lees = completed(asked, LEE, at(20, 11), 'Guard bolted back on');
+  const fixedHere = { ...exam, rows: exam.rows.map((r) => (r.id === 'row-2' ? { ...r, fixed: { at: at(20, 11), by: LEE, note: 'Guard bolted back on' } } : r)) };
+  const toAvery = assigned(asked, ANA, AVERY, at(20, 9));
+  const before = holding(holding(phone({}, { role: 'employee' }), 'exam', fixedHere, exam), 'mrf', lees, asked);
+  const notice = `Request #1042 was not taken as completed: it is assigned to Avery Quill now. Your remarks are kept here: “Guard bolted back on”. The condition on the pre shift exam is open again.`;
+
+  const after = mergePage(before, [rowOf('mrf', toAvery)], reader(LEE));
+  expect(after.mrfs).toEqual([toAvery]);
+  // The line is open again: the exam is the company's version, so nothing of it waits.
+  expect(after.exams).toEqual([exam]);
+  expect(words(after)).toEqual([notice]);
+  expect(waiting(after)).toEqual([]);
+
+  // The exam's row on the same page, after the request's or before it, ends the same way.
+  for (const page of [
+    [rowOf('mrf', toAvery), rowOf('exam', exam)],
+    [rowOf('exam', exam), rowOf('mrf', toAvery)],
+  ]) {
+    const merged = mergePage(before, page, reader(LEE));
+    expect(merged.exams).toEqual([exam]);
+    expect(words(merged)).toEqual([notice]);
+    expect(waiting(merged)).toEqual([]);
+  }
+});
+
 it('taking or dropping a record clears its sent mark and its hold', () => {
   const taken = clockedIn('sh_taken', SAM, at(3, 6));
   const dropped = clockedIn('sh_dropped', BO, at(3, 6));

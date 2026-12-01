@@ -439,6 +439,12 @@ interface Actions {
   markUnconfirmed: (changes: readonly Pick<Change, 'key'>[], companyId: string) => void;
   /** Changes the server would not take from this phone's sign-in: kept, not sent again at that version, and not counted as sent. */
   holdRefused: (held: PushAnswer['held'], companyId: string) => void;
+  /**
+   * Changes to these exams and checklists that the company turned down as another person's (`not_yours`): let go, so
+   * they go again behind the request changes. A request change the company took names them (namedByTaken), and may
+   * back them now. Held for any other reason, they stay.
+   */
+  releaseNotYours: (keys: readonly string[], companyId: string) => void;
   /** Units the server keeps at the floor of what is open on them at the company, said as a raise not taken when it was one. */
   keepFloor: (floored: PushAnswer['floored'], companyId: string) => void;
   /** Done, on the list of what the company did not take: kept as it is and not sent again, off the list. */
@@ -1969,6 +1975,13 @@ export const useStore = create<Store>()(
             delete marks[key];
           }
           set({ receiving: { ...r, held, sent: marks } });
+        },
+
+        releaseNotYours: (keys, companyId) => {
+          const r = get().receiving;
+          if (!r || !keys.length || companyId !== get().syncedWith || companyId !== r.company) return;
+          const going = keys.filter((key) => r.held[key]?.reason === 'not_yours');
+          if (going.length) set({ receiving: { ...r, held: without(r.held, going) } });
         },
 
         dismissHeld: (changes) => {

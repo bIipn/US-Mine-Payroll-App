@@ -636,6 +636,78 @@ describe('a maintenance request', () => {
   });
 });
 
+describe('a completion made here that is not taken', () => {
+  // Bo's exam of Area A; request #1314 was sent on its line two and assigned to Lee. On his phone Lee started and
+  // completed it, and the completion wrote its date fixed on that line (completeMrf, withFix): its time, who did the
+  // work and the remarks.
+  const exam = withMrf(examined('ex_bo', BO, at(43, 6, 20)), 'row:row-2', 'mrf_line');
+  const asked: Mrf = { ...assigned(requested('mrf_line', 1314, BO, at(43, 7)), RILEY, LEE, at(43, 8)), examId: 'ex_bo', findingKey: 'row:row-2' };
+  const lees = completed(started(asked, LEE, at(43, 9)), LEE, at(43, 11), 'Guard bolted back on');
+  const fixedHere = withFix(exam, 'row:row-2', { at: at(43, 11), by: LEE, note: 'Guard bolted back on' });
+  /** Lee's phone, which holds this copy of Bo's exam. */
+  const holding = (copy: AreaExam | undefined, me = LEE, supervisor = false): OnTopContext => ({
+    ...reader(me, supervisor),
+    examOf: (id) => (id === 'ex_bo' ? copy : undefined),
+  });
+  const OPEN_AGAIN = 'The condition on the pre shift exam is open again.';
+
+  it('takes back the date fixed it wrote on its exam line, and says the condition is open again', () => {
+    // Given to Avery at the company first: the completion is not taken, and the line is open again on Lee's phone.
+    const toAvery = assigned(asked, RILEY, AVERY, at(43, 8, 30));
+    expect(onTop('mrf', toAvery, lees, holding(fixedHere))).toEqual({
+      record: toAvery,
+      words: [`Request #1314 was not taken as completed: it is assigned to Avery Quill now. Your remarks are kept here: “Guard bolted back on”. ${OPEN_AGAIN}`],
+      exam,
+    });
+    // Assigned to nobody, as on a phone whose sign-in was a supervisor's when the work was done.
+    const nobodys: Mrf = { ...requested('mrf_line', 1314, BO, at(43, 7)), examId: 'ex_bo', findingKey: 'row:row-2' };
+    const onNobodys = completed(started(nobodys, LEE, at(43, 9)), LEE, at(43, 11), 'Guard bolted back on');
+    expect(onTop('mrf', nobodys, onNobodys, holding(fixedHere))).toEqual({
+      record: nobodys,
+      words: [`Request #1314 was not taken as completed: it is not assigned to you now. Your remarks are kept here: “Guard bolted back on”. ${OPEN_AGAIN}`],
+      exam,
+    });
+    // A line of the conditions page, the same way.
+    const onCondition: Mrf = { ...lees, findingKey: 'cond:electrical' };
+    const conditionFixed = withFix(withMrf(examined('ex_bo', BO, at(43, 6, 20)), 'cond:electrical', 'mrf_line'), 'cond:electrical', { at: at(43, 11), by: LEE, note: 'Guard bolted back on' });
+    const back = onTop('mrf', { ...toAvery, findingKey: 'cond:electrical' }, onCondition, holding(conditionFixed));
+    expect(back.exam).toEqual(withMrf(examined('ex_bo', BO, at(43, 6, 20)), 'cond:electrical', 'mrf_line'));
+    expect(back.words[0].endsWith(OPEN_AGAIN)).toBe(true);
+  });
+
+  it('takes back nothing that is not the date fixed its completion wrote, and nothing of a completion taken or never made here', () => {
+    const toAvery = assigned(asked, RILEY, AVERY, at(43, 8, 30));
+    const notTaken = 'Request #1314 was not taken as completed: it is assigned to Avery Quill now. Your remarks are kept here: “Guard bolted back on”.';
+    // The line was fixed first by someone else (the first date fixed stands), or by Lee another time or in other words.
+    for (const fix of [
+      { at: at(43, 10), by: RILEY, note: 'Put the guard back.' },
+      { at: at(43, 10), by: LEE, note: 'Guard bolted back on' },
+      { at: at(43, 11), by: LEE, note: 'Bolted it back on' },
+    ]) {
+      expect(onTop('mrf', toAvery, lees, holding(withFix(exam, 'row:row-2', fix)))).toEqual({ record: toAvery, words: [notTaken] });
+    }
+    // The phone does not hold the exam, or the merge's caller gave it no exams.
+    expect(onTop('mrf', toAvery, lees, holding(undefined))).toEqual({ record: toAvery, words: [notTaken] });
+    expect(onTop('mrf', toAvery, lees, reader(LEE, false))).toEqual({ record: toAvery, words: [notTaken] });
+    // A start of work not taken wrote no date fixed.
+    const leesStart = started(asked, LEE, at(43, 9), 'Ordered a guard');
+    expect(onTop('mrf', toAvery, leesStart, holding(fixedHere))).toEqual({
+      record: toAvery,
+      words: ['Request #1314 was not taken as started: it is assigned to Avery Quill now. Your remarks are kept here: “Ordered a guard”.'],
+    });
+    // Taken, on the assignee's phone: the date fixed goes with it.
+    expect(onTop('mrf', asked, lees, holding(fixedHere))).toEqual({ record: lees, words: [] });
+    // Completed by Avery first: the company's completion stands, and the first date fixed on the line with it (examOnTop).
+    const averys = completed(toAvery, AVERY, at(43, 10), 'Guard welded');
+    expect(onTop('mrf', averys, lees, holding(fixedHere))).toEqual({
+      record: averys,
+      words: ['Request #1314 was completed by Avery Quill first. Your completion was not taken: “Guard bolted back on”.'],
+    });
+    // In a browser the words are the same: none speaks of this phone.
+    expect(onTop('mrf', toAvery, lees, { ...holding(fixedHere), web: true }).words).toEqual(onTop('mrf', toAvery, lees, holding(fixedHere)).words);
+  });
+});
+
 describe('a request entry made here by someone else signed in', () => {
   it('a request entry made here by the person signed in is judged as theirs', () => {
     // Lee's sign-in, with Sam signed in to the app (an account left from before one person per phone). Both are the

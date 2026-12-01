@@ -368,6 +368,69 @@ export function behindUnread(sorted: Pick<SortedChanges, 'afterRequests' | 'unre
 }
 
 /**
+ * Of `afterRequests`, what waits with a request change that has not gone: one the company held in this pass or before
+ * (`notTaken`), or one still waiting once the pass's request changes were answered (`now`: stuck, or not sent in this
+ * pass, as one made while it was under way). Sent ahead of it, the company would turn the change down as another
+ * person's and hold it for good; it waits with its request instead, kept in `afterRequests` and so counted as
+ * waiting, and goes once that request change has gone. A request change answered stale in this pass (`staleNow`, by
+ * key and version) goes again after the read, and what it backs goes now with its key stale if refused, as before.
+ *
+ * The request change a change is behind is found by its `examId` and, for an exam line, its `findingKey`, or by its
+ * `inspectionId`; and only where it backs what the change carries: on that line, the request's pointer (`mrfId`) while
+ * the request is new to the company, or the date fixed its completion wrote (its time, who did the work and the
+ * remarks); on the checklist, its pointer while the request is new. A pointer to a request the company has is backed
+ * there already.
+ */
+export function behindRequests(
+  sorted: Pick<SortedChanges, 'now' | 'afterRequests' | 'notTaken'>,
+  staleNow: ReadonlySet<string> = new Set(),
+): Change[] {
+  const notGone = [...sorted.now, ...sorted.notTaken].filter((c) => c.kind === 'mrf' && c.record && !staleNow.has(`${c.key}@${c.rev}`));
+  if (!notGone.length) return [];
+  return sorted.afterRequests.filter((change) => notGone.some((request) => backs(request, change)));
+}
+
+/** The line of an exam a finding key names: `row:<id>` on the area sheet, `cond:<id>` on the conditions page. */
+function lineOf(exam: Partial<AreaExam> | null, key: string): { mrfId?: string; fixed?: { at: number; by: string; note?: string } } | undefined {
+  const cut = key.indexOf(':');
+  const lines = key.slice(0, cut) === 'row' ? exam?.rows : key.slice(0, cut) === 'cond' ? exam?.conditions : undefined;
+  return Array.isArray(lines) ? lines.find((line) => line?.id === key.slice(cut + 1)) : undefined;
+}
+
+/** Whether a change to an exam or a checklist carries what this request change brings the company first (behindRequests). */
+function backs(request: Change, change: Change): boolean {
+  const mrf = request.record as Partial<Mrf>;
+  // New to the company: a pointer to it needs it there first.
+  const made = request.base === undefined;
+  if (change.kind === 'inspection') return made && mrf.inspectionId === change.id && (change.record as Partial<Inspection> | null)?.mrfId === request.id;
+  if (change.kind !== 'exam' || mrf.examId !== change.id || !mrf.findingKey) return false;
+  const line = lineOf(change.record as Partial<AreaExam> | null, mrf.findingKey);
+  if (!line) return false;
+  const fix = line.fixed;
+  const completion = mrf.status === 'completed' && !!fix && fix.at === mrf.completedAt && fix.by === mrf.completedBy && fix.note === mrf.remarks;
+  return (made && line.mrfId === request.id) || completion;
+}
+
+/**
+ * The exams and checklists that the request changes the company took name (`examId`, `inspectionId`), by their keys:
+ * a change to one that the company turned down as another person's may be backed now, so its hold is let go and it
+ * goes again behind the requests. One the company set aside, read by the four kinds (`unconfirmed`), is no proof it
+ * holds the request, and names none.
+ */
+export function namedByTaken(answer: Pick<PushAnswer, 'took' | 'unconfirmed'>, sent: readonly Change[]): string[] {
+  const setAside = new Set(answer.unconfirmed.map(({ key, rev }) => `${key}@${rev}`));
+  const records = new Map(sent.map((c) => [`${c.key}@${c.rev}`, c.record]));
+  const named = new Set<string>();
+  for (const { key, rev } of answer.took) {
+    if (!key.startsWith('mrf:') || setAside.has(`${key}@${rev}`)) continue;
+    const request = records.get(`${key}@${rev}`) as Partial<Mrf> | null | undefined;
+    if (request?.examId) named.add(`exam:${request.examId}`);
+    if (request?.inspectionId) named.add(`inspection:${request.inspectionId}`);
+  }
+  return [...named];
+}
+
+/**
  * What waits for a row of the company's this version could not read: a change on that row (`unread`), and a change
  * behind a request change that is one (`behindUnread`). No round sends either until the row reads, which updating the
  * app usually brings. Both count as waiting all the same, and apart, so nothing says they are about to go.

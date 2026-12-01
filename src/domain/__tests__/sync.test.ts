@@ -3,6 +3,7 @@ import { SAMPLE_COMPANY } from '../company';
 import { SAMPLE_SITE } from '../site';
 import {
   BATCH,
+  behindRequests,
   behindUnread,
   CHANGES_IN_ORDER,
   changesToSend,
@@ -10,6 +11,7 @@ import {
   fitsServer,
   markSent,
   missingRead,
+  namedByTaken,
   receiveWords,
   REFERENCE_KINDS,
   retryDelay,
@@ -671,6 +673,80 @@ describe('what a connected phone sends', () => {
     expect(behindUnread({ afterRequests, unread: [] })).toEqual([]);
     expect(behindUnread({ afterRequests, unread: [{ ...onExam, rev: DELETED, record: null }] })).toEqual([]);
     expect(behindUnread({ afterRequests, unread: [change('exam', { id: 'ex-3', employeeId: 'emp-bo' })] })).toEqual([]);
+  });
+
+  describe('a change behind a request change that has not gone', () => {
+    /** A change as sortedChanges hands it over: `base` is the version the company last confirmed, null for a record new to it. */
+    const change = (kind: Change['kind'], record: { id: string; [field: string]: unknown }, base: string | null = 'was'): Change => ({
+      key: `${kind}:${record.id}`,
+      kind,
+      id: record.id,
+      rev: revOf(record),
+      ...(base ? { base } : null),
+      record,
+    });
+    // Lee Park completed a request sent on line r1 of Bo Lark's exam: the completion wrote its date fixed on that line.
+    const fixed = { at: now, by: 'emp-lee', note: 'Rail welded back on' };
+    const done = { id: 'mrf-1', examId: 'ex-1', findingKey: 'row:r1', status: 'completed', completedAt: now, completedBy: 'emp-lee', remarks: fixed.note };
+    const completion = change('mrf', done);
+    const fix = change('exam', { id: 'ex-1', employeeId: 'emp-bo', rows: [{ id: 'r1', mrfId: 'mrf-1', fixed }, { id: 'r2' }], conditions: [] });
+    // He also sent a new request on Bo's checklist, and one on line r2 of another exam of Bo's: each wrote its pointer there.
+    const made = change('mrf', { id: 'mrf-2', inspectionId: 'in-1', status: 'open' }, null);
+    const pointer = change('inspection', { id: 'in-1', employeeId: 'emp-bo', mrfId: 'mrf-2' });
+    const madeOnLine = change('mrf', { id: 'mrf-3', examId: 'ex-2', findingKey: 'row:r2', status: 'open' }, null);
+    const linePointer = change('exam', { id: 'ex-2', employeeId: 'emp-bo', rows: [{ id: 'r1' }, { id: 'r2', mrfId: 'mrf-3' }], conditions: [] });
+    const afterRequests = [pointer, fix, linePointer];
+    const sorted = (waiting: Change[], notTaken: Change[] = []) => ({ now: waiting, afterRequests, notTaken });
+    const at = (c: Change) => `${c.key}@${c.rev}`;
+
+    it('waits with it while it is held, stuck, not sent this pass or not taken, and is counted as waiting', () => {
+      // Each request change still waits after the pass (it was held, or stuck, or not sent in it): what it backs waits with it.
+      expect(behindRequests(sorted([completion]))).toEqual([fix]);
+      expect(behindRequests(sorted([made]))).toEqual([pointer]);
+      expect(behindRequests(sorted([madeOnLine]))).toEqual([linePointer]);
+      // So does what a request change the company would not take backs (notTaken).
+      expect(behindRequests(sorted([], [completion, made, madeOnLine]))).toEqual([pointer, fix, linePointer]);
+      // Taken, it is no change any more, and nothing waits.
+      expect(behindRequests(sorted([]))).toEqual([]);
+      // One answered stale in this pass goes again after the read; what it backs goes now, its key stale if refused.
+      expect(behindRequests(sorted([completion]), new Set([at(completion)]))).toEqual([]);
+      // That is only the version answered stale: a newer one waits.
+      expect(behindRequests(sorted([completion]), new Set([`${completion.key}@an-older-version`]))).toEqual([fix]);
+      // Kept back, it still waits, as everything a round sends does: sortedChanges keeps it in afterRequests.
+      expect(waitingOf({ now: [completion], afterReceive: [], afterRequests, unread: [] })).toContain(fix);
+    });
+
+    it('is found by the request’s examId and line or its inspectionId, and only for what the request backs', () => {
+      // A request the company already has backs its pointer there already: a pointer to it does not wait.
+      expect(behindRequests(sorted([change('mrf', { id: 'mrf-2', inspectionId: 'in-1', status: 'in_progress' })]))).toEqual([]);
+      expect(behindRequests(sorted([change('mrf', { id: 'mrf-3', examId: 'ex-2', findingKey: 'row:r2', status: 'in_progress' })]))).toEqual([]);
+      // A start of work on the request behind line r1 backs nothing: the date fixed there is the completion's.
+      expect(behindRequests(sorted([change('mrf', { ...done, status: 'in_progress', completedAt: undefined, completedBy: undefined, remarks: undefined })]))).toEqual([]);
+      // A completion whose date fixed is not the one on the line (the line was fixed first): nothing waits for it.
+      for (const other of [{ remarks: 'Something else' }, { completedAt: now + 60_000 }, { completedBy: 'emp-ana' }]) {
+        expect(behindRequests(sorted([change('mrf', { ...done, ...other })]))).toEqual([]);
+      }
+      // A completion on another line, another exam or another checklist: nothing.
+      expect(behindRequests(sorted([change('mrf', { ...done, findingKey: 'row:r2' })]))).toEqual([]);
+      expect(behindRequests(sorted([change('mrf', { ...done, examId: 'ex-9' })]))).toEqual([]);
+      expect(behindRequests(sorted([change('mrf', { id: 'mrf-2', inspectionId: 'in-9', status: 'open' }, null)]))).toEqual([]);
+      // A condition's line is found the same way.
+      const onCondition = change('mrf', { ...done, id: 'mrf-4', findingKey: 'cond:berms' });
+      const conditionFix = change('exam', { id: 'ex-1', employeeId: 'emp-bo', rows: [], conditions: [{ id: 'berms', mrfId: 'mrf-4', fixed }] });
+      expect(behindRequests({ now: [onCondition], afterRequests: [conditionFix], notTaken: [] })).toEqual([conditionFix]);
+    });
+
+    it('lets go of nothing but the exams and checklists the request changes the company took name', () => {
+      const answer = (took: Change[], unconfirmed: Change[] = []) => ({ took: took.map(({ key, rev }) => ({ key, rev })), unconfirmed: unconfirmed.map(({ key, rev }) => ({ key, rev })) });
+      const sent = [completion, made, fix];
+      expect(namedByTaken(answer([completion, made, fix]), sent).sort()).toEqual(['exam:ex-1', 'inspection:in-1']);
+      expect(namedByTaken(answer([completion]), sent)).toEqual(['exam:ex-1']);
+      // Set aside by the company, read by the four kinds: no proof it holds the request, so it names none.
+      expect(namedByTaken(answer([completion], [completion]), sent)).toEqual([]);
+      // Not taken, or another version than the one sent: none.
+      expect(namedByTaken(answer([]), sent)).toEqual([]);
+      expect(namedByTaken({ took: [{ key: completion.key, rev: 'another-version' }], unconfirmed: [] }, sent)).toEqual([]);
+    });
   });
 
   it('holds a change the server would not take at that version, and sends the record again once it changes', () => {

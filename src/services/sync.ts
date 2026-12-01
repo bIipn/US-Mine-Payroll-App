@@ -7,9 +7,11 @@ import { phonesPerson } from '../domain/access';
 import { checkCompany } from '../domain/company';
 import { RECEIVE_READS } from '../domain/receive';
 import {
+  behindRequests,
   behindUnread,
   callWithin,
   missingRead,
+  namedByTaken,
   REFERENCE_KINDS,
   retryDelay,
   SEND_TIMEOUT_MS,
@@ -59,7 +61,8 @@ import { syncReminders } from './reminders';
  *     exams and requests), then changes to records the company has, requests
  *     first, then what was taken off. A punch never waits behind a read. Once
  *     those are answered, the changes to other people's exams and checklists
- *     that a request backs (a date fixed, a request pointer) go behind them.
+ *     that a request backs (a date fixed, a request pointer) go behind them,
+ *     but for one whose request change has not gone, which waits with it.
  *  2. Ask who this phone's company sign-in is to the company: its own row of
  *     the roster. Not on it ends the round.
  *  3. Read the company's records after the phone's cursor, page by page, to an
@@ -267,9 +270,13 @@ async function round(): Promise<void> {
   if (!useSyncStatus.getState().online) return;
   /** Of these, what the server has not turned down at the version they are now. */
   const ready = (changes: readonly Change[]) => changes.filter((c) => stuck.get(c.key) !== c.rev);
-  /** What goes behind the request changes now: all of it but what waits for a request whose row this version could not read. */
-  const goesBehind = (sorted: SortedChanges) => {
-    const waits = new Set(behindUnread(sorted));
+  /**
+   * What goes behind the request changes now: all of it but what waits for a request whose row this version could not
+   * read, and what waits with a request change that has not gone (held, stuck or not sent in this pass, or not taken).
+   * `staleNow`: the request changes answered stale in this pass, by key and version, which go again after the read.
+   */
+  const goesBehind = (sorted: SortedChanges, staleNow?: ReadonlySet<string>) => {
+    const waits = new Set([...behindUnread(sorted), ...behindRequests(sorted, staleNow)]);
     return ready(sorted.afterRequests.filter((c) => !waits.has(c)));
   };
   const sorted = sortedNow();
@@ -297,10 +304,11 @@ async function round(): Promise<void> {
    * which that read counts as sent but unconfirmed: what waits behind the requests then goes with its keys stale if refused.
    */
   let requestStale = false;
-  /** Sends these, noting what became of each. */
-  const send = async (changes: readonly Change[], staleIfRefused?: ReadonlySet<string>): Promise<SendResult & { stale: boolean }> => {
+  /** Sends these, noting what became of each. `staleAt`: those answered stale, by key and version. */
+  const send = async (changes: readonly Change[], staleIfRefused?: ReadonlySet<string>): Promise<SendResult & { stale: boolean; staleAt: ReadonlySet<string> }> => {
     if (company) store().markSending(changes, company);
     let stale = false;
+    const staleAt = new Set<string>();
     const result = await sendWaiting(
       changes,
       target,
@@ -317,8 +325,12 @@ async function round(): Promise<void> {
           store().keepFloor(answer.floored, company);
           // Read by the four kinds' read, a refusal of the seven counts as sent, but its key is no proof the company holds that version.
           store().markUnconfirmed(answer.unconfirmed, company);
+          // A request change taken lets go of a change to the exam or checklist it names that the company turned down as
+          // another person's: the request may back it now, and it goes behind the requests in this pass.
+          store().releaseNotYours(namedByTaken(answer, changes), company);
         }
         if (answer.stale.length) stale = true;
+        for (const { key, rev } of answer.stale) staleAt.add(`${key}@${rev}`);
         // At `reads` 1 a request change the server set aside comes back unconfirmed, not stale: what it backs goes as after a stale one.
         if ([...answer.stale, ...answer.unconfirmed].some((c) => c.key.startsWith('mrf:'))) requestStale = true;
       },
@@ -326,19 +338,22 @@ async function round(): Promise<void> {
     );
     for (const change of result.stuck) stuck.set(change.key, change.rev);
     sent += result.sent;
-    return { ...result, stale };
+    return { ...result, stale, staleAt };
   };
   /**
    * One pass of sending: these, then, once their answers are in, the changes to other people's exams and checklists
    * that a request backs (afterRequests), worked out again from the store as it is then. When a request change of the
    * round came back stale, those go with their keys stale if refused: turned down because the request is not on the
    * server yet, they are read and sent again, at most twice in a round, rather than held. One whose request waits for
-   * a row this version could not read stays on the phone until that request has gone (behindUnread).
+   * a row this version could not read stays on the phone until that request has gone (behindUnread); so does one
+   * whose request change has not gone, held, stuck or not sent in this pass (behindRequests).
    */
   const sendPass = async (changes: readonly Change[]): Promise<SendResult & { stale: boolean }> => {
-    const before = changes.length ? await send(changes) : { sent: 0, failed: false, trouble: null, problem: null, stuck: [], stopped: false, stale: false };
+    const before = changes.length
+      ? await send(changes)
+      : { sent: 0, failed: false, trouble: null, problem: null, stuck: [], stopped: false, stale: false, staleAt: new Set<string>() };
     if (before.stopped || before.failed || !current()) return before;
-    const behind = goesBehind(sortedNow());
+    const behind = goesBehind(sortedNow(), before.staleAt);
     if (!behind.length) return before;
     const after = await send(behind, requestStale ? new Set(behind.map((c) => c.key)) : undefined);
     return { ...after, sent: before.sent + after.sent, stuck: [...before.stuck, ...after.stuck], stale: before.stale || after.stale };
