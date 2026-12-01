@@ -496,19 +496,19 @@ describe('records that cannot be sent', () => {
     // No round sends it until the app can read what it waits for, so it is not what a round could still send.
     expect(sendable({ waiting: 2, stuck: 0, unread: 2, trouble: null })).toBe(0);
     expect(sendable({ waiting: 5, stuck: 1, unread: 2, trouble: null })).toBe(2);
-    const toRead = deletionPlan(ownPhone({ sync: { online: true, waiting: 2, unread: 2, notTaken: 0, stuck: 0, trouble: null } }));
+    const toRead = deletionPlan(ownPhone({ sync: { online: true, waiting: 2, unread: 2, notTaken: 0, stuck: 0, trouble: null, checking: false } }));
     expect(toRead.blockers).toEqual([]);
     expect(toRead.warnings).toEqual(['2 records wait for records from Test Pit A that could not be read on this phone. They stay on this phone; update the app first to send them.']);
     expect(toRead.clearsPhone).toBe(false);
     // What can still go is sent first, and only that is counted; one waits to be read, and one cannot be sent at all.
-    const some = deletionPlan(ownPhone({ sync: { online: true, waiting: 4, unread: 1, notTaken: 0, stuck: 1, trouble: null } }));
+    const some = deletionPlan(ownPhone({ sync: { online: true, waiting: 4, unread: 1, notTaken: 0, stuck: 1, trouble: null, checking: false } }));
     expect(some.blockers.map((b) => [b.kind, b.title])).toEqual([['waiting', '2 records have not reached Test Pit A yet']]);
     expect(some.warnings).toEqual([
       '1 record waits for records from Test Pit A that could not be read on this phone. It stays on this phone; update the app first to send it.',
       '1 record cannot be sent to Test Pit A, so it stays on this phone.',
     ]);
     // Off the roster nothing goes at all: it is counted with the rest of what cannot be sent.
-    const off = deletionPlan(ownPhone({ sync: { online: true, waiting: 2, unread: 1, notTaken: 0, stuck: 0, trouble: 'not_member' } }));
+    const off = deletionPlan(ownPhone({ sync: { online: true, waiting: 2, unread: 1, notTaken: 0, stuck: 0, trouble: 'not_member', checking: false } }));
     expect(off.warnings).toEqual(['2 records cannot be sent to Test Pit A, so they stay on this phone.']);
   });
 
