@@ -1134,6 +1134,19 @@ describe('the plan', () => {
     assert.match(node['Index Cond'], /company_id = .*kind = .*id = /, what);
   }
 
+  /**
+   * The caller's own roster row, which push_records reads once for its person: looked up by the company and the
+   * account, through the index that keeps one row for an account, as read_company_records.db.mjs holds the same
+   * lookup in the read. The index that keeps one row for a person (roster_one_row_per_person) is no way to it.
+   */
+  function ownRow(plans, what) {
+    const own = plans.filter((plan) => /from public\.roster ro\b/.test(plan['Query Text']));
+    assert.equal(own.length, 1, `${what}: the roster row is read once`);
+    const row = nodesOf(own[0].Plan).filter((node) => node['Relation Name'] === 'roster');
+    assert.deepEqual(row.map((node) => [node['Node Type'], node['Index Name']]), [['Index Scan', 'roster_one_row_per_account']], what);
+    assert.match(row[0]['Index Cond'], /company_id = .*user_id = /, what);
+  }
+
   it('looks a checklist up by its key, the checklists that back a raise through records_inspection_unit, and the requests that back a date fixed through records_mrf_exam', async () => {
     // Nobody here works a request, so no roster row needs its person, and nothing is sent to link one.
     const e = await crewOf(pdb, 'Test Pit E', { linked: false });
@@ -1207,6 +1220,7 @@ describe('the plan', () => {
         const pointer = change(kind, id, pointed(was.data), was.rev);
         const call = await plansOf(e.as.emp_lee, e.id, [pointer]);
         assert.deepEqual(call.answer, { accepted: [ok(pointer)], ignored: [] }, what);
+        ownRow(call.plans, what);
         const statements = statementsOf(call.plans, what);
         for (const { text, lookups } of statements) for (const node of lookups) byKey(node, `${what}, in ${text}`);
         const held = statements.filter(({ text, lookups }) => /for update/i.test(text) && lookups.length > 0);
@@ -1225,6 +1239,7 @@ describe('the plan', () => {
         const fix = change('exam', `ex_sam_${k}`, withLine(was.data, 'cond:cond-2', { fixed: fixOf(done.data) }), was.rev);
         const call = await plansOf(e.as.emp_lee, e.id, [fix]);
         assert.deepEqual(call.answer, { accepted: [ok(fix)], ignored: [] }, what);
+        ownRow(call.plans, what);
         const statements = statementsOf(call.plans, what);
         const backing = statements.filter(({ lookups }) => lookups.some((node) => node['Index Name'] === 'records_mrf_exam'));
         assert.equal(backing.length, 1, `${what}: ${JSON.stringify(call.plans.map((p) => p['Query Text']))}`);
@@ -1243,6 +1258,7 @@ describe('the plan', () => {
       const raise = change('equipment', u, unitOf(u, { status: 'out_of_service' }), rev);
       const raised = await plansOf(e.as.emp_lee, e.id, [raise]);
       assert.deepEqual(raised.answer, { accepted: [ok(raise)], ignored: [] }, what);
+      ownRow(raised.plans, what);
       const backing = statementsOf(raised.plans, what).filter(({ lookups }) => lookups.some((node) => node['Index Name'] === 'records_inspection_unit'));
       assert.equal(backing.length, 1, `${what}: ${JSON.stringify(raised.plans.map((p) => p['Query Text']))}`);
       const [check] = backing;

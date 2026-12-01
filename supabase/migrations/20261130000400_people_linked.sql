@@ -259,13 +259,15 @@ begin
              -- deleted row holds nothing, so its person is the one its last version before the deletion named. A
              -- kind not named, a row whose sending account is gone (created_by null) and that is not about their
              -- person, a record that names nobody and a row linked to nobody are not theirs: anything but true
-             -- is a refusal.
+             -- is a refusal. A caller whose row names nobody is asked no further (my_person is not null comes
+             -- first), so no version of a deleted row is looked up for an account linked to nobody.
              when (case
                      when supervisor then true
                      when r.kind in ('settings', 'employee', 'equipment', 'areaSheet', 'inspection', 'opLog', 'exam', 'mrf') then true
                      when r.kind in ('shift', 'denied') and r.created_by is not distinct from caller and not r.created_by_supervisor then true
                      when r.kind in ('shift', 'denied', 'leave') then
-                       r.created_at >= my_from
+                       my_person is not null
+                       and r.created_at >= my_from
                        and case
                              when r.deleted then (
                                select h.data ->> 'employeeId'
