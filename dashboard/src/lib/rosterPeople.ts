@@ -50,14 +50,17 @@ export const ROSTER_LEDE_SAFETY_ONLY =
 
 /**
  * Said after a save of a person, or of Show earlier hours, and after a row's link is written or taken off while an
- * account holds the row: any other change to the sign-in row alone reaches no phone.
+ * account holds the row and the row is on the roster: any other change to the sign-in row alone reaches no phone.
  */
 export const PEOPLE_SAVED = 'Saved. Phones get it the next time they are open with signal.';
 
 /** Said after Link to on a row nobody has joined on: no phone reads the link until someone does. */
 export const LINKED_UNJOINED = 'Saved. It counts once someone joins on this row.';
 
-/** Said after Unlink on a row nobody has joined on: no phone read the link. */
+/**
+ * Said after Unlink where no phone gets the change: on a row nobody has joined on, and on a row taken off, whose
+ * account reads nothing of the company.
+ */
 export const UNLINKED_UNJOINED = 'Saved.';
 
 /**
@@ -1054,10 +1057,11 @@ export function rowLink(people: readonly Employee[] | null, row: RosterRow): { n
 
 /**
  * Unlink, once asked: the row's link is taken off, only while the row still names the person the page showed. An
- * account's phone gets that when one holds the row; a row nobody has joined on has no phone to tell. A page that is
- * behind changes nothing and says to load the page again. Null when the server has no such column.
+ * account's phone gets that when one holds the row and the row is on the roster; a row nobody has joined on has no
+ * phone to tell, and an account whose row is taken off reads nothing of the company. A page that is behind changes
+ * nothing and says to load the page again. Null when the server has no such column.
  */
-export async function unlink(io: PeopleWrites, row: Pick<RosterRow, 'id' | 'user_id' | 'employee_id'>): Promise<Told | null> {
+export async function unlink(io: PeopleWrites, row: Pick<RosterRow, 'id' | 'user_id' | 'employee_id' | 'active'>): Promise<Told | null> {
   let answer: Unlinked;
   try {
     answer = await io.unlinkRow(row.id, row.employee_id);
@@ -1065,7 +1069,7 @@ export async function unlink(io: PeopleWrites, row: Pick<RosterRow, 'id' | 'user
     return { tone: 'bo', text: messageOf(e) };
   }
   if (answer === 'no_column') return null;
-  return { tone: 'ok', text: row.user_id ? PEOPLE_SAVED : UNLINKED_UNJOINED };
+  return { tone: 'ok', text: row.active && row.user_id ? PEOPLE_SAVED : UNLINKED_UNJOINED };
 }
 
 /**

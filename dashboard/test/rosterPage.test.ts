@@ -832,7 +832,10 @@ describe('the Roster page and the link from a row to its person', () => {
     await p.press('Unlink');
     await p.press('Unlink');
     expect(db.roster).toEqual([unlinked, { ...old, employee_id: null }]);
-    expect(p.text()).toContain(PEOPLE_SAVED);
+    // An account holds the row, but an account whose row is taken off reads nothing of the company: no phone gets
+    // the change, so the words say Saved alone.
+    expect(p.text()).toMatch(/1 person, 1 joined with their own account\. Saved\. Name /);
+    expect(p.text()).not.toContain(PEOPLE_SAVED);
     // After it, the row taken off names nobody, and the person's active row offers Link to.
     expect(p.text()).not.toContain('Linked to');
     expect(p.buttons()).toContain('Link to Sam Ortiz: Ortiz, Sam');

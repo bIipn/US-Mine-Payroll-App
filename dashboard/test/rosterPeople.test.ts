@@ -1768,6 +1768,16 @@ describe('a link that is seen and undone', () => {
     // A page that is behind changes nothing, and says what the write said.
     expect(await unlink(writes({ unlink: new Error(CHANGED) }, LINKED).io, linked)).toEqual({ tone: 'bo', text: CHANGED });
   });
+
+  it('says Saved alone after Unlink on a row taken off, an account on it or not: that account reads nothing of the company', async () => {
+    const off = { ...linked, active: false };
+    const w = writes({}, LINKED);
+    expect(await unlink(w.io, off)).toEqual({ tone: 'ok', text: UNLINKED_UNJOINED });
+    // The write is the one behind Change: the link the page showed, on that row alone.
+    expect(w.log).toEqual([`unlink ${linked.id} emp_ortiz`]);
+    const offOpen = { ...off, user_id: null, claimed_at: null, person_from: null };
+    expect(await unlink(writes({}, LINKED).io, offOpen)).toEqual({ tone: 'ok', text: UNLINKED_UNJOINED });
+  });
 });
 
 describe('showing earlier hours', () => {
