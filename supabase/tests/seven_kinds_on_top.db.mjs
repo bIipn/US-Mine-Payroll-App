@@ -357,6 +357,24 @@ describe('a change made from an older version', () => {
     }
   });
 
+  it("sets aside a crew member's change to their own checklist or equipment use made from a version someone else replaced, and writes nothing", async () => {
+    // Sam's own checklist and use (v1), what a supervisor adds to each (v2: a request pointer, a note), and Sam's
+    // change made from v1, which would write over it. Each is a change a crew member may make to their own record.
+    const unit = newId('eq');
+    const cases = [
+      { kind: 'inspection', of: (id) => checklistOf(id, 'emp_sam', unit, 'defect'), office: (r) => ({ ...r, mrfId: newId('mrf') }), own: (r) => ({ ...r, decision: 'parked' }) },
+      { kind: 'opLog', of: (id) => useOf(id, 'emp_sam', unit, newId('in')), office: (r) => ({ ...r, notes: 'Mirror loose.' }), own: (r) => ({ ...r, endAt: T + 8 * HOUR, endMeter: 1208 }) },
+    ];
+    for (const { kind, of, office, own } of cases) {
+      const id = newId(kind);
+      const v1 = await taken(a.as.emp_sam, a.id, change(kind, id, of(id)));
+      const v2 = await taken(a.as.emp_riley, a.id, change(kind, id, office(v1.record), v1.rev));
+      await setAside(a.as.emp_sam, a.id, change(kind, id, own(v1.record), v1.rev), 'superseded', `${kind}: Sam's change from v1`);
+      // Made from the server's version, it is taken.
+      await taken(a.as.emp_sam, a.id, change(kind, id, own(v2.record), v2.rev));
+    }
+  });
+
   it("answers deleted to a supervisor's change made from a version before someone else deleted the record, and writes nothing", async () => {
     // Of each kind, the record as its maker sent it (v1), Riley's deletion of it, and a change Ana made from v1 before
     // the deletion reached her phone, which drops it (section 4: a record deleted).

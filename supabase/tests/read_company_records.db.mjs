@@ -816,7 +816,7 @@ function nodesOf(plan, list = []) {
 }
 
 describe('the plan', () => {
-  it('reads a made-up year of a 40-person company through records_seq', async () => {
+  it('reads a made-up year of a 40-person company through records_seq', async (t) => {
     const e = await startCompany(db, { name: 'Test Pit E', state: 'NV', roster: [{ first: 'Bo', last: 'Lark' }] });
     const bo = await newMember(db, e, 'Bo', 'Lark');
     // Person 1 is the supervisor, Sam Ortiz, and person 7 is Bo Lark; everyone else has an account of their own.
@@ -1006,5 +1006,24 @@ describe('the plan', () => {
       assert.deepEqual(got.filter((row) => row.deleted).map(keyOf), mine(gone));
       for (const row of got) assert.ok(row.deleted ? Number(row.seq) > rows && row.rev === DELETED : row.data.employeeId === 'emp_7', keyOf(row));
     }
+
+    // The worst reader: a crew account with no records of its own, on a row linked to nobody, whose first page
+    // within the crew window passes over the year's records, nearly none of them its own to read, before it fills
+    // or ends. Timed once warm, as membership_reads.db.mjs times its reads, and held under 4 s, half of
+    // PostgREST's 8 s statement limit.
+    await addToRoster(db, e.owner, e.id, { first: 'Lee', last: 'Park' }, e.rows);
+    const lee = await newMember(db, e, 'Lee', 'Park');
+    const firstPage = async () => {
+      const start = performance.now();
+      const page = await read(lee, e.id, { after: 0, max: 500, since: reads[1][2] });
+      return { page, ms: performance.now() - start };
+    };
+    const warm = await firstPage();
+    const { page, ms } = await firstPage();
+    t.diagnostic(`the first page within the crew window for a crew account with no records of its own: ${ms.toFixed(0)} ms (${warm.ms.toFixed(0)} ms the first time), ${page.length} rows`);
+    assert.deepEqual(page.map(keyOf), warm.page.map(keyOf));
+    assert.ok(page.length > 0 && page.length <= 500, `${page.length} rows`);
+    assert.ok(!page.some((row) => ['shift', 'denied', 'leave'].includes(row.kind)), 'no time or leave: none is its own');
+    assert.ok(ms < 4000, `the first page took ${ms.toFixed(0)} ms, over 4000 ms`);
   });
 });

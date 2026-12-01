@@ -58,8 +58,13 @@ export async function migrationFiles() {
  * extensions to load, and `before` is SQL run as that owner before the
  * migrations (to put an extension in public, say), so a statement that would
  * need a superuser on Supabase fails here too.
+ *
+ * `through` names a migration, by its file name or its 14-digit stamp, to stop
+ * after: the database is then as a project is that has that migration and
+ * every one before it, and none after (startDatabase({ through:
+ * '20261130000300' })).
  */
-export async function startDatabase({ owner = null, extensions = {}, before = '' } = {}) {
+export async function startDatabase({ owner = null, extensions = {}, before = '', through = null } = {}) {
   const pg = new PGlite({ extensions });
   await pg.exec(SUPABASE_STUB);
   if (owner) {
@@ -75,7 +80,13 @@ export async function startDatabase({ owner = null, extensions = {}, before = ''
   }
   const asOwner = owner ? `set role ${owner};\n` : '';
   if (before) await pg.exec(`${asOwner}${before}\nreset role;`);
-  for (const name of await migrationFiles()) {
+  let files = await migrationFiles();
+  if (through !== null) {
+    const last = files.findIndex((name) => name === through || name.slice(0, 14) === through);
+    assert.ok(last >= 0, `${through} names a migration`);
+    files = files.slice(0, last + 1);
+  }
+  for (const name of files) {
     const sql = await readFile(new URL(name, MIGRATIONS), 'utf8');
     try {
       // One string of statements runs as one transaction, as each migration does on Supabase.

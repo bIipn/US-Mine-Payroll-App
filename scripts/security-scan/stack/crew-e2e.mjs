@@ -477,7 +477,9 @@ export async function crewE2e(secrets, files) {
   flow = '5';
   show('\n-- 5. Lee confirms his passcode and deletes his account, from the app');
   const at = Date.now() - 3600000;
-  const shift = { id: 'shift-e2e-lee', employeeId: 'emp-1', clockIn: at, clockOut: at + 1800000, edits: [] };
+  // In the shape the app writes a shift, which push_records asks of every record from 20261130000300 on
+  // (record_problem; problemWith in src/domain/recordShape.ts, read strictly), as seed.mjs writes one.
+  const shift = { id: 'shift-e2e-lee', employeeId: 'emp-1', clockIn: { at }, clockOut: { at: at + 1800000 }, lunches: [], breaks: [] };
   const pushed = await rpc('push_records', lee.now?.access_token, { company_id: A.id, changes: [{ key: 'shift:shift-e2e-lee', kind: 'shift', id: 'shift-e2e-lee', rev: createHash('sha1').update(JSON.stringify(shift)).digest('hex').slice(0, 20), record: shift }] });
   check('first, Lee\'s phone sends a shift (push_records), to see it stay', pushed.status === 200 && pushed.json?.accepted?.length === 1, `${pushed.status} ${keysOf(shapeOf(pushed.json))}`);
   const confirmed = await crew({ action: 'confirm', passcode: lee.newPasscode }, { token: lee.now?.access_token, auth: ['user:crew', 'token:crew'] });
