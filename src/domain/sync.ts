@@ -1,4 +1,5 @@
 import { sha256 } from '../util/hash';
+import { sendable } from './accountDeletion';
 import { checkCompany, SAMPLE_COMPANY } from './company';
 import type { PersonName } from './roster';
 import { SAMPLE_SITE } from './site';
@@ -708,7 +709,9 @@ export function syncWords(status: SyncStatus, time: (ms: number) => string): { t
   // What waits for records from the company that could not be read on this phone goes only once those can be read, so
   // this line gives no time. The line under it, about the company's records (receiveWords), says which and what to do.
   if (unread && unread + stuck >= waiting) return say(count!, 'They stay saved on this phone until the server has them.', false, true);
-  if (!online) return say('No signal', `${records(waiting)} saved on this phone. They send when you are back in range.`);
+  // With no signal, only what a round would still send is counted (sendable), as the strip across the top counts it,
+  // so the two never name different numbers. That is at least one here: every case where none would send is said above.
+  if (!online) return say('No signal', `${records(sendable(status))} saved on this phone. They send when you are back in range.`);
   if (sending) return say(`Sending ${records(waiting)}`, 'They stay saved on this phone until the server has them.');
   if (failed) {
     return say(count!, trouble === 'server' && problem ? `${problem} The phone tries again by itself.` : 'The server could not be reached. The phone tries again by itself.');

@@ -300,6 +300,17 @@ describe('what a person is told about their records', () => {
     expect(syncWords({ ...base, online: false, waiting: 3, stuck: 1, unread: 1 }, at).title).toBe('No signal');
     expect(syncWords({ ...base, sending: true, waiting: 3, stuck: 1 }, at).title).toBe('Sending 3 records');
   });
+
+  it('with no signal, counts only what will send once back in range, as the strip across the top does', () => {
+    // Beside a record the server will not take as it is, or one that waits for records from the company that could
+    // not be read, the no-signal line names only the rest: what a round would still send (sendable).
+    const backInRange = (n: string) => ({ title: 'No signal', sub: `${n} saved on this phone. They send when you are back in range.`, done: false, warn: false });
+    expect(syncWords({ ...base, online: false, waiting: 3, stuck: 1 }, at)).toEqual(backInRange('2 records'));
+    expect(syncWords({ ...base, online: false, waiting: 3, unread: 1 }, at)).toEqual(backInRange('2 records'));
+    expect(syncWords({ ...base, online: false, waiting: 3, stuck: 1, unread: 1 }, at)).toEqual(backInRange('1 record'));
+    // With nothing beside what will send: as before.
+    expect(syncWords({ ...base, online: false, waiting: 3 }, at)).toEqual(backInRange('3 records'));
+  });
 });
 
 describe('what the review of sending found', () => {

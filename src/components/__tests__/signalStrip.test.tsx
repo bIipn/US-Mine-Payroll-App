@@ -13,6 +13,7 @@ const { Text } = require('react-native') as typeof import('react-native');
 const { createRoot } = require('test-renderer') as { createRoot: () => Root };
 const { noSignalWords, SignalFrame } = require('../SignalStrip') as typeof import('../SignalStrip');
 const { useSyncStatus } = require('../../services/sync') as typeof import('../../services/sync');
+const { syncWords } = require('../../domain/sync') as typeof import('../../domain/sync');
 const act = (React as unknown as { act: (fn: () => Promise<void> | void) => Promise<void> }).act;
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -81,5 +82,23 @@ describe('the strip', () => {
     const said = await stripWith({ waiting: 2, stuck: 0, unread: 2 });
     expect(said).toContain(NOTHING_LOST);
     expect(said).not.toContain('2 records');
+  });
+
+  /** How many records a line says are saved on this phone, or null when it gives no count. */
+  function savedCount(line: string): number | null {
+    const said = /(\d+) records? (?:is |are )?saved on this phone/.exec(line);
+    return said ? Number(said[1]) : null;
+  }
+
+  it.each([
+    ['one of them the server will not take as it is', { waiting: 3, stuck: 1, unread: 0 }],
+    ['one of them waiting for records from the company that could not be read', { waiting: 3, stuck: 0, unread: 1 }],
+  ])('names the same count as the records row: three waiting, %s, is two in both', async (_what, counts) => {
+    const strip = await stripWith(counts);
+    // The records row on More, under the strip, and on Company account says syncWords of the same status.
+    const row = syncWords(useSyncStatus.getState(), () => '2:14 PM');
+    expect(row.title).toBe('No signal');
+    expect(savedCount(strip)).toBe(2);
+    expect(savedCount(row.sub)).toBe(savedCount(strip));
   });
 });
