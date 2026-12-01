@@ -2,6 +2,7 @@ import { Clock, MapPin, PenLine } from '../../components/icons';
 import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { RecordGone } from '../../components/RecordGone';
 import { TimeCard } from '../../components/TimeCard';
 import { Button, Divider, Field, Notice, Page, Panel, Sheet, Tag, Txt } from '../../components/ui';
 import { flagTone } from '../../components/WeekSheet';
@@ -10,7 +11,7 @@ import { backFromLunchAt, FLAG_LABEL, flagHelp, MEAL_NOTE_LABEL, shiftFlags, shi
 import type { NoLocation, Punch, ShiftEdit } from '../../domain/types';
 import type { ScreenProps } from '../../navigation/types';
 import { haptic } from '../../services/haptics';
-import { employeeName, useMe, useRules, useStore, useSupervisorHere } from '../../store/useStore';
+import { employeeName, shiftCorrectionProblem, useMe, useRules, useStore, useSupervisorHere } from '../../store/useStore';
 import { color, space } from '../../theme/theme';
 import { fmtDate, fmtDateTime, fmtDistance, fmtDur, fmtHM, fmtHrs, fmtTime, MIN, startOfDay } from '../../util/format';
 import { useNow } from '../../util/hooks';
@@ -44,19 +45,24 @@ export function ShiftDetailScreen({ navigation, route }: ScreenProps<'ShiftDetai
   const me = useMe();
   const shift = useStore((s) => s.shifts.find((x) => x.id === route.params.shiftId));
   const employees = useStore((s) => s.employees);
+  const canEdit = useSupervisorHere();
+  // Why the store would turn a correction back now, in its own words: someone else's shift, while they are still
+  // on it. One rule for the screen and the store (shiftCorrectionProblem), so the form never opens on a shift the
+  // store takes no correction of yet.
+  const stillOn = useStore((s) => (s.session ? shiftCorrectionProblem(s, route.params.shiftId, s.session.employeeId, now) : null));
   const { editShiftTimes, showToast } = useStore.getState();
 
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ clockIn: '', clockOut: '', lunchStart: '', lunchEnd: '', reason: '' });
   const [error, setError] = useState<string | null>(null);
 
-  if (!shift) return null;
+  // A shift this phone no longer holds says where it is. With nobody signed in the screen draws nothing.
+  if (!shift) return me ? <RecordGone title="Shift" onBack={navigation.goBack} /> : null;
 
   const totals = shiftTotals(shift, now);
   const flags = shiftFlags(shift, now, rules);
   const missing = flags.includes('missing_out');
   const day = startOfDay(shift.clockIn.at);
-  const canEdit = useSupervisorHere();
   const lunch = shift.lunches[0];
 
   const openEdit = () => {
@@ -127,7 +133,13 @@ export function ShiftDetailScreen({ navigation, route }: ScreenProps<'ShiftDetai
       title={fmtDate(shift.clockIn.at)}
       sub={employeeName(employees, shift.employeeId)}
       onBack={navigation.goBack}
-      footer={canEdit ? <Button testID="edit-times" label={missing ? 'Set the clock-out time' : 'Correct the times'} icon={PenLine} kind={missing ? 'yellow' : 'outline'} onPress={openEdit} /> : undefined}
+      footer={
+        !canEdit ? undefined : stillOn ? (
+          <Notice tone="info" title={stillOn} />
+        ) : (
+          <Button testID="edit-times" label={missing ? 'Set the clock-out time' : 'Correct the times'} icon={PenLine} kind={missing ? 'yellow' : 'outline'} onPress={openEdit} />
+        )
+      }
     >
       {missing ? (
         <Notice

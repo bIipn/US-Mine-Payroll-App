@@ -365,7 +365,15 @@ describe('a checklist left with no maintenance request', () => {
     expect(ref.getCurrentRoute()).toMatchObject({ name: 'MrfForm', params: { equipmentId: L5.id, inspectionId: `insp-${result}` } });
   });
 
-  it('offers nothing on a pass, once a request is in, to anyone else, or for a unit no longer in the fleet', async () => {
+  it('offers a supervisor the request for someone else’s checklist, linked to the checklist', async () => {
+    leesPhone(checklist('bad_order'), { signedIn: 'emp-kim' });
+    const { ref } = await opened('InspectionDetail', 'insp-bad_order');
+    expect(byId('detail-send-mrf')).not.toHaveLength(0);
+    await tap('detail-send-mrf');
+    expect(ref.getCurrentRoute()).toMatchObject({ name: 'MrfForm', params: { equipmentId: L5.id, inspectionId: 'insp-bad_order' } });
+  });
+
+  it('offers nothing on a pass, once a request is in, to anyone else of the crew, or for a unit no longer in the fleet', async () => {
     leesPhone(checklist('pass'));
     await opened('InspectionDetail', 'insp-pass');
     expect(byId('inspection-detail')).not.toHaveLength(0);
@@ -381,8 +389,12 @@ describe('a checklist left with no maintenance request', () => {
     await act(async () => root!.unmount());
     root = null;
 
-    // A supervisor looking at Lee's checklist: the request is Lee's to send.
-    leesPhone(checklist('bad_order'), { signedIn: 'emp-kim' });
+    // Ana, of the crew, looking at Lee's checklist: the request is Lee's to send, or a supervisor's.
+    leesPhone(checklist('bad_order'));
+    useStore.setState({
+      employees: [...useStore.getState().employees, { id: 'emp-ana', firstName: 'Ana', lastName: 'Diaz', role: 'employee', active: true }],
+      session: { accountId: 'acct-emp-ana', employeeId: 'emp-ana' },
+    });
     await opened('InspectionDetail', 'insp-bad_order');
     expect(byId('inspection-detail')).not.toHaveLength(0);
     expect(byId('detail-send-mrf')).toHaveLength(0);

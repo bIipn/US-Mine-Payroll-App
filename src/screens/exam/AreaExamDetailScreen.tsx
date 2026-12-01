@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ExamSheet } from '../../components/ExamSheet';
+import { RecordGone } from '../../components/RecordGone';
 import { ScreenStatusBar } from '../../components/ScreenStatusBar';
 import { StandardRefs, StepCard } from '../../components/Standards';
 import { Button, Field, IconButton, Sheet, Tag, Txt } from '../../components/ui';
@@ -32,7 +33,9 @@ export function AreaExamDetailScreen({ navigation, route }: ScreenProps<'AreaExa
   const [fixing, setFixing] = useState<Finding | null>(null);
   const [note, setNote] = useState('');
 
-  if (!exam || !me) return null;
+  if (!me) return null;
+  // An exam this phone no longer holds says where it is.
+  if (!exam) return <RecordGone title="Pre shift exam" onBack={navigation.goBack} />;
 
   const fresh = !!route.params.fresh;
   const found = examFindings(exam);

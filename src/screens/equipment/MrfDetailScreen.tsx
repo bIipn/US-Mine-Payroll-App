@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { PaperLine, PaperRow, PaperSheet } from '../../components/Paper';
+import { RecordGone } from '../../components/RecordGone';
 import { StandardRefs } from '../../components/Standards';
 import { Avatar, Button, Divider, Field, Notice, Page, Panel, Row, Segmented, Sheet, Tag, Txt, UnitPlate } from '../../components/ui';
 import { examFindings, openFindings } from '../../domain/areaExam';
@@ -53,11 +54,13 @@ export function MrfDetailScreen({ navigation, route }: ScreenProps<'MrfDetail'>)
   const [hours, setHours] = useState('');
   const [doneBy, setDoneBy] = useState<'assignee' | 'me'>('assignee');
   const [error, setError] = useState<string | null>(null);
+  const supervisor = useSupervisorHere();
 
-  if (!mrf || !me) return null;
+  if (!me) return null;
+  // A request this phone no longer holds says where it is.
+  if (!mrf) return <RecordGone title="Maintenance request" onBack={navigation.goBack} />;
   const status = MRF_STATUS[mrf.status];
   const priority = MRF_PRIORITY[mrf.priority];
-  const supervisor = useSupervisorHere();
   const canWork = supervisor || mrf.assignedTo === me.id;
   const done = mrf.status === 'completed';
   const name = (id?: string) => (id ? employeeName(employees, id) : '');

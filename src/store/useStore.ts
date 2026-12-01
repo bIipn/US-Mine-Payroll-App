@@ -512,6 +512,21 @@ export function requestTargetProblem(
   return undefined;
 }
 
+/**
+ * Why a correction of this shift's times is not taken yet, in the words editShiftTimes turns one back with;
+ * null when nothing about the shift holds one up. An open shift has one writer: the person on it (`me`, for
+ * their own), whose own punches go onto it. Someone else's is corrected once it is closed, or 16 hours old
+ * with no clock-out (staleShiftOf), and not before. A person this phone's roster does not hold is not named.
+ * editShiftTimes asks this itself, and Shift detail offers the correction only while this finds nothing, so
+ * the screen never opens a form the store would turn back.
+ */
+export function shiftCorrectionProblem(state: Pick<Store, 'employees' | 'shifts'>, shiftId: string, me: string, now: number): string | null {
+  const shift = state.shifts.find((s) => s.id === shiftId);
+  if (!shift || shift.employeeId === me || shift.clockOut || staleShiftOf([shift], shift.employeeId, now)) return null;
+  const person = state.employees.some((e) => e.id === shift.employeeId) ? employeeName(state.employees, shift.employeeId) : 'This person';
+  return `${person} is still on this shift. Correct it once they have clocked out.`;
+}
+
 function statusFromMrfs(equipmentId: string, mrfs: Mrf[]): EquipmentStatus {
   const open = mrfs.filter((m) => m.equipmentId === equipmentId && m.status !== 'completed');
   if (open.some((m) => m.taggedOut)) return 'out_of_service';
@@ -1114,11 +1129,11 @@ export const useStore = create<Store>()(
           const shift = shifts.find((s) => s.id === shiftId);
           if (!shift) return { ok: false, error: 'That shift no longer exists.' };
           // An open shift has one writer: the person on it, whose own punches go onto it. Someone else's is
-          // corrected once it is closed, or 16 hours old with no clock-out (staleShiftOf), and not before.
+          // corrected once it is closed, or 16 hours old with no clock-out, and not before: the one rule
+          // Shift detail offers the correction by (shiftCorrectionProblem).
           const at = Date.now();
-          if (shift.employeeId !== session.employeeId && !shift.clockOut && !staleShiftOf([shift], shift.employeeId, at)) {
-            return { ok: false, error: `${employeeName(employees, shift.employeeId)} is still on this shift. Correct it once they have clocked out.` };
-          }
+          const stillOn = shiftCorrectionProblem({ employees, shifts }, shiftId, session.employeeId, at);
+          if (stillOn) return { ok: false, error: stillOn };
 
           const firstLunch = shift.lunches[0];
           const next = {
