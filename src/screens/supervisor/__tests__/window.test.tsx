@@ -10,8 +10,9 @@
 // Excel file, whether or not the company keeps time. The window speaks only on a phone joined to its company
 // now: one that never joined, and one that left its company, say neither sentence and make their files as
 // ever, and a joined one that has read nothing of its company's yet is still getting the crew's records. Once
-// the crew's records last came more than 15 minutes ago, the four screens say when beside their files, and
-// still make them. While MineMuster has stopped for the company, they say so first, the time screens in place
+// it has them and they last came more than 15 minutes ago, the four screens say when beside their files, and
+// still make them; while it is still getting them, nothing is said of when, however old its last catch-up.
+// While MineMuster has stopped for the company, they say so first, the time screens in place
 // of "Getting the crew's records…", and the safety log makes both of its files from what the phone holds. The
 // exports are stand-ins that count what was asked of them. Everyone and everything here is made up.
 import type { Platform as PlatformType } from 'react-native';
@@ -1035,6 +1036,21 @@ it('says when the crew’s records last came once that was more than 15 minutes 
   samsPhone({ keptFrom: null, wholeAt: null, caughtUpAt: null });
   expect(said(NOW)).toBeNull();
   expect(windowWords(useStore.getState(), NOV_1, false)).toBe(GETTING);
+  // So they do while the phone is still getting them, by the window's own test, however old its last catch-up. A catch-up
+  // is the last empty page of any read: yesterday's, before the first read of every kind ended, was of the roster, fleet
+  // and sheets alone (a phone updated to this build keeps it), and none of the crew's records had come.
+  samsPhone({ keptFrom: null, wholeAt: null, caughtUpAt: YESTERDAY_2_14 });
+  expect(said(NOW)).toBeNull();
+  expect(said(NOW, true)).toBeNull();
+  expect(windowWords(useStore.getState(), NOV_1, false)).toBe(GETTING);
+  // The read of every kind starts again from the beginning, and where the records start is kept: getting them again.
+  samsPhone({ keptFrom: SEP_29, wholeAt: null, caughtUpAt: YESTERDAY_2_14 });
+  expect(said(NOW)).toBeNull();
+  expect(windowWords(useStore.getState(), NOV_1, false)).toBe(GETTING);
+  // Read whole, but no trim has said where the records start yet.
+  samsPhone({ keptFrom: null, wholeAt: NOW - HOUR, caughtUpAt: YESTERDAY_2_14 });
+  expect(said(NOW)).toBeNull();
+  expect(windowWords(useStore.getState(), NOV_1, false)).toBe(GETTING);
   // A phone that left its company, one joined to a company it has read nothing of, and one never joined say nothing.
   samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR, caughtUpAt: AT_2_14 });
   leavesItsCompany();
@@ -1129,6 +1145,39 @@ it('says nothing more before anything of the crew’s has come: "Getting the cre
   expect(shown(r)).not.toContain('The crew’s records last came');
 });
 
+it('says nothing more while the crew’s records are still coming, though the last catch-up was an hour ago: "Getting the crew’s records…" stands alone', async () => {
+  // A phone updated to this build, or one whose first read of every kind has not ended: its last catch-up, an hour ago, was
+  // of the roster, fleet and sheets alone, and none of the crew's time, checklists or exams has come.
+  const { besideTimeFiles, besideSafetyFiles } = require('../../../domain/window') as typeof import('../../../domain/window');
+  samsPhone({ keptFrom: null, wholeAt: null, caughtUpAt: NOW - HOUR });
+  expect(besideTimeFiles(useStore.getState(), NOV_1, NOW, false, false)).toEqual({ said: [GETTING], held: true });
+  expect(besideSafetyFiles(useStore.getState(), NOV_1, NOW, false, false)).toEqual({ said: [SAFETY_GETTING], held: true });
+  /** These words, once, and nothing else beside the files: not when the crew's records last came, and not the window's. */
+  const saysOnly = (r: Root, words: string) => {
+    expect(timesShown(r, words)).toBe(1);
+    expect(shown(r)).not.toContain('The crew’s records last came');
+    expect(shown(r)).not.toContain('holds the crew’s');
+    expect(shown(r)).not.toContain('MineMuster has stopped');
+  };
+  let r = await open(PayrollScreen);
+  saysOnly(r, GETTING);
+  await close();
+  r = await open(PayrollEmployeeScreen, { employeeId: 'emp-bo', start: NOV_1, view: 'period' });
+  saysOnly(r, GETTING);
+  await close();
+  r = await open(TimeLogsScreen);
+  saysOnly(r, GETTING);
+  await close();
+  r = await open(SafetyLogScreen);
+  saysOnly(r, SAFETY_GETTING);
+  offersNeitherFile(r);
+  // The read of every kind ends, and the trim says where the records start: now they have come, and when is said.
+  await windowBecomes({ keptFrom: SEP_29, wholeAt: NOW - HOUR, caughtUpAt: NOW - HOUR });
+  expect(shown(r)).not.toContain(SAFETY_GETTING);
+  expect(timesShown(r, 'The crew’s records last came at 1:30 PM. Records made on other phones since then are not on this phone yet.')).toBe(1);
+  expect(byId(r, 'export-safety')).not.toHaveLength(0);
+});
+
 it('while MineMuster has stopped for the company: what each says beside its files, in order, and which files it makes', () => {
   const { besideTimeFiles, besideSafetyFiles } = require('../../../domain/window') as typeof import('../../../domain/window');
   const time = (start: number, stopped: boolean, web = false) => besideTimeFiles(useStore.getState(), start, NOW, web, stopped);
@@ -1149,6 +1198,12 @@ it('while MineMuster has stopped for the company: what each says beside its file
 
   // Not read whole before it stopped: the stop is said in place of "Getting the crew's records…", since no more come.
   samsPhone({ keptFrom: null, wholeAt: null });
+  expect(time(NOV_1, false)).toEqual({ said: [GETTING], held: true });
+  expect(time(NOV_1, true)).toEqual({ said: [STOPPED], held: true });
+  expect(safety(NOV_1, false)).toEqual({ said: [SAFETY_GETTING], held: true });
+  expect(safety(NOV_1, true)).toEqual({ said: [SAFETY_STOPPED], held: false });
+  // Last caught up yesterday, on the roster, fleet and sheets alone: none of the crew's records had come, so when is not said.
+  samsPhone({ keptFrom: null, wholeAt: null, caughtUpAt: YESTERDAY_2_14 });
   expect(time(NOV_1, false)).toEqual({ said: [GETTING], held: true });
   expect(time(NOV_1, true)).toEqual({ said: [STOPPED], held: true });
   expect(safety(NOV_1, false)).toEqual({ said: [SAFETY_GETTING], held: true });
@@ -1179,10 +1234,12 @@ it('the safety log makes both files from what the phone holds while MineMuster h
   saysInOrder(r, SAFETY_STOPPED, LAST_CAME_YESTERDAY, SAFETY_FROM_SEP_29);
   await tap(r, 'export-inspector-pdf');
   await tap(r, 'export-safety');
-  // Not read whole before it stopped: no "Getting the crew's records…", since no more come, and both files.
+  // Not read whole before it stopped: no "Getting the crew's records…", since no more come, and both files. Nor when the
+  // crew's records last came: yesterday's catch-up was of the roster, fleet and sheets alone, and none of theirs had come.
   await windowBecomes({ keptFrom: null, wholeAt: null });
   expect(shown(r)).not.toContain(SAFETY_GETTING);
-  saysInOrder(r, SAFETY_STOPPED, LAST_CAME_YESTERDAY);
+  expect(shown(r)).not.toContain('The crew’s records last came');
+  saysInOrder(r, SAFETY_STOPPED);
   const pdf = pressOf(byId(r, 'export-inspector-pdf')[0]);
   const excel = pressOf(byId(r, 'export-safety')[0]);
   await act(async () => pdf());
@@ -1196,7 +1253,8 @@ it('the safety log makes both files from what the phone holds while MineMuster h
   await act(async () => excel());
   expect(filesMade()).toBe(6);
   expect(shown(r)).not.toContain(SAFETY_STOPPED);
-  expect(shown(r)).toContain(SAFETY_GETTING);
+  expect(timesShown(r, SAFETY_GETTING)).toBe(1);
+  expect(shown(r)).not.toContain('The crew’s records last came');
   offersNeitherFile(r);
 });
 

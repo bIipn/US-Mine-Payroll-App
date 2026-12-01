@@ -119,12 +119,16 @@ export const STALE_AFTER_MS = 15 * 60_000;
  * When the crew's records last came to a phone joined to its company, said beside the files of the time screens and
  * the safety log once that was more than 15 minutes before `now` (STALE_AFTER_MS), or null. It is a warning, not a
  * hold: the files are still made, of what the phone has, and records made on other phones since then are not in
- * them. When it was not today, the day is said too. While nothing has come yet (`caughtUpAt` null) it says nothing,
- * and the window's own words, that the phone is getting the crew's records, stand. In a browser the words speak of
- * the browser, never the phone.
+ * them. When it was not today, the day is said too. While the phone is still getting the crew's records, by the
+ * window's own test (no `wholeAt` or no `keptFrom`), it says nothing, and the window's words, that it is getting them,
+ * stand alone. The last catch-up (`caughtUpAt`) is the last empty page of any read, the four kinds' too: until a read
+ * of every kind has ended, it may be of the roster, fleet and sheets alone, with none of the crew's time, checklists or
+ * exams. In a browser the words speak of the browser, never the phone.
  */
 export function lastCameWords(state: WindowState, now: number, web: boolean): string | null {
-  const caughtUpAt = joinedNow(state)?.caughtUpAt ?? null;
+  const receiving = joinedNow(state);
+  if (!receiving || receiving.wholeAt == null || receiving.keptFrom == null) return null;
+  const { caughtUpAt } = receiving;
   if (caughtUpAt == null || now - caughtUpAt <= STALE_AFTER_MS) return null;
   const when = startOfDay(caughtUpAt) === startOfDay(now) ? `at ${fmtTime(caughtUpAt)}` : `on ${fmtDate(caughtUpAt)} at ${fmtTime(caughtUpAt)}`;
   return `The crew’s records last came ${when}. Records made on other phones since then are not ${web ? 'in this browser' : 'on this phone'} yet.`;
