@@ -4,6 +4,7 @@
 // phone by signing out of it, once nothing on it would be lost. Preview builds keep their local accounts
 // as they are (store.test.ts). A made-up company and made-up people.
 import { keepsTime } from '../../domain/company';
+import { unitsCheckedOut } from '../../domain/fleet';
 import { mergePage } from '../../domain/merge';
 import { changesToSend, revOf, type ReceivedRow, type Standing, type SyncStatus } from '../../domain/sync';
 import { startedLunch } from '../../domain/time';
@@ -555,6 +556,31 @@ describe('forgetting the phone', () => {
       expect(g().equipment).toEqual([]);
       expect(g().forgetPhone()).toEqual(words);
       expect(g().opLogs).toHaveLength(1);
+    });
+
+    it('is refused on a new phone while the person has out a unit the company took out of the fleet before this phone had it', () => {
+      // Lee signs in on a new phone, which never had T-99: the company took it out of the fleet while Lee had it checked
+      // out. Its read brings the unit's deletion row, then Lee's use of it.
+      const phone = joinedPhone();
+      phone.round(LEE, [settings(), person('emp-lee', 'Lee', 'Park')]);
+      expect(phone.g().session?.employeeId).toBe('emp-lee');
+      phone.round(LEE, [removed('equipment', T99.id), row('opLog', 'op-today', leesUse())]);
+      const { g } = phone;
+      expect(g().equipment).toEqual([]);
+      // End use is offered for it, as for any unit taken out of the fleet while it was checked out here.
+      const out = () => unitsCheckedOut('emp-lee', g().opLogs, g().equipment, g().receiving?.gone);
+      expect(out().map(({ log, unit, takenOut }) => [log.id, unit.id, unit.unit, unit.meter, takenOut])).toEqual([['op-today', T99.id, 'a unit no longer in the fleet', 100, true]]);
+      // Signing out waits until it is ended.
+      allSent(phone.useStore);
+      expect(g().forgetPhone()).toEqual(refused('End use first', 'You still have a unit no longer in the fleet checked out. Check it back in with End use, then sign out.'));
+      expect(g().opLogs).toHaveLength(1);
+      expect(g().endUse('op-today', { endMeter: 104, parkedSafely: true })).toEqual({ ok: true });
+      expect(out()).toEqual([]);
+      expect(g().receiving?.gone).toEqual({});
+      // Ended, the use goes to the company before the phone is signed out.
+      expect(g().forgetPhone()).toEqual(NOT_SENT(1));
+      allSent(phone.useStore);
+      expect(g().forgetPhone()).toEqual({ ok: true });
     });
 
     it('is allowed once they have clocked out, with nothing checked out and nothing waiting', () => {

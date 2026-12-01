@@ -960,9 +960,60 @@ function whatStays(m: Measured, phone: Phone) {
     openBytes: bytesOfKeys(open, before),
     openWithLinks: reached(open, links.keeps),
     ownBytes: bytesOfKeys(own, before),
+    /** The person's own and the open records, each counted once. */
+    ownAndOpenBytes: bytesOfKeys(new Set([...open, ...own]), before),
     beforeBytes: bytesOfKeys(before.keys(), before),
     afterBytes: bytesOfKeys(after.keys(), after),
   };
+}
+
+/** A budget that a supervisor's 70 days of this year do not fit in: 1 MiB. */
+const ONE_MIB = 1_048_576;
+
+/** The phone trimmed again (trimKept), noting its records start at `keptFrom` as an earlier trim of the read left it. */
+function trimAgain(state: MergeState, keptFrom: number | null, phone: Phone, budgetBytes: number): KeepPatch {
+  const r = state.receiving;
+  return trimReceived({ ...state, sent: r.sent, held: r.held, unconfirmed: r.unconfirmed, keptFrom }, { now: NOW, me: phone.person.id, role: phone.role, budgetBytes });
+}
+
+/** What a second trim left, from the phone the first trim left (`s.after`). */
+function stays(patch: KeepPatch, s: ReturnType<typeof whatStays>) {
+  const after = heldIn(patch);
+  return {
+    after,
+    /** What the budget counts of it (budgetCounts). */
+    counted: budgetCounts(after, s.always),
+    /** Every record the phone held before this trim from that time on. */
+    fromKeptFrom: (from: number) => [...s.after.values()].filter((item) => happened(item) >= from).map((item) => item.key),
+  };
+}
+
+/**
+ * What the budget counts of the records that stay (spec section 3), as JSON: other people's closed records, newest
+ * first, each once. One kept with a record counted before it, or with an open or own record (`always`), is not
+ * counted: linked records are outside the budget.
+ */
+function budgetCounts(after: ReadonlyMap<string, Held>, always: ReadonlySet<string>): number {
+  const keeps = linksAmong(after).keeps;
+  const counted = new Set(always);
+  let bytes = 0;
+  for (const item of [...after.values()].sort((a, b) => happened(b) - happened(a))) {
+    if (counted.has(item.key)) continue;
+    bytes += JSON.stringify(item.record).length;
+    for (const key of reached([item.key], keeps)) counted.add(key);
+  }
+  return bytes;
+}
+
+/** For each kind, whether the phone held an open item of it from before its window, and kept every such one. */
+function openFromBefore(s: ReturnType<typeof whatStays>, phone: Phone, kinds: readonly TimedKind[]) {
+  const old = s.open.filter((key) => happened(s.before.get(key)!) < WINDOW[phone.role]);
+  return Object.fromEntries(
+    kinds.map((kind) => {
+      const ofKind = old.filter((key) => key.startsWith(`${kind}:`));
+      return [kind, ofKind.length > 0 && ofKind.every((key) => s.after.has(key))];
+    }),
+  );
 }
 
 /** The keys in `want` that are not in `got`, the first few, and how many. */
@@ -1061,6 +1112,32 @@ describe('a made-up company’s year, read by a supervisor’s phone and a crew 
     expect(m.patch.keptFrom).toBe(WINDOW.supervisor);
     expect(m.patch.trimmed).toBeGreaterThan(0);
     expect({ gone: missing(s.windowKeeps, s.after), kept: missing(s.after.keys(), s.windowKeeps) }).toEqual({ gone: none, kept: none });
+    // Open items of each kind from before the window, kept whatever their age.
+    expect(openFromBefore(s, phone, ['inspection', 'exam', 'mrf', 'shift'])).toEqual({ inspection: true, exam: true, mrf: true, shift: true });
+
+    // Trimmed again with 1 MiB, which the window's records do not fit: the oldest go first, so the budget cuts, not
+    // the window. What the budget counts is within it (the records kept with them are not counted), and the phone
+    // holds every record from where its records now start.
+    const second = trimAgain(m.saved, m.patch.keptFrom, phone, ONE_MIB);
+    const cut = stays(second, s);
+    expect(cut.counted).toBeLessThanOrEqual(ONE_MIB);
+    expect(cut.counted).toBeGreaterThan(ONE_MIB / 2);
+    expect(second.keptFrom).toBeGreaterThan(WINDOW.supervisor);
+    expect(missing(cut.fromKeptFrom(second.keptFrom), cut.after)).toEqual(none);
+    expect(missing(s.mustStay, cut.after)).toEqual(none);
+    expect(second.trimmed).toBeGreaterThan(0);
+    // And once more with the same budget: what is left fits, and where the records start does not move back, as what
+    // went does not come again in this read (keptFrom).
+    const { shifts, denied, leave, inspections, opLogs, exams, mrfs, synced } = second;
+    const afterSecond: MergeState = { ...m.saved, shifts, denied, leave, inspections, opLogs, exams, mrfs, synced, receiving: { ...m.saved.receiving, sent: second.sent, keptFrom: second.keptFrom } };
+    const third = trimAgain(afterSecond, second.keptFrom, phone, ONE_MIB);
+    expect(third.trimmed).toBe(0);
+    expect(third.keptFrom).toBe(second.keptFrom);
+
+    // A measurement of this year, not a rule: the saved store, less the person's own and the open records, is under the
+    // budget. The budget bounds other people's closed records only: synced, receiving, the four kinds and the records
+    // kept with an open or own one are outside it, so another year could pass it.
+    expect(m.savedBytes - s.ownAndOpenBytes).toBeLessThanOrEqual(KEEP_BYTES.phone);
   }, LIMIT_MS);
 
   it('a crew phone reads what a crew account may, holds nobody else’s hours, and keeps the window, its own and every open record, under the budget', async () => {
@@ -1085,7 +1162,9 @@ describe('a made-up company’s year, read by a supervisor’s phone and a crew 
       exam: all('exam'),
       mrf: all('mrf'),
     });
-    // Nobody else's hours, before the trim or after it, and no payroll IDs.
+    // Nobody else's hours, before the trim or after it, and no payroll IDs. These hold the test's own model of the read
+    // (`reads`, `sentTo`), not the server's: read_company_records' SQL is held to the same rule by
+    // supabase/tests/read_company_records.db.mjs.
     const othersHours = (lists: Lists) => [...lists.shifts, ...lists.denied, ...lists.leave].filter((r) => r.employeeId !== me).map((r) => r.id);
     expect(othersHours(m.read)).toEqual([]);
     expect(othersHours(m.patch)).toEqual([]);
@@ -1098,5 +1177,10 @@ describe('a made-up company’s year, read by a supervisor’s phone and a crew 
     expect(m.patch.keptFrom).toBe(WINDOW.employee);
     expect(m.patch.trimmed).toBeGreaterThan(0);
     expect({ gone: missing(s.windowKeeps, s.after), kept: missing(s.after.keys(), s.windowKeeps) }).toEqual({ gone: none, kept: none });
+    // Open items of each kind from before the window, kept whatever their age.
+    expect(openFromBefore(s, phone, ['inspection', 'exam', 'mrf'])).toEqual({ inspection: true, exam: true, mrf: true });
+    // A measurement of this year, as on the supervisor's phone: the saved store, less the person's own and the open
+    // records, is under the budget, which bounds other people's closed records only.
+    expect(m.savedBytes - s.ownAndOpenBytes).toBeLessThanOrEqual(KEEP_BYTES.phone);
   }, LIMIT_MS);
 });

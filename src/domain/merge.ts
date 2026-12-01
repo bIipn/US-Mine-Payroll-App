@@ -90,7 +90,7 @@ export { KEEP_BYTES, keepFrom, trimReceived } from './keep';
 /**
  * Whose phone it is and how it names people and units (onTop's), and the time of the merge. A unit the company
  * takes out of the fleet stays in `gone` while one of the phone's own people (`whose`) has it checked out here, so
- * the use can be ended.
+ * the use can be ended: the phone's copy, or a stand-in made from the use when the phone never had it.
  */
 export interface MergeContext extends OnTopContext {
   now: number;
@@ -596,6 +596,16 @@ const UNIT_REMOVAL_OVERTAKEN = (unit: string, web: boolean) =>
 const REMOVAL_NOT_A_SUPERVISOR = (unit: string, web: boolean) => `Taking unit ${unit} out was not sent: ${thisOne(web)}’s company sign-in is not a supervisor’s. It is back.`;
 
 /**
+ * A unit taken out of the fleet that one of the phone's own people has checked out, though the phone never had it (a
+ * new phone): what gone keeps of it, made from the use. Its id, and the reading the use began at; for its number, the
+ * words the app shows for a unit it does not have. What it is and how it is read are not known: as most units, in
+ * hours. Never sent, like everything in gone.
+ */
+function standIn(use: OperatingLog): Equipment {
+  return { id: use.equipmentId, unit: 'a unit no longer in the fleet', category: 'haul_truck', make: '', model: '', status: 'ready', meter: use.startMeter, meterUnit: 'hrs' };
+}
+
+/**
  * Merges one page of rows of the four kinds into the phone's records, on the
  * state as it is at that moment, and moves the cursor past the page. An empty
  * page marks the phone caught up. A row this version cannot read is passed
@@ -742,10 +752,15 @@ export function mergeRows(
     // A unit.
     const mine = fleet.get(row.id);
     if (theirs === null) {
+      const inUse = state.opLogs.find((l) => l.equipmentId === row.id && l.endAt === undefined);
       if (mine) {
         fleet.delete(row.id);
-        if (state.opLogs.some((l) => l.equipmentId === row.id && l.endAt === undefined)) gone[row.id] = mine;
+        if (inUse) gone[row.id] = mine;
         if (S === undefined || revOf(mine) !== S) say(UNIT_TAKEN_OUT(mine.unit));
+      } else if (inUse && !gone[row.id]) {
+        // A unit this phone never had (a new phone), checked out by one of its own people: a stand-in, so the use can be
+        // seen and ended, and signing out waits for it.
+        gone[row.id] = standIn(inUse);
       }
       delete units[row.id];
       dropped();

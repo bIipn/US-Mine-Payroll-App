@@ -297,10 +297,9 @@ describe('what a person is told about their records', () => {
     // The same while a round is sending.
     expect(syncWords({ ...base, sending: true, waiting: 2, stuck: 2 }, at)).toEqual(stuckWords);
     expect(syncWords({ ...base, sending: true, waiting: 2, unread: 2 }, at)).toEqual(toRead);
-    // A record that will send: as before.
+    // A record that will send, alone or beside ones that will not: the line says it goes once back in range.
     expect(syncWords({ ...base, online: false, waiting: 1 }, at)).toEqual({ title: 'No signal', sub: '1 record saved on this phone. They send when you are back in range.', done: false, warn: false });
     expect(syncWords({ ...base, online: false, waiting: 3, stuck: 1, unread: 1 }, at).title).toBe('No signal');
-    expect(syncWords({ ...base, sending: true, waiting: 3, stuck: 1 }, at).title).toBe('Sending 2 records');
   });
 
   it('with no signal, counts only what will send once back in range, as the strip across the top does', () => {

@@ -44,7 +44,7 @@ export interface Receiving {
   company: string;
   /** Raised each time the cursor is put back; a page read under another epoch is not applied. */
   epoch: number;
-  /** Every row of the four kinds with a seq up to here is merged. */
+  /** Every row of the read in use (`reads`) with a seq up to here is merged or passed over (`unreadable`). */
   cursor: number;
   /** Which read the cursor was built with: 1 the four kinds', `RECEIVE_READS` every kind's. A fresh one starts at 1. */
   reads: number;

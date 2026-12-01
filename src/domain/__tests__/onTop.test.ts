@@ -497,6 +497,50 @@ describe('a checklist, a use and an exam', () => {
     });
   });
 
+  it('what was signed stands as the company has it: the phone’s copy of a checklist’s answers or an exam’s lines never wins', () => {
+    // Copies that differ in what was signed, as no build of the app writes them: other answers, a reading, a result.
+    const checklist = signed('in', BO, 'eq_t14', at(44, 6, 6));
+    const changedChecklist: Inspection = {
+      ...checklist,
+      meter: 1300,
+      answers: [{ itemId: 'tires', answer: 'bo', note: 'Flat on the left.' }, { itemId: 'lights', answer: 'ok' }],
+      result: 'bad_order',
+      decision: 'parked',
+      mrfId: 'mrf_bo',
+    };
+    // The company's answers, reading and result stand; the decision and the request pointer go on, where it has none.
+    expect(onTop('inspection', checklist, changedChecklist, reader(BO, false))).toEqual({ record: { ...checklist, decision: 'parked', mrfId: 'mrf_bo' }, words: [] });
+    expect(onTop('inspection', { ...checklist, decision: 'operate', mrfId: 'mrf_ana' }, changedChecklist, reader(RILEY, true)).record).toEqual({ ...checklist, decision: 'operate', mrfId: 'mrf_ana' });
+
+    // An exam: the phone's copy has another area name, another answer and note, a renamed line, a line the company's
+    // lacks and another condition answer, besides a date fixed and a request pointer on line two and a date fixed on a condition.
+    const exam = examined('ex', RILEY, at(44, 6, 20));
+    const fix: ExamFix = { at: at(44, 9), by: LEE, note: 'Guard back on.' };
+    const changedExam: AreaExam = {
+      ...exam,
+      area: 'Area B',
+      rows: [
+        { ...exam.rows[0], guarding: 'bo', note: 'Rail loose.' },
+        { ...exam.rows[1], label: 'Line two, renamed', guarding: 'ok', fixed: fix, mrfId: 'mrf_lee' },
+        exam.rows[2],
+        { id: 'row-9', label: 'A line of its own', guarding: 'ok', electrical: 'ok', access: 'ok' },
+      ],
+      conditions: [{ id: 'ground', answer: 'bo', note: 'Soft ground.' }, { ...exam.conditions[1], fixed: fix }],
+    };
+    // The company's lines stand, as signed: only the date fixed and the pointer go on, each where the line has none.
+    expect(onTop('exam', exam, changedExam, reader(LEE, false))).toEqual({
+      record: withFix(withMrf(withFix(exam, 'row:row-2', fix), 'row:row-2', 'mrf_lee'), 'cond:electrical', fix),
+      words: [],
+    });
+    // Where the company's line has its own date fixed and pointer, those stand, and the phone's date fixed is said.
+    const rileys: ExamFix = { at: at(44, 8), by: RILEY, note: 'Put the guard back.' };
+    const theirs = withMrf(withFix(exam, 'row:row-2', rileys), 'row:row-2', 'mrf_riley');
+    expect(onTop('exam', theirs, changedExam, reader(LEE, false))).toEqual({
+      record: withFix(theirs, 'cond:electrical', fix),
+      words: [`Your date fixed for Line two at the Area A was not taken: ${fmtDate(rileys.at)} was already recorded.`],
+    });
+  });
+
   it('a request pointer goes only where the line has none', () => {
     const exam = examined('ex', ANA, at(31, 13, 25));
     const theirs = withMrf(exam, 'row:row-2', 'mrf_ana');

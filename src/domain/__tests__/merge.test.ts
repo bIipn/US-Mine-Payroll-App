@@ -804,6 +804,48 @@ it('a completion made here that is not taken takes back the date fixed it wrote 
   }
 });
 
+it('what was signed stands as the company has it: the phone’s copy of a checklist or an exam never wins, and only its additions go on', () => {
+  // Sam's checklist and exam. The phone's copies differ from what was signed (as no build of the app writes them): other
+  // answers and lines, and besides, a decision, a request pointer and a date fixed. The company's moved: another
+  // phone's request pointer is on each.
+  const checklist = signed('in_sam', SAM, at(20, 6, 10));
+  const changedChecklist: Inspection = { ...checklist, answers: [{ itemId: 'tires', answer: 'bo', note: 'Flat.' }, { itemId: 'lights', answer: 'ok' }], result: 'defect', decision: 'parked' };
+  const theirsChecklist: Inspection = { ...checklist, mrfId: 'mrf_ana' };
+  const exam = examined('ex_sam', SAM, at(20, 6, 30));
+  const fix = { at: at(20, 9), by: ANA, note: 'Guard back on.' };
+  const changedExam: AreaExam = {
+    ...exam,
+    rows: [{ ...exam.rows[0], guarding: 'bo', note: 'Rail loose.' }, { ...exam.rows[1], label: 'Line two, renamed', guarding: 'ok', fixed: fix }],
+    conditions: [{ id: 'ground', answer: 'bo', note: 'Soft ground.' }],
+  };
+  const theirsExam: AreaExam = { ...exam, rows: exam.rows.map((r) => (r.id === 'row-2' ? { ...r, mrfId: 'mrf_bo' } : r)) };
+  const page = [rowOf('inspection', theirsChecklist), rowOf('exam', theirsExam)];
+  const kept = { inspection: { ...theirsChecklist, decision: 'parked' as const }, exam: { ...theirsExam, rows: theirsExam.rows.map((r) => (r.id === 'row-2' ? { ...r, fixed: fix } : r)) } };
+
+  // Changed here and at the company, and changed here with no proof of what the company took: the same either way.
+  let changedHere = holding(holding(phone(), 'inspection', changedChecklist, checklist), 'exam', changedExam, exam);
+  const unproven = holding(holding(phone({}, { unconfirmed: { 'inspection:in_sam': true, 'exam:ex_sam': true } }), 'inspection', changedChecklist, theirsChecklist), 'exam', changedExam, theirsExam);
+  for (const before of [changedHere, unproven]) {
+    const after = mergePage(before, page, reader(ANA, true));
+    expect(after.inspections).toEqual([kept.inspection]);
+    expect(after.exams).toEqual([kept.exam]);
+    expect(words(after)).toEqual([]);
+    // What goes is the additions, on the company's version.
+    expect(waiting(after)).toEqual([
+      { key: 'inspection:in_sam', rev: revOf(kept.inspection), base: revOf(theirsChecklist) },
+      { key: 'exam:ex_sam', rev: revOf(kept.exam), base: revOf(theirsExam) },
+    ]);
+  }
+  // Changed only in what was signed, with nothing to add: the company's stands, and nothing goes.
+  const signedOnlyChecklist: Inspection = { ...changedChecklist, decision: undefined };
+  const signedOnlyExam: AreaExam = { ...changedExam, rows: changedExam.rows.map((r) => ({ ...r, fixed: undefined })) };
+  changedHere = holding(holding(phone(), 'inspection', signedOnlyChecklist, checklist), 'exam', signedOnlyExam, exam);
+  const plain = mergePage(changedHere, page, reader(ANA, true));
+  expect(plain.inspections).toEqual([theirsChecklist]);
+  expect(plain.exams).toEqual([theirsExam]);
+  expect(waiting(plain)).toEqual([]);
+});
+
 it('taking or dropping a record clears its sent mark and its hold', () => {
   const taken = clockedIn('sh_taken', SAM, at(3, 6));
   const dropped = clockedIn('sh_dropped', BO, at(3, 6));
@@ -1671,6 +1713,25 @@ describe('the four kinds, by mergeRows', () => {
       const ended = { ...openLog, endAt: NOW, endMeter: 1204 };
       const notOut = inStep(phone('employee', { equipment: [unit()], opLogs: [ended] }), 'equipment', 'eq_t14', unit());
       expect(mergeRows(notOut, [row('equipment', 'eq_t14', null)], NOW).receiving.gone).toEqual({});
+    });
+
+    it('R deleted, no L, one of the phone’s own people has it checked out: a stand-in kept in gone, made from the use', () => {
+      // A new phone never had T-14; the company took it out of the fleet while Lee had it checked out.
+      const after = mergeRows(phone('employee', { opLogs: [openLog] }), [row('equipment', 'eq_t14', null)], NOW);
+      expect(after.equipment).toEqual([]);
+      // Its id and the reading the use began at; its number the words the app shows for such a unit.
+      expect(after.receiving.gone).toEqual({
+        eq_t14: { id: 'eq_t14', unit: 'a unit no longer in the fleet', category: 'haul_truck', make: '', model: '', status: 'ready', meter: 1200, meterUnit: 'hrs' },
+      });
+      expect(after.synced).toEqual({});
+      expect(after.receiving.notices).toEqual([]);
+      // Nothing is kept for a use ended, or with no use of it here.
+      const ended = { ...openLog, endAt: NOW, endMeter: 1204 };
+      expect(mergeRows(phone('employee', { opLogs: [ended] }), [row('equipment', 'eq_t14', null)], NOW).receiving.gone).toEqual({});
+      expect(mergeRows(phone('employee'), [row('equipment', 'eq_t14', null)], NOW).receiving.gone).toEqual({});
+      // A unit kept in gone already stays as it was: the deletion row again changes nothing.
+      const kept = phone('employee', { opLogs: [openLog], receiving: { ...phone('employee').receiving, gone: { eq_t14: unit() } } });
+      expect(mergeRows(kept, [row('equipment', 'eq_t14', null)], NOW).receiving.gone).toEqual({ eq_t14: unit() });
     });
 
     it('R deleted, L changed here: off, and the phone says its change was not sent', () => {
