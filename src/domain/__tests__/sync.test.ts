@@ -341,6 +341,50 @@ describe('what the review of sending found', () => {
     expect(keys).not.toContain('leave:lv-x');
   });
 
+  it('walks each record for the sample crew once, whatever counts it after, and never sends one that names a sample person', async () => {
+    const sampleId = [...SAMPLE_CREW_IDS][1];
+    /** How many times each record's `enteredBy` was read: once for every walk of the record. */
+    const reads = new Map<string, number>();
+    /** Paid leave entered by this person, counting each walk of it. */
+    const entered = (id: string, enteredBy: string): SyncData['leave'][number] => {
+      const record = { id, employeeId: 'real1', day: now, type: 'pto' as const, hours: 800, at: now } as SyncData['leave'][number];
+      Object.defineProperty(record, 'enteredBy', {
+        enumerable: true,
+        get: () => (reads.set(id, (reads.get(id) ?? 0) + 1), enteredBy),
+      });
+      return record;
+    };
+    const bySample = entered('lv-sample', sampleId);
+    const byReal = entered('lv-real', 'real2');
+    const withBoth = { ...data, leave: [bySample, byReal] } as SyncData;
+    // Each version worked out first, so what is counted below is the hold-back walk alone.
+    revOf(bySample);
+    revOf(byReal);
+    reads.clear();
+
+    for (let count = 0; count < 3; count++) {
+      const keys = changesToSend(withBoth, {}, SAMPLE_CREW_IDS).map((c) => c.key);
+      expect(keys).not.toContain('leave:lv-sample');
+      expect(keys).toContain('leave:lv-real');
+    }
+    // Three counts, one walk of each: the answer is kept with the record object.
+    expect(Object.fromEntries(reads)).toEqual({ 'lv-sample': 1, 'lv-real': 1 });
+    // The answer is the hold-back's: nobody held back sends both, and another hold-back is asked afresh.
+    expect(changesToSend(withBoth, {}, none).map((c) => c.key)).toEqual(expect.arrayContaining(['leave:lv-sample', 'leave:lv-real']));
+    const keys = changesToSend(withBoth, {}, new Set(['real2'])).map((c) => c.key);
+    expect(keys).toContain('leave:lv-sample');
+    expect(keys).not.toContain('leave:lv-real');
+
+    // At start-up the warm-up walks each record once, a chunk at a time, so no count walks it after.
+    const fresh = [entered('lv-sample-2', sampleId), entered('lv-real-2', 'real2')];
+    await warmRevs([fresh], async () => undefined, 50, SAMPLE_CREW_IDS);
+    reads.clear();
+    const after = changesToSend({ ...data, leave: fresh } as SyncData, {}, SAMPLE_CREW_IDS).map((c) => c.key);
+    expect(after).not.toContain('leave:lv-sample-2');
+    expect(after).toContain('leave:lv-real-2');
+    expect(Object.fromEntries(reads)).toEqual({});
+  });
+
   it('tells the server about a record that was taken off the phone, once', () => {
     const synced = markSent({}, all);
     const entry = data.leave[0];

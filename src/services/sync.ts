@@ -169,11 +169,14 @@ const waitingNow = (): Change[] => waitingOf(sortedNow());
 let warming: Promise<void> | null = null;
 /** Every record's version has been worked out once since the app started. */
 let warm = false;
+/** Gives the screen a turn between chunks of working out versions. */
+const giveATurn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 function warmedUp(): Promise<void> {
   if (!warming) {
     const s = useStore.getState();
     const sent = [s.employees, s.equipment, s.areaSheets, s.shifts, s.denied, s.leave, s.inspections, s.opLogs, s.exams, s.mrfs, [sharedSettings(s.settings)]];
-    warming = warmRevs(sent, () => new Promise((resolve) => setTimeout(resolve, 0)))
+    // Whether each record names one of the made-up sample crew, which is never sent, is worked out with its version.
+    warming = warmRevs(sent, giveATurn, undefined, SAMPLE_CREW_IDS)
       .catch(() => undefined)
       .then(() => {
         warm = true;
@@ -439,7 +442,9 @@ let readAllFrom = 0;
  * says; every kind's is within the keep window of the sign-in's role until the
  * epoch's first whole read (`wholeAt`), and has none after it, so a record the
  * phone holds open comes closed however long the phone was away. After every
- * empty page of every kind's read the phone trims what it keeps, and a page
+ * empty page of every kind's read the phone trims what it keeps, once the
+ * versions of the seven kinds are worked out a chunk at a time and only while
+ * the read is still the one that ended, and a page
  * that changed the open shift of the phone's own people hands the reminders
  * over again. A page that had no answer in time halves the next page, so a big
  * record on one bar ends as a page of one; a quick page doubles it. A round
@@ -487,8 +492,19 @@ async function receive(target: SyncTransport, company: string, account: string, 
     if (applied.ownShiftChanged) void syncReminders();
     if (Date.now() - asked < QUICK_PAGE_MS && rows.length >= r.pageSize) store().setReceivePageSize(ctx, Math.min(500, r.pageSize * 2));
     if (rows.length) continue;
-    // Caught up. Of other people's records, the phone keeps what the window and the budget let it.
-    if (which === 'all') store().trimKept(ctx, trimReceived, budgetBytes);
+    if (which === 'all') {
+      // Caught up. The trim compares each record's version with the one the company confirmed: the merge kept the row's
+      // with each record it took as it came, and the rest are worked out here a chunk at a time, the screen given a turn
+      // between chunks, so a big read never holds it for seconds.
+      const s = store();
+      await warmRevs([s.shifts, s.denied, s.leave, s.inspections, s.opLogs, s.exams, s.mrfs], giveATurn, undefined, SAMPLE_CREW_IDS);
+      if (!current()) return false;
+      // The read may have started again meanwhile (the sign-in's role changed, say): nothing is trimmed for this one.
+      const now = store().receiving;
+      if (!now || now.epoch !== ctx.epoch) continue;
+      // Of other people's records, the phone keeps what the window and the budget let it.
+      store().trimKept({ company, account, epoch: now.epoch }, trimReceived, budgetBytes);
+    }
     // A company that never sent its settings: the phone starts from the company's own row.
     const { synced, settings } = store();
     if (neverCaughtUp && target.companyRow && synced['settings:company'] === undefined && checkCompany(settings.company) !== undefined) {

@@ -18,7 +18,7 @@ import {
   type UnitBase,
 } from './receive';
 import { holdsPrivate, isNum, isObj, isStr, problemWith } from './recordShape';
-import { REFERENCE_KINDS, revOf, sharedSettings, type ReceivedRow, type ReferenceKind, type SharedSettings, type SyncKind, type Synced } from './sync';
+import { knownRev, REFERENCE_KINDS, revOf, sharedSettings, type ReceivedRow, type ReferenceKind, type SharedSettings, type SyncKind, type Synced } from './sync';
 import type { AreaExam, AreaSheet, DeniedPunch, Employee, Equipment, EquipmentStatus, Inspection, LeaveEntry, Mrf, OperatingLog, Settings, Shift } from './types';
 import { fmtDate, fmtTime } from '../util/format';
 
@@ -360,8 +360,10 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
           continue;
         } else say([REMOVAL_OVERTAKEN(namedWithin(kind, theirs, ctx), ctx.web)]);
       }
-      // New to the phone, or taken off here and back: it goes in its list by the time it was made.
+      // New to the phone, or taken off here and back: it goes in its list by the time it was made, as it came, so its
+      // version is the row's and is never worked out from its content.
       putNew(kind, theirs);
+      knownRev(theirs, row.rev);
       took();
       continue;
     }
@@ -373,7 +375,9 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
       continue;
     }
     if (!unproven && mineRev === S) {
+      // Not changed here: the company's, as it came, its version the row's.
       put(kind, theirs);
+      knownRev(theirs, row.rev);
       took();
       continue;
     }

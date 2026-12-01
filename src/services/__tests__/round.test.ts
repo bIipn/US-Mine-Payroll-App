@@ -462,7 +462,8 @@ describe('the company’s records, every kind within the window', () => {
     const warmRevs = app.domain.warmRevs;
     const warming = jest.spyOn(app.domain, 'warmRevs').mockImplementation(async (...args) => {
       await warmRevs(...args);
-      warmed = [...mockHashed];
+      // The start-up's: the round works out the seven kinds again before it trims, after the read.
+      warmed ??= [...mockHashed];
     });
     mockHashed.length = 0;
     /** Every record the phone held as the warm-up started: the roster the build names and one of every kind. */
@@ -682,6 +683,54 @@ describe('the company’s records, every kind within the window', () => {
     expect(crew.kept).toEqual(['in-recent']);
     expect(crew.keptFrom).toBe(sevenDays);
     expect(crew.budgets).toEqual([1_572_864]);
+  });
+
+  it('works out the versions of the seven kinds in chunks before it trims, and trims nothing when the read started again meanwhile', async () => {
+    const { app, useStore, stop } = phone();
+    const server = company(app);
+    // Bo Lark's closed checklist from 80 days ago, which the company wrote again yesterday: it comes, and the trim lets it go.
+    server.hold('inspection', checklist('in-old', 'emp-bo', NOW - 80 * DAY), { at: NOW - DAY });
+    server.hold('inspection', checklist('in-recent', 'emp-bo', NOW - 2 * DAY), { at: NOW - 2 * DAY });
+    const events: string[] = [];
+    const epoch = () => useStore.getState().receiving!.epoch;
+    const warmRevs = app.domain.warmRevs;
+    /** The first time the seven kinds are worked out, the read starts again meanwhile, as a change of the sign-in's role starts it. */
+    let startAgain = true;
+    const warming = jest.spyOn(app.domain, 'warmRevs').mockImplementation(async (lists, ...rest) => {
+      const s = useStore.getState();
+      const seven = [s.shifts, s.denied, s.leave, s.inspections, s.opLogs, s.exams, s.mrfs];
+      const ofTheSeven = lists.length === seven.length && lists.every((list, i) => list === seven[i]);
+      events.push(ofTheSeven ? `work out the seven kinds, epoch ${epoch()}` : 'work out every record at start-up');
+      await warmRevs(lists, ...rest);
+      if (ofTheSeven && startAgain) {
+        startAgain = false;
+        useStore.getState().readsChanged({ company: COMPANY.id, account: COMPANY.userId, epoch: epoch() }, 2);
+        events.push(`read again from 0, epoch ${epoch()}`);
+      }
+    });
+    const { trimKept } = useStore.getState();
+    useStore.setState({ trimKept: (ctx, trim, budget) => (events.push(`trim, epoch ${ctx.epoch}`), trimKept(ctx, trim, budget)) });
+    try {
+      server.connect();
+      await run();
+    } finally {
+      warming.mockRestore();
+      stop();
+    }
+
+    // The four kinds (epoch 2 once the standing read named the sign-in's role), then every kind from 0 under epoch 3. At
+    // its end the seven kinds are worked out first; the read started again meanwhile, so nothing is trimmed for it. The
+    // read of epoch 4 ends the same way, and then it trims.
+    expect(events).toEqual([
+      'work out every record at start-up',
+      'work out the seven kinds, epoch 3',
+      'read again from 0, epoch 4',
+      'work out the seven kinds, epoch 4',
+      'trim, epoch 4',
+    ]);
+    expect(server.reads.filter((read) => read.startsWith('all'))).toHaveLength(4);
+    expect(ids(useStore.getState().inspections)).toEqual(['in-recent']);
+    expect(useStore.getState().receiving?.keptFrom).toBe(app.keep.keepFrom(NOW, 'supervisor'));
   });
 
   it('after the whole read, reads with no window, so a record closed elsewhere while the phone was away longer than its window comes closed', async () => {

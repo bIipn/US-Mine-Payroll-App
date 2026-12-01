@@ -8,10 +8,12 @@ import type { TimedKind } from '../keep';
 import { mergePage, mergeRows, mergeStatus, readReceived, readRecord, type MergeContext, type MergeState, type Merged, type ReceiveState } from '../merge';
 import { onTop } from '../onTop';
 import { freshReceiving, isReferenceRow, RECEIVE_READS, type ReferenceRow, type Receiving } from '../receive';
-import { changesToSend, DELETED, revOf, sharedSettings, type ReceivedRow, type SyncData, type SyncKind } from '../sync';
+import { changesToSend, DELETED, revOf, sharedSettings, stableJson, type ReceivedRow, type SyncData, type SyncKind } from '../sync';
 import { startedLunch } from '../time';
 import type { AreaExam, AreaSheet, DeniedPunch, Employee, Equipment, Inspection, LeaveEntry, Mrf, OperatingLog, Punch, Role, Settings, Shift } from '../types';
 import { DAY, MIN, fmtDate, fmtTime } from '../../util/format';
+import * as hash from '../../util/hash';
+import { sha256 } from '../../util/hash';
 
 // ---- The phone, its people and its pages -------------------------------------------------------------------
 
@@ -719,6 +721,57 @@ it('in a browser the merge’s words say this browser', () => {
   expect(words(mergePage(both, [rowOf('areaSheet', office)], inABrowser(reader(ANA, true))))).toEqual([
     'Your change to the Area A north sheet was not sent: it was changed in the office or on another phone first (lines and name). This browser now shows the newer version. Make your change again if it is still wanted.',
   ]);
+});
+
+it('keeps the company’s version with every record it takes as it came, so none is hashed again; a record made here is worked out from what it holds', () => {
+  // Rows as the network hands them over: new objects, whose version nothing has worked out. Each row's version is the
+  // one the company named, here not the hash of its content, as a row written by something that worked versions out
+  // another way would be.
+  const wire = (kind: SyncKind, record: Rec, rev: string): ReceivedRow => ({ ...rowOf(kind, record), rev, data: JSON.parse(JSON.stringify(record)) });
+  // New to the phone.
+  const fresh = clockedIn('sh_new', SAM, at(20, 6));
+  // In step on the phone, and closed at the company.
+  const had = clockedIn('sh_had', AVERY, at(20, 6));
+  // Changed here (Bo's lunch) and at the company (his break): what the phone added goes on top.
+  const open = clockedIn('sh_bo', BO, at(20, 6));
+  const lunch = lunched(open, at(20, 11));
+  const broke: Shift = { ...open, breaks: [{ start: at(20, 9) }] };
+  // Changed here (Lee's clock-out), the company still on the version the phone last had: it is sent.
+  const lees = clockedIn('sh_lee', LEE, at(20, 6));
+  let before = holding(phone(), 'shift', had, had);
+  before = holding(before, 'shift', lunch, open);
+  before = holding(before, 'shift', clockedOut(lees, at(20, 15)), lees);
+  const page = [
+    wire('shift', fresh, 'company-version-1'),
+    wire('shift', clockedOut(had, at(20, 16)), 'company-version-2'),
+    wire('shift', broke, 'company-version-3'),
+    // The version the phone last had: the company's has not moved.
+    wire('shift', lees, revOf(lees)),
+  ];
+
+  const hashing = jest.spyOn(hash, 'sha256');
+  try {
+    const after = mergePage(before, page, reader(ANA, true));
+    const shift = (id: string) => after.shifts.find((s) => s.id === id)!;
+    hashing.mockClear();
+    // Taken as they came: each version is the row's, kept with the record, and working it out hashes nothing.
+    expect(revOf(shift('sh_new'))).toBe('company-version-1');
+    expect(revOf(shift('sh_had'))).toBe('company-version-2');
+    expect(hashing).not.toHaveBeenCalled();
+    expect(shift('sh_new')).toBe(page[0].data);
+    expect(shift('sh_had')).toBe(page[1].data);
+
+    // What onTop made, and what the phone changed, are worked out from what they hold, never taken for the row's.
+    expect(revOf(shift('sh_bo'))).toBe(sha256(stableJson(shift('sh_bo'))).slice(0, 20));
+    expect(revOf(shift('sh_lee'))).toBe(sha256(stableJson(shift('sh_lee'))).slice(0, 20));
+    // So only those two wait, each on the version the company holds; the two taken as they came are in step.
+    expect(waiting(after)).toEqual([
+      { key: 'shift:sh_bo', rev: revOf(shift('sh_bo')), base: 'company-version-3' },
+      { key: 'shift:sh_lee', rev: revOf(shift('sh_lee')), base: revOf(lees) },
+    ]);
+  } finally {
+    hashing.mockRestore();
+  }
 });
 
 it('taking or dropping a record clears its sent mark and its hold', () => {

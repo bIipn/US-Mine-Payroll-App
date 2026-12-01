@@ -172,13 +172,30 @@ export function revOf(record: unknown): string {
 }
 
 /**
+ * Notes `rev` as the version of `record`, kept with the object as revOf keeps a
+ * version it worked out, so revOf gives it without hashing the record. Only for
+ * a record kept as a row's own data, whose version the row names: the merge
+ * calls it for the company's record it takes as it came (src/domain/merge.ts),
+ * never for one onTop made or one the phone changed. It also keeps a row whose
+ * version is not the hash of its content from being taken for a change made
+ * here and sent back: it is the company's version at that rev, in step. What
+ * revOf keeps is empty after every start of the app, when the version of what
+ * the phone holds is worked out from its content again (warmRevs).
+ */
+export function knownRev(record: object, rev: string): void {
+  versions.set(record, rev);
+}
+
+/**
  * Works out the version of every record in these lists, `chunk` records at a
  * time, and awaits `pause` between chunks, so a phone with thousands of records
  * gives the screen a turn while it does. Each version is kept with its record
- * (revOf), and what counts what waits afterwards finds it done. What revOf
- * keeps is empty after every start of the app.
+ * (revOf), and what counts what waits afterwards finds it done. Given a
+ * `holdBack`, whether each record names one of its people is worked out and
+ * kept with it too (heldBack). What both keep is empty after every start of the
+ * app.
  */
-export async function warmRevs(lists: readonly (readonly object[])[], pause: () => Promise<void>, chunk = 50): Promise<void> {
+export async function warmRevs(lists: readonly (readonly object[])[], pause: () => Promise<void>, chunk = 50, holdBack?: ReadonlySet<string>): Promise<void> {
   const size = Math.max(1, chunk);
   let inChunk = 0;
   for (const list of lists) {
@@ -188,6 +205,7 @@ export async function warmRevs(lists: readonly (readonly object[])[], pause: () 
         inChunk = 0;
       }
       revOf(record);
+      if (holdBack?.size) heldBack(record, holdBack);
       inChunk += 1;
     }
   }
@@ -198,6 +216,21 @@ function names(value: unknown, holdBack: ReadonlySet<string>): boolean {
   if (typeof value === 'string') return holdBack.has(value);
   if (!value || typeof value !== 'object') return false;
   return Object.values(value as Record<string, unknown>).some((v) => names(v, holdBack));
+}
+
+/**
+ * Whether a record names a held-back person (names), kept with the record object
+ * as revOf keeps its version: a record is replaced, never changed in place, so
+ * each one is walked once for the hold-back it was asked about, and asked about
+ * another, walked again. Every build asks: the rule holds wherever it runs.
+ */
+const namesHeldBack = new WeakMap<object, { holdBack: ReadonlySet<string>; names: boolean }>();
+function heldBack(record: object, holdBack: ReadonlySet<string>): boolean {
+  const known = namesHeldBack.get(record);
+  if (known?.holdBack === holdBack) return known.names;
+  const answer = names(record, holdBack);
+  namesHeldBack.set(record, { holdBack, names: answer });
+  return answer;
 }
 
 /** Whether the company, or the site, is still the made-up sample one a preview starts with. A pin someone moved is theirs. */
@@ -368,7 +401,7 @@ function everyChange(data: SyncData, synced: Synced, holdBack: ReadonlySet<strin
   const add = (kind: SyncKind, id: string, record: object) => {
     const key = `${kind}:${id}`;
     here.add(key);
-    if (holdBack.size && names(record, holdBack)) return;
+    if (holdBack.size && heldBack(record, holdBack)) return;
     const rev = revOf(record);
     if (synced[key] !== rev) out.push({ key, kind, id, rev, ...(synced[key] ? { base: synced[key] } : null), record });
   };
