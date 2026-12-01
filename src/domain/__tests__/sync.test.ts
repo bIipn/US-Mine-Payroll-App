@@ -35,6 +35,7 @@ import {
   type Synced,
 } from '../sync';
 import type { Settings } from '../types';
+import { fmtDate, fmtTime } from '../../util/format';
 
 const now = new Date(2026, 10, 13, 10, 42).getTime();
 const seed = buildDemoData(now);
@@ -825,6 +826,8 @@ describe('what the records row says about the company’s records', () => {
   };
   /** The same phone while it reads only the settings, roster, fleet and area sheets (`reads` 1): nothing else has come. */
   const four: ReceiveView = { ...base, reads: 1, wholeAt: null };
+  /** The clock as the records row reads it: the same day as every catch-up here, so the time alone is said. */
+  const today = 10;
 
   it('says nothing on a phone never connected', () => {
     expect(receiveWords({ ...base, connected: false }, at)).toBeNull();
@@ -870,7 +873,7 @@ describe('what the records row says about the company’s records', () => {
     expect(receiveWords({ ...four, caughtUpAt: null, online: false }, at)).toEqual({ line: 'No signal. They come when this phone is back in range.', warn: false });
     // Once they came: what the company did not take, else when they last came.
     expect(receiveWords({ ...four, notTaken: 3 }, at)).toEqual({ line: '3 not taken by the company from this phone’s sign-in.', warn: true });
-    expect(receiveWords(four, at)).toEqual({ line: 'The company’s roster, fleet and sheets last came at 5.', warn: false });
+    expect(receiveWords(four, at, today)).toEqual({ line: 'The company’s roster, fleet and sheets last came at 5.', warn: false });
   });
 
   it('while every kind is read, says the company’s records are on their way until they have all come once', () => {
@@ -886,8 +889,34 @@ describe('what the records row says about the company’s records', () => {
   });
 
   it('says when the company’s records last came: the last catch-up, not the first whole read', () => {
-    expect(receiveWords(base, at)).toEqual({ line: 'The company’s records last came at 5.', warn: false });
-    expect(receiveWords({ ...base, caughtUpAt: 9, wholeAt: 2 }, at)).toEqual({ line: 'The company’s records last came at 9.', warn: false });
+    expect(receiveWords(base, at, today)).toEqual({ line: 'The company’s records last came at 5.', warn: false });
+    expect(receiveWords({ ...base, caughtUpAt: 9, wholeAt: 2 }, at, today)).toEqual({ line: 'The company’s records last came at 9.', warn: false });
+  });
+
+  it('gives the day too when the company’s records last came before today, in the app’s own words for a day and a time', () => {
+    /** Friday, November 27, at 2:14 PM. */
+    const NOV_27 = new Date(2026, 10, 27, 14, 14).getTime();
+    // Read the same day: the time alone, as before.
+    const sameEvening = new Date(2026, 10, 27, 17, 45).getTime();
+    expect(receiveWords({ ...base, caughtUpAt: NOV_27 }, fmtTime, sameEvening)).toEqual({ line: 'The company’s records last came at 2:14 PM.', warn: false });
+    expect(receiveWords({ ...four, caughtUpAt: NOV_27 }, fmtTime, sameEvening)).toEqual({ line: 'The company’s roster, fleet and sheets last came at 2:14 PM.', warn: false });
+    // Read on a later day: the day too.
+    const monday = new Date(2026, 10, 30, 9, 0).getTime();
+    expect(receiveWords({ ...base, caughtUpAt: NOV_27 }, fmtTime, monday)).toEqual({ line: 'The company’s records last came on Fri, Nov 27 at 2:14 PM.', warn: false });
+    expect(receiveWords({ ...four, caughtUpAt: NOV_27 }, fmtTime, monday)).toEqual({ line: 'The company’s roster, fleet and sheets last came on Fri, Nov 27 at 2:14 PM.', warn: false });
+    // Two minutes before midnight, read five minutes after it: that was yesterday.
+    const lateSunday = new Date(2026, 10, 29, 23, 58).getTime();
+    expect(receiveWords({ ...base, caughtUpAt: lateSunday }, fmtTime, new Date(2026, 10, 30, 0, 3).getTime())?.line).toBe('The company’s records last came on Sun, Nov 29 at 11:58 PM.');
+    // The day as the app writes a date, and the time as the time it is given.
+    expect(receiveWords({ ...base, caughtUpAt: NOV_27 }, at, monday)?.line).toBe(`The company’s records last came on ${fmtDate(NOV_27)} at ${NOV_27}.`);
+    // More and Company account give no clock: the phone's own is read.
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(monday);
+    try {
+      expect(receiveWords({ ...base, caughtUpAt: NOV_27 }, fmtTime)?.line).toBe('The company’s records last came on Fri, Nov 27 at 2:14 PM.');
+      expect(receiveWords({ ...base, caughtUpAt: monday - 60_000 }, fmtTime)?.line).toBe('The company’s records last came at 8:59 AM.');
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('says what the records row says, in each state', () => {
@@ -910,7 +939,7 @@ describe('what the records row says about the company’s records', () => {
     // The company's records: on their way, waiting for signal, and when they last came.
     expect(receiveWords({ ...base, wholeAt: null }, at)).toEqual({ line: 'Getting your company’s records.', warn: false });
     expect(receiveWords({ ...base, wholeAt: null, online: false }, at)).toEqual({ line: 'No signal. They come when this phone is back in range.', warn: false });
-    expect(receiveWords({ ...base, caughtUpAt: 7 }, at)).toEqual({ line: 'The company’s records last came at 7.', warn: false });
+    expect(receiveWords({ ...base, caughtUpAt: 7 }, at, today)).toEqual({ line: 'The company’s records last came at 7.', warn: false });
   });
 });
 

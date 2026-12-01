@@ -17,6 +17,8 @@ jest.mock('../../services/exportReport', () => {
     choose ? choose({ name: 'made-up-export.file', canOpen: true }).then(() => undefined) : Promise.resolve();
   return { exportReport: jest.fn(asks), exportPdf: jest.fn(asks), exportCsv: jest.fn(asks), PDF_MIME: 'application/pdf' };
 });
+// The screens read the sync status, which comes with the round, which hands the reminders over (services/reminders.ts): the phone's notifications are a stand-in, as wherever those load.
+jest.mock('../../services/notifications', () => ({ cancelLocal: async () => undefined, scheduleLocal: async () => undefined }));
 
 // A store build: it holds nobody made up and names nobody. Set before anything below is required.
 const savedEnv = { ...process.env };

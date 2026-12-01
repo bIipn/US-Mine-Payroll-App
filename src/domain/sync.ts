@@ -1,3 +1,4 @@
+import { fmtDate, startOfDay } from '../util/format';
 import { sha256 } from '../util/hash';
 import { sendable } from './accountDeletion';
 import { checkCompany, SAMPLE_COMPANY } from './company';
@@ -849,9 +850,10 @@ export interface ReceiveView {
  * only a person can put right. It says what has come: while the phone reads
  * the settings, roster, fleet and area sheets alone (`reads` 1), those; once it
  * reads every kind, the company's records, which are on their way until the
- * phone has read them all to the end once (`wholeAt`).
+ * phone has read them all to the end once (`wholeAt`). When they last came on a
+ * day before `now`'s, the day is said too, as the app writes a date (`fmtDate`).
  */
-export function receiveWords(v: ReceiveView, time: (ms: number) => string): { line: string; warn: boolean } | null {
+export function receiveWords(v: ReceiveView, time: (ms: number) => string, now: number = Date.now()): { line: string; warn: boolean } | null {
   if (!v.connected) return null;
   const warn = (line: string) => ({ line, warn: true });
   const plain = (line: string) => ({ line, warn: false });
@@ -871,5 +873,6 @@ export function receiveWords(v: ReceiveView, time: (ms: number) => string): { li
     return plain(everyKind ? 'Getting your company’s records.' : 'Getting your company’s roster, fleet and area sheets.');
   }
   if (v.notTaken) return warn(`${v.notTaken} not taken by the company from this phone’s sign-in.`);
-  return plain(everyKind ? `The company’s records last came at ${time(v.caughtUpAt)}.` : `The company’s roster, fleet and sheets last came at ${time(v.caughtUpAt)}.`);
+  const when = startOfDay(v.caughtUpAt) === startOfDay(now) ? `at ${time(v.caughtUpAt)}` : `on ${fmtDate(v.caughtUpAt)} at ${time(v.caughtUpAt)}`;
+  return plain(everyKind ? `The company’s records last came ${when}.` : `The company’s roster, fleet and sheets last came ${when}.`);
 }

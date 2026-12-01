@@ -9,7 +9,10 @@
 // their hours, so of a range it does not hold whole it makes neither the PDF for an MSHA inspector nor its
 // Excel file, whether or not the company keeps time. The window speaks only on a phone joined to its company
 // now: one that never joined, and one that left its company, say neither sentence and make their files as
-// ever, and a joined one that has read nothing of its company's yet is still getting the crew's records. The
+// ever, and a joined one that has read nothing of its company's yet is still getting the crew's records. Once
+// the crew's records last came more than 15 minutes ago, the four screens say when beside their files, and
+// still make them. While MineMuster has stopped for the company, they say so first, the time screens in place
+// of "Getting the crew's records…", and the safety log makes both of its files from what the phone holds. The
 // exports are stand-ins that count what was asked of them. Everyone and everything here is made up.
 import type { Platform as PlatformType } from 'react-native';
 
@@ -28,6 +31,8 @@ jest.mock('../../../services/exportReport', () => {
   const made = () => Promise.resolve();
   return { exportReport: jest.fn(made), exportPdf: jest.fn(made), exportCsv: jest.fn(made), PDF_MIME: 'application/pdf' };
 });
+// The sync status comes with the round, which hands the reminders over (services/reminders.ts): the phone's notifications are a stand-in, as wherever those load.
+jest.mock('../../../services/notifications', () => ({ cancelLocal: async () => undefined, scheduleLocal: async () => undefined }));
 
 // A store build: it holds nobody made up and names nobody. Set before anything below is required.
 const savedEnv = { ...process.env };
@@ -46,6 +51,7 @@ const { createRoot } = require('test-renderer') as { createRoot: () => Root };
 const { Platform } = require('react-native') as { Platform: typeof PlatformType };
 const exports = require('../../../services/exportReport') as Record<'exportReport' | 'exportPdf' | 'exportCsv', jest.Mock>;
 const { useStore } = require('../../../store/useStore') as typeof import('../../../store/useStore');
+const { useSyncStatus } = require('../../../services/sync') as typeof import('../../../services/sync');
 const receive = require('../../../domain/receive') as typeof import('../../../domain/receive');
 const { SAMPLE_AREA_SHEETS } = require('../../../domain/areaExam') as typeof import('../../../domain/areaExam');
 const { PayrollScreen } = require('../PayrollScreen') as { PayrollScreen: React.ComponentType<object> };
@@ -77,6 +83,20 @@ const SAFETY_FROM_SEP_29 = 'This phone holds the crew’s checklists and exams f
 const SAFETY_BROWSER_FROM_SEP_29 = 'This browser holds the crew’s checklists and exams from Tue, Sep 29. Older ones are on the office dashboard.';
 const SAFETY_GETTING = 'Getting the crew’s records. Checklists and exams may be missing until they come.';
 
+const MIN = 60_000;
+/** 2:14 PM today, sixteen minutes before now: the crew's records last came then, and the screens say so. */
+const AT_2_14 = new Date(2026, 10, 10, 14, 14).getTime();
+const LAST_CAME_2_14 = 'The crew’s records last came at 2:14 PM. Records made on other phones since then are not on this phone yet.';
+const LAST_CAME_2_14_BROWSER = 'The crew’s records last came at 2:14 PM. Records made on other phones since then are not in this browser yet.';
+/** Yesterday, Monday, November 9, at 2:14 PM: the day is said too. */
+const YESTERDAY_2_14 = new Date(2026, 10, 9, 14, 14).getTime();
+const LAST_CAME_YESTERDAY = 'The crew’s records last came on Mon, Nov 9 at 2:14 PM. Records made on other phones since then are not on this phone yet.';
+/** While MineMuster has stopped for the company: the time screens' words, and the safety log's. */
+const STOPPED = 'MineMuster has stopped for Test Pit A, so no more of the crew’s records come to this phone.';
+const STOPPED_BROWSER = 'MineMuster has stopped for Test Pit A, so no more of the crew’s records come to this browser.';
+const SAFETY_STOPPED = 'MineMuster has stopped for Test Pit A, so no more of the crew’s records come to this phone. These files hold what this phone has.';
+const SAFETY_STOPPED_BROWSER = 'MineMuster has stopped for Test Pit A, so no more of the crew’s records come to this browser. These files hold what this browser has.';
+
 let clock: jest.SpyInstance | null = null;
 beforeEach(() => {
   clock = jest.spyOn(Date, 'now').mockReturnValue(NOW);
@@ -92,6 +112,8 @@ interface PhoneWindow {
   keptFrom: number | null;
   /** When it first read every kind of record to the end; null before. */
   wholeAt: number | null;
+  /** When a read last reached an empty page: two minutes ago unless given. */
+  caughtUpAt?: number | null;
 }
 /**
  * Sam's phone, Sam signed in, at a company that pays once a month and counts the workweek from Sunday.
@@ -119,7 +141,7 @@ function samsPhone(window: PhoneWindow | null, company: { timeClock?: false } = 
     },
     connectedCompany: window ? { id: 'c-test-a', name: 'Test Pit A', role: 'supervisor', userId: 'u-sam', email: 'sam@example.test' } : null,
     syncedWith: window ? 'c-test-a' : null,
-    receiving: window ? { ...receive.freshReceiving('c-test-a', 'supervisor'), reads: receive.RECEIVE_READS, cursor: 40, caughtUpAt: NOW - HOUR, ...window } : null,
+    receiving: window ? { ...receive.freshReceiving('c-test-a', 'supervisor'), reads: receive.RECEIVE_READS, cursor: 40, caughtUpAt: NOW - 2 * MIN, ...window } : null,
   });
 }
 /** The phone leaves its company. It is joined to none now, and what it knew of receiving is still in the store. */
@@ -180,9 +202,15 @@ afterEach(async () => {
   os = null;
   for (const fn of [exports.exportReport, exports.exportPdf, exports.exportCsv]) fn.mockClear();
   clock?.mockRestore();
+  useSyncStatus.setState({ trouble: null });
 });
 
 const filesMade = () => exports.exportReport.mock.calls.length + exports.exportPdf.mock.calls.length + exports.exportCsv.mock.calls.length;
+/** MineMuster stops for the company, or starts again: the server refuses its reads, and the round says why (the sync status's trouble). */
+const companyStopped = (stopped: boolean) =>
+  act(async () => {
+    useSyncStatus.setState({ trouble: stopped ? 'closed' : null });
+  });
 /** Neither sentence is on the screen: not of the crew's time, and not of their checklists and exams. */
 function saysNeither(r: Root) {
   expect(shown(r)).not.toContain('holds the crew’s');
@@ -190,6 +218,12 @@ function saysNeither(r: Root) {
 }
 /** How many times these words are on the screen. */
 const timesShown = (r: Root, words: string) => shown(r).split(words).length - 1;
+/** Each of these is on the screen once, in this order. */
+function saysInOrder(r: Root, ...said: string[]) {
+  for (const words of said) expect({ words, times: timesShown(r, words) }).toEqual({ words, times: 1 });
+  const at = said.map((words) => shown(r).indexOf(words));
+  expect(at).toEqual([...at].sort((a, b) => a - b));
+}
 
 it('warns for a period whose first workweek starts before keptFrom, though the period itself does not', async () => {
   // The one rule, by itself. October's period starts two days inside the window, and the workweek it starts in
@@ -890,14 +924,19 @@ it('says some of the crew’s records could not be read while a row of their kin
   samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
   expect(said(NOV_1)).toEqual({ time: null, safety: null });
 
-  // A shift, a turned-down punch or paid leave: the crew's time. Inside the window and before it, ahead of how far back
-  // the phone holds the crew's time. The safety log goes on as before.
-  for (const key of ['shift:sh-x', 'denied:dn-x', 'leave:lv-x']) {
+  // A turned-down punch or paid leave: the crew's time. Inside the window and before it, ahead of how far back the
+  // phone holds the crew's time. The safety log goes on as before.
+  for (const key of ['denied:dn-x', 'leave:lv-x']) {
     passedOver(key);
     expect({ key, ...said(NOV_1) }).toEqual({ key, time: NOT_READ, safety: null });
     expect({ key, ...said(OCT_1) }).toEqual({ key, time: NOT_READ, safety: SAFETY_FROM_SEP_29 });
     expect({ key, ...said(NOV_1, true) }).toEqual({ key, time: NOT_READ_BROWSER, safety: null });
   }
+  // A shift: the crew's time, and the safety log's too, whose Excel file has a Time On Site sheet made from shifts.
+  passedOver('shift:sh-x');
+  expect(said(NOV_1)).toEqual({ time: NOT_READ, safety: NOT_READ });
+  expect(said(OCT_1)).toEqual({ time: NOT_READ, safety: NOT_READ });
+  expect(said(NOV_1, true)).toEqual({ time: NOT_READ_BROWSER, safety: NOT_READ_BROWSER });
   // A checklist, a use of a unit, an exam or a request: the safety log's. The time screens go on as before.
   for (const key of ['inspection:in-x', 'opLog:op-x', 'exam:ex-x', 'mrf:mr-x']) {
     passedOver(key);
@@ -955,4 +994,287 @@ it('makes no file of the crew’s time, or of their checklists and exams, while 
   expect(shown(r)).not.toContain(NOT_READ);
   await tap(r, 'export-payroll');
   expect(filesMade()).toBe(1);
+});
+
+it('a shift it could not read holds the safety log’s files back too: its Excel file has a Time On Site sheet made from shifts', async () => {
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  passedOver('shift:sh-x');
+  let r = await open(SafetyLogScreen);
+  expect(timesShown(r, NOT_READ)).toBe(1);
+  offersNeitherFile(r);
+  await close();
+  // The time screens hold theirs, as before.
+  r = await open(PayrollScreen);
+  expect(timesShown(r, NOT_READ)).toBe(1);
+  expect(byId(r, 'export-payroll')).toHaveLength(0);
+  expect(byId(r, 'export-hours-file')).toHaveLength(0);
+  expect(filesMade()).toBe(0);
+});
+
+it('says when the crew’s records last came once that was more than 15 minutes ago: the rule, given now', () => {
+  const { lastCameWords, windowWords, STALE_AFTER_MS } = require('../../../domain/window') as typeof import('../../../domain/window');
+  const said = (now: number, web = false) => lastCameWords(useStore.getState(), now, web);
+  // Rounds run every five minutes while the app is open, so 15 minutes is several of them missed.
+  expect(STALE_AFTER_MS).toBe(15 * MIN);
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR, caughtUpAt: AT_2_14 });
+  // Fifteen minutes after the last catch-up, to the millisecond, nothing is said; any later, it is.
+  expect(said(AT_2_14 + 15 * MIN)).toBeNull();
+  expect(said(AT_2_14 + 15 * MIN + 1)).toBe(LAST_CAME_2_14);
+  expect(said(NOW)).toBe(LAST_CAME_2_14);
+  expect(said(NOW, true)).toBe(LAST_CAME_2_14_BROWSER);
+  // Read after midnight, the day is said too.
+  expect(said(new Date(2026, 10, 11, 0, 5).getTime())).toBe(
+    'The crew’s records last came on Tue, Nov 10 at 2:14 PM. Records made on other phones since then are not on this phone yet.',
+  );
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR, caughtUpAt: YESTERDAY_2_14 });
+  expect(said(NOW)).toBe(LAST_CAME_YESTERDAY);
+  // A catch-up that the phone's clock puts after now is not old.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR, caughtUpAt: NOW + MIN });
+  expect(said(NOW)).toBeNull();
+  // Before anything has come, the window's own words, that the phone is getting the crew's records, stand alone.
+  samsPhone({ keptFrom: null, wholeAt: null, caughtUpAt: null });
+  expect(said(NOW)).toBeNull();
+  expect(windowWords(useStore.getState(), NOV_1, false)).toBe(GETTING);
+  // A phone that left its company, one joined to a company it has read nothing of, and one never joined say nothing.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR, caughtUpAt: AT_2_14 });
+  leavesItsCompany();
+  expect(said(NOW)).toBeNull();
+  useStore.setState({ connectedCompany: { id: 'c-test-b', name: 'Test Pit B', role: 'supervisor', userId: 'u-sam', email: 'sam@example.test' } });
+  expect(said(NOW)).toBeNull();
+  samsPhone(null);
+  expect(said(NOW)).toBeNull();
+});
+
+it('says beside the files when the crew’s records last came over 15 minutes ago, and still makes them', async () => {
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR, caughtUpAt: AT_2_14 });
+  // Payroll: the warning, and both of its files.
+  let r = await open(PayrollScreen);
+  expect(timesShown(r, LAST_CAME_2_14)).toBe(1);
+  await tap(r, 'export-payroll');
+  await tap(r, 'export-hours-file');
+  await tap(r, 'hours-file-period');
+  expect(exports.exportReport).toHaveBeenCalledTimes(1);
+  expect(exports.exportCsv).toHaveBeenCalledTimes(1);
+  // October's period is before the window: after the warning the window says so, and holds its files.
+  await tap(r, 'period-prev');
+  saysInOrder(r, LAST_CAME_2_14, HELD_FROM_SEP_29);
+  expect(byId(r, 'export-payroll')).toHaveLength(0);
+  expect(byId(r, 'export-hours-file')).toHaveLength(0);
+  await close();
+
+  // One person's hours.
+  r = await open(PayrollEmployeeScreen, { employeeId: 'emp-bo', start: NOV_1, view: 'period' });
+  expect(timesShown(r, LAST_CAME_2_14)).toBe(1);
+  await close();
+
+  // The Time log: the warning, and the week's file.
+  r = await open(TimeLogsScreen);
+  expect(timesShown(r, LAST_CAME_2_14)).toBe(1);
+  await tap(r, 'export-week');
+  expect(exports.exportReport).toHaveBeenCalledTimes(2);
+  await close();
+
+  // The safety log: the warning, and both of its files.
+  r = await open(SafetyLogScreen);
+  expect(timesShown(r, LAST_CAME_2_14)).toBe(1);
+  await tap(r, 'export-inspector-pdf');
+  await tap(r, 'export-safety');
+  expect(exports.exportPdf).toHaveBeenCalledTimes(1);
+  expect(exports.exportReport).toHaveBeenCalledTimes(3);
+  // The last 12 months are before the window: after the warning, the safety log's own words, and neither file.
+  await tapWords(r, 'Last 12 months');
+  saysInOrder(r, LAST_CAME_2_14, SAFETY_FROM_SEP_29);
+  offersNeitherFile(r);
+  // A round catches up: the warning goes.
+  await tapWords(r, 'Today');
+  await windowBecomes({ keptFrom: SEP_29, wholeAt: NOW - HOUR, caughtUpAt: NOW - MIN });
+  expect(shown(r)).not.toContain('The crew’s records last came');
+  expect(byId(r, 'export-safety')).not.toHaveLength(0);
+});
+
+it('gives the day once the crew’s records last came before today, and speaks of this browser on the web', async () => {
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR, caughtUpAt: YESTERDAY_2_14 });
+  let r = await open(PayrollScreen);
+  expect(timesShown(r, LAST_CAME_YESTERDAY)).toBe(1);
+  await close();
+  r = await open(SafetyLogScreen);
+  expect(timesShown(r, LAST_CAME_YESTERDAY)).toBe(1);
+  await close();
+
+  os = jest.replaceProperty(Platform, 'OS', 'web');
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR, caughtUpAt: AT_2_14 });
+  r = await open(PayrollScreen);
+  expect(timesShown(r, LAST_CAME_2_14_BROWSER)).toBe(1);
+  expect(shown(r)).not.toContain(LAST_CAME_2_14);
+  await close();
+  r = await open(PayrollEmployeeScreen, { employeeId: 'emp-bo', start: NOV_1, view: 'period' });
+  expect(timesShown(r, LAST_CAME_2_14_BROWSER)).toBe(1);
+  await close();
+  r = await open(TimeLogsScreen);
+  expect(timesShown(r, LAST_CAME_2_14_BROWSER)).toBe(1);
+  await close();
+  r = await open(SafetyLogScreen);
+  expect(timesShown(r, LAST_CAME_2_14_BROWSER)).toBe(1);
+  expect(shown(r)).not.toContain(LAST_CAME_2_14);
+});
+
+it('says nothing more before anything of the crew’s has come: "Getting the crew’s records…" stands alone', async () => {
+  samsPhone({ keptFrom: null, wholeAt: null, caughtUpAt: null });
+  let r = await open(PayrollScreen);
+  expect(timesShown(r, GETTING)).toBe(1);
+  expect(shown(r)).not.toContain('The crew’s records last came');
+  await close();
+  r = await open(SafetyLogScreen);
+  expect(timesShown(r, SAFETY_GETTING)).toBe(1);
+  expect(shown(r)).not.toContain('The crew’s records last came');
+});
+
+it('while MineMuster has stopped for the company: what each says beside its files, in order, and which files it makes', () => {
+  const { besideTimeFiles, besideSafetyFiles } = require('../../../domain/window') as typeof import('../../../domain/window');
+  const time = (start: number, stopped: boolean, web = false) => besideTimeFiles(useStore.getState(), start, NOW, web, stopped);
+  const safety = (start: number, stopped: boolean, web = false) => besideSafetyFiles(useStore.getState(), start, NOW, web, stopped);
+  // Read whole before it stopped, and last caught up yesterday.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR, caughtUpAt: YESTERDAY_2_14 });
+  expect(time(NOV_1, false)).toEqual({ said: [LAST_CAME_YESTERDAY], held: false });
+  expect(time(NOV_1, true)).toEqual({ said: [STOPPED, LAST_CAME_YESTERDAY], held: false });
+  expect(time(OCT_1, true)).toEqual({ said: [STOPPED, LAST_CAME_YESTERDAY, HELD_FROM_SEP_29], held: true });
+  expect(safety(NOV_1, false)).toEqual({ said: [LAST_CAME_YESTERDAY], held: false });
+  expect(safety(NOV_1, true)).toEqual({ said: [SAFETY_STOPPED, LAST_CAME_YESTERDAY], held: false });
+  // Before the window the safety log makes its files all the same, from what the phone holds.
+  expect(safety(OCT_1, false)).toEqual({ said: [LAST_CAME_YESTERDAY, SAFETY_FROM_SEP_29], held: true });
+  expect(safety(OCT_1, true)).toEqual({ said: [SAFETY_STOPPED, LAST_CAME_YESTERDAY, SAFETY_FROM_SEP_29], held: false });
+  // In a browser, a browser's words.
+  expect(time(NOV_1, true, true).said[0]).toBe(STOPPED_BROWSER);
+  expect(safety(NOV_1, true, true).said[0]).toBe(SAFETY_STOPPED_BROWSER);
+
+  // Not read whole before it stopped: the stop is said in place of "Getting the crew's records…", since no more come.
+  samsPhone({ keptFrom: null, wholeAt: null });
+  expect(time(NOV_1, false)).toEqual({ said: [GETTING], held: true });
+  expect(time(NOV_1, true)).toEqual({ said: [STOPPED], held: true });
+  expect(safety(NOV_1, false)).toEqual({ said: [SAFETY_GETTING], held: true });
+  expect(safety(NOV_1, true)).toEqual({ said: [SAFETY_STOPPED], held: false });
+
+  // A record of their kinds it could not read is said after the stop. The time screens hold their files; the safety log makes its.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  passedOver('shift:sh-x');
+  expect(time(NOV_1, true)).toEqual({ said: [STOPPED, NOT_READ], held: true });
+  expect(safety(NOV_1, true)).toEqual({ said: [SAFETY_STOPPED, NOT_READ], held: false });
+
+  // A phone that left its company says nothing of it, and makes its files as ever.
+  leavesItsCompany();
+  expect(time(OCT_1, true)).toEqual({ said: [], held: false });
+  expect(safety(OCT_1, true)).toEqual({ said: [], held: false });
+});
+
+it('the safety log makes both files from what the phone holds while MineMuster has stopped for the company, and says so first', async () => {
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR, caughtUpAt: YESTERDAY_2_14 });
+  await companyStopped(true);
+  const r = await open(SafetyLogScreen);
+  // Today: the stop, then when the crew's records last came, and both files.
+  saysInOrder(r, SAFETY_STOPPED, LAST_CAME_YESTERDAY);
+  await tap(r, 'export-inspector-pdf');
+  await tap(r, 'export-safety');
+  // The last 12 months are before the window: both files all the same, with the window's own words last.
+  await tapWords(r, 'Last 12 months');
+  saysInOrder(r, SAFETY_STOPPED, LAST_CAME_YESTERDAY, SAFETY_FROM_SEP_29);
+  await tap(r, 'export-inspector-pdf');
+  await tap(r, 'export-safety');
+  // Not read whole before it stopped: no "Getting the crew's records…", since no more come, and both files.
+  await windowBecomes({ keptFrom: null, wholeAt: null });
+  expect(shown(r)).not.toContain(SAFETY_GETTING);
+  saysInOrder(r, SAFETY_STOPPED, LAST_CAME_YESTERDAY);
+  const pdf = pressOf(byId(r, 'export-inspector-pdf')[0]);
+  const excel = pressOf(byId(r, 'export-safety')[0]);
+  await act(async () => pdf());
+  await act(async () => excel());
+  expect(exports.exportPdf).toHaveBeenCalledTimes(3);
+  expect(exports.exportReport).toHaveBeenCalledTimes(3);
+  // MineMuster starts again before the crew's records have all come: the window holds both files back once more,
+  // and a tap that lands as it starts makes none.
+  await companyStopped(false);
+  await act(async () => pdf());
+  await act(async () => excel());
+  expect(filesMade()).toBe(6);
+  expect(shown(r)).not.toContain(SAFETY_STOPPED);
+  expect(shown(r)).toContain(SAFETY_GETTING);
+  offersNeitherFile(r);
+});
+
+it('Payroll, one person’s hours and the Time log say MineMuster has stopped in place of "Getting the crew’s records…", and make or hold their files as the window says', async () => {
+  // Not read whole before it stopped.
+  samsPhone({ keptFrom: null, wholeAt: null });
+  await companyStopped(true);
+  let r = await open(PayrollScreen);
+  expect(timesShown(r, STOPPED)).toBe(1);
+  expect(shown(r)).not.toContain('Getting the crew’s records');
+  expect(byId(r, 'export-payroll')).toHaveLength(0);
+  expect(byId(r, 'export-hours-file')).toHaveLength(0);
+  // Read whole, and last caught up yesterday: this month's files are made, with the stop said first.
+  await windowBecomes({ keptFrom: SEP_29, wholeAt: NOW - HOUR, caughtUpAt: YESTERDAY_2_14 });
+  saysInOrder(r, STOPPED, LAST_CAME_YESTERDAY);
+  await tap(r, 'export-payroll');
+  expect(exports.exportReport).toHaveBeenCalledTimes(1);
+  // October's period is before the window: the stop, then the warning, then the window's own words, and no file.
+  await tap(r, 'period-prev');
+  saysInOrder(r, STOPPED, LAST_CAME_YESTERDAY, HELD_FROM_SEP_29);
+  expect(byId(r, 'export-payroll')).toHaveLength(0);
+  await close();
+
+  // One person's hours, not read whole before it stopped.
+  samsPhone({ keptFrom: null, wholeAt: null });
+  r = await open(PayrollEmployeeScreen, { employeeId: 'emp-bo', start: NOV_1, view: 'period' });
+  expect(timesShown(r, STOPPED)).toBe(1);
+  expect(shown(r)).not.toContain('Getting the crew’s records');
+  await close();
+
+  // The Time log: no file until the window holds the week whole.
+  r = await open(TimeLogsScreen);
+  expect(timesShown(r, STOPPED)).toBe(1);
+  expect(shown(r)).not.toContain('Getting the crew’s records');
+  expect(byId(r, 'export-week')).toHaveLength(0);
+  await windowBecomes({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  expect(timesShown(r, STOPPED)).toBe(1);
+  await tap(r, 'export-week');
+  expect(exports.exportReport).toHaveBeenCalledTimes(2);
+  // MineMuster starts again: the stop is no longer said.
+  await companyStopped(false);
+  expect(shown(r)).not.toContain('MineMuster has stopped');
+});
+
+it('a phone that left its company says nothing of MineMuster stopping, and makes every file as ever', async () => {
+  samsPhone({ keptFrom: SEP_29, wholeAt: null });
+  leavesItsCompany();
+  await companyStopped(true);
+  let r = await open(PayrollScreen);
+  expect(shown(r)).not.toContain('MineMuster has stopped');
+  await tap(r, 'export-payroll');
+  await close();
+  r = await open(SafetyLogScreen);
+  await tapWords(r, 'Last 12 months');
+  expect(shown(r)).not.toContain('MineMuster has stopped');
+  await tap(r, 'export-inspector-pdf');
+  await tap(r, 'export-safety');
+  expect(filesMade()).toBe(3);
+});
+
+it('says MineMuster has stopped in a browser’s words on the web', async () => {
+  os = jest.replaceProperty(Platform, 'OS', 'web');
+  samsPhone({ keptFrom: null, wholeAt: null });
+  await companyStopped(true);
+  let r = await open(PayrollScreen);
+  expect(timesShown(r, STOPPED_BROWSER)).toBe(1);
+  expect(shown(r)).not.toContain(STOPPED);
+  await close();
+  r = await open(PayrollEmployeeScreen, { employeeId: 'emp-bo', start: NOV_1, view: 'period' });
+  expect(timesShown(r, STOPPED_BROWSER)).toBe(1);
+  await close();
+  r = await open(TimeLogsScreen);
+  expect(timesShown(r, STOPPED_BROWSER)).toBe(1);
+  await close();
+  r = await open(SafetyLogScreen);
+  expect(timesShown(r, SAFETY_STOPPED_BROWSER)).toBe(1);
+  expect(shown(r)).not.toContain('this phone');
+  await tap(r, 'export-inspector-pdf');
+  await tap(r, 'export-safety');
+  expect(filesMade()).toBe(2);
 });

@@ -10,10 +10,11 @@ import { useSpans } from '../../components/useSpans';
 import { computePayroll, sumPayroll } from '../../domain/payroll';
 import { overtimeSummary } from '../../domain/time';
 import { isCurrentSpan, spanLabel, stepSpan, SPAN_NAME, type SpanKind } from '../../domain/spans';
-import { windowWords } from '../../domain/window';
+import { besideTimeFiles, windowWords } from '../../domain/window';
 import type { ScreenProps } from '../../navigation/types';
 import { exportCsv, exportReport } from '../../services/exportReport';
 import { payrollHoursFile, payrollReport } from '../../services/reports';
+import { useSyncStatus } from '../../services/sync';
 import { useRules, useStore } from '../../store/useStore';
 import { color, radius, space } from '../../theme/theme';
 import { fmtHrs, listName, peopleCount } from '../../util/format';
@@ -51,9 +52,14 @@ export function PayrollScreen({ navigation }: ScreenProps<'Payroll'>) {
   const fromTheOffice = useStore((s) => !!s.connectedCompany);
   const caughtUp = useStore((s) => s.receiving?.caughtUpAt != null && s.receiving.cursor > 0);
   // A phone joined to its company holds the crew's time only so far back, and all of it only once it has read
-  // every record. Of a span it does not hold whole it says so where the file buttons are, and makes no file.
+  // every record. Of a span it does not hold whole it says so where the file buttons are, and makes no file. Beside
+  // them it says first that MineMuster has stopped for the company, when it has, and when the crew's records last
+  // came, once that was over 15 minutes ago (besideTimeFiles).
   const web = Platform.OS === 'web';
-  const held = useStore((s) => windowWords(s, start, web));
+  const connectedCompany = useStore((s) => s.connectedCompany);
+  const receiving = useStore((s) => s.receiving);
+  const stopped = useSyncStatus((s) => s.trouble === 'closed');
+  const beside = besideTimeFiles({ connectedCompany, receiving, settings: { workweekStartsOn: startsOn } }, start, now, web, stopped);
   /** Asked again as a file is made, of the records it is made from: the window can move after the screen drew. */
   const heldNow = () => windowWords(useStore.getState(), start, web) !== null;
   const hoursFile = (layout: 'day' | 'period') => {
@@ -75,26 +81,29 @@ export function PayrollScreen({ navigation }: ScreenProps<'Payroll'>) {
       sub="Hours as decimals, lunch already taken off"
       onBack={navigation.goBack}
       footer={
-        held ? (
-          <Notice tone="warn" icon={TriangleAlert} title={held} />
-        ) : (
-          <>
-            <Button testID="export-hours-file" label="Payroll hours file" icon={FileText} kind="outline" onPress={() => setFileOpen(true)} />
-            <Button
-              testID="export-payroll"
-              label="Export to Excel"
-              icon={FileSpreadsheet}
-              kind="yellow"
-              onPress={() =>
-                !heldNow() &&
-                exportReport(
-                  () => payrollReport({ ...useStore.getState() }, { start, end, payDate: span.payDate }, Date.now()),
-                  files.choose,
-                )
-              }
-            />
-          </>
-        )
+        <>
+          {beside.said.map((words) => (
+            <Notice key={words} tone="warn" icon={TriangleAlert} title={words} />
+          ))}
+          {beside.held ? null : (
+            <>
+              <Button testID="export-hours-file" label="Payroll hours file" icon={FileText} kind="outline" onPress={() => setFileOpen(true)} />
+              <Button
+                testID="export-payroll"
+                label="Export to Excel"
+                icon={FileSpreadsheet}
+                kind="yellow"
+                onPress={() =>
+                  !heldNow() &&
+                  exportReport(
+                    () => payrollReport({ ...useStore.getState() }, { start, end, payDate: span.payDate }, Date.now()),
+                    files.choose,
+                  )
+                }
+              />
+            </>
+          )}
+        </>
       }
     >
       <Segmented<SpanKind>

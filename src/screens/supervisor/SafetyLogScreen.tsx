@@ -6,11 +6,12 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { Button, Chips, Divider, EmptyState, Notice, Page, Panel, Row, Segmented, Tag, Txt, UnitPlate } from '../../components/ui';
 import { examFindings, examResult, shiftLabel } from '../../domain/areaExam';
 import { cardsBetween } from '../../domain/checklistCard';
-import { safetyWindowWords } from '../../domain/window';
+import { besideSafetyFiles } from '../../domain/window';
 import type { ScreenProps } from '../../navigation/types';
 import { exportPdf, exportReport } from '../../services/exportReport';
 import { inspectorReport } from '../../services/inspectorReport';
 import { safetyReport } from '../../services/reports';
+import { useSyncStatus } from '../../services/sync';
 import { employeeName, useStore } from '../../store/useStore';
 import { color, radius, space } from '../../theme/theme';
 import { addDays, fmtDateTime, fmtRelativeDay, startOfDay } from '../../util/format';
@@ -42,11 +43,17 @@ export function SafetyLogScreen({ navigation }: ScreenProps<'SafetyLog'>) {
   // A phone joined to its company holds other people's closed checklists and exams only so far back, and all of
   // them only once it has read every record. Both files are the record of their range: the PDF for an inspector
   // says so of itself. Of a range the phone does not hold whole the screen says so in one notice where the two
-  // buttons are, and makes neither file, whether or not the company keeps time (safetyWindowWords).
+  // buttons are, and makes neither file, whether or not the company keeps time (safetyWindowWords). While
+  // MineMuster has stopped for the company it makes both from what the phone holds, and says so first; and it
+  // says when the crew's records last came, once that was over 15 minutes ago (besideSafetyFiles).
   const web = Platform.OS === 'web';
-  const held = useStore((s) => safetyWindowWords(s, from, web));
-  /** Asked again as a file is made, of the records it is made from: the window can move after the screen drew. */
-  const heldNow = () => safetyWindowWords(useStore.getState(), from, web) !== null;
+  const connectedCompany = useStore((s) => s.connectedCompany);
+  const receiving = useStore((s) => s.receiving);
+  const startsOn = useStore((s) => s.settings.workweekStartsOn);
+  const stopped = useSyncStatus((s) => s.trouble === 'closed');
+  const beside = besideSafetyFiles({ connectedCompany, receiving, settings: { workweekStartsOn: startsOn } }, from, now, web, stopped);
+  /** Asked again as a file is made, of the records it is made from: the window can move after the screen drew, and MineMuster can start again. */
+  const heldNow = () => besideSafetyFiles(useStore.getState(), from, Date.now(), web, useSyncStatus.getState().trouble === 'closed').held;
 
   return (
     <Page
@@ -54,27 +61,30 @@ export function SafetyLogScreen({ navigation }: ScreenProps<'SafetyLog'>) {
       title="Checklists and exams"
       onBack={navigation.goBack}
       footer={
-        held ? (
-          <Notice tone="warn" icon={TriangleAlert} title={held} />
-        ) : (
-          <>
-            {/* The records an MSHA inspector asks for, as one PDF with the date and time on every record. */}
-            <Button
-              testID="export-inspector-pdf"
-              label="PDF for an MSHA inspector"
-              icon={FileText}
-              kind="outline"
-              onPress={() => !heldNow() && exportPdf(() => inspectorReport({ ...useStore.getState() }, from, to, Date.now()), files.choose)}
-            />
-            <Button
-              testID="export-safety"
-              label="Export safety log to Excel"
-              icon={FileSpreadsheet}
-              kind="ink"
-              onPress={() => !heldNow() && exportReport(() => safetyReport({ ...useStore.getState() }, from, to, Date.now()), files.choose)}
-            />
-          </>
-        )
+        <>
+          {beside.said.map((words) => (
+            <Notice key={words} tone="warn" icon={TriangleAlert} title={words} />
+          ))}
+          {beside.held ? null : (
+            <>
+              {/* The records an MSHA inspector asks for, as one PDF with the date and time on every record. */}
+              <Button
+                testID="export-inspector-pdf"
+                label="PDF for an MSHA inspector"
+                icon={FileText}
+                kind="outline"
+                onPress={() => !heldNow() && exportPdf(() => inspectorReport({ ...useStore.getState() }, from, to, Date.now()), files.choose)}
+              />
+              <Button
+                testID="export-safety"
+                label="Export safety log to Excel"
+                icon={FileSpreadsheet}
+                kind="ink"
+                onPress={() => !heldNow() && exportReport(() => safetyReport({ ...useStore.getState() }, from, to, Date.now()), files.choose)}
+              />
+            </>
+          )}
+        </>
       }
     >
       <Segmented<Tab>
@@ -170,7 +180,7 @@ export function SafetyLogScreen({ navigation }: ScreenProps<'SafetyLog'>) {
       {/* The number on the tab is every record in the range. Say so when the list under it is shorter, and point to the Excel file only while it is made. */}
       {shown > SHOWN ? (
         <Txt v="small" c={color.silica} style={{ paddingHorizontal: 4 }}>
-          Showing the latest {SHOWN} of {shown}.{held ? '' : ' The Excel export has all of them.'}
+          Showing the latest {SHOWN} of {shown}.{beside.held ? '' : ' The Excel export has all of them.'}
         </Txt>
       ) : null}
       {files.sheet}

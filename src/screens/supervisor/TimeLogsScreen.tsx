@@ -6,10 +6,11 @@ import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Button, EmptyState, IconButton, Notice, Page, Panel, Row, Tag, Txt, Divider } from '../../components/ui';
 import { flagTone } from '../../components/WeekSheet';
 import { backFromLunchAt, FLAG_LABEL, shiftFlags, shiftTotals } from '../../domain/time';
-import { windowWords } from '../../domain/window';
+import { besideTimeFiles, windowWords } from '../../domain/window';
 import type { ScreenProps } from '../../navigation/types';
 import { exportReport } from '../../services/exportReport';
 import { payrollReport } from '../../services/reports';
+import { useSyncStatus } from '../../services/sync';
 import { employeeName, useRules, useStore } from '../../store/useStore';
 import { color, radius, space } from '../../theme/theme';
 import { addDays, fmtDate, fmtDistance, fmtHrs, fmtRelativeDay, fmtTime, listName, startOfDay, startOfWeek } from '../../util/format';
@@ -28,9 +29,13 @@ export function TimeLogsScreen({ navigation }: ScreenProps<'TimeLogs'>) {
   const files = useFileChoice();
   // A phone joined to its company holds the crew's time only so far back, and all of it only once it has read
   // every record. The file is the week of the day shown: of a week it does not hold whole it says so where the
-  // button is, and makes no file.
+  // button is, and makes no file. Beside it, it says first that MineMuster has stopped for the company, when it
+  // has, and when the crew's records last came, once that was over 15 minutes ago (besideTimeFiles).
   const web = Platform.OS === 'web';
-  const held = useStore((s) => windowWords(s, day, web));
+  const connectedCompany = useStore((s) => s.connectedCompany);
+  const receiving = useStore((s) => s.receiving);
+  const stopped = useSyncStatus((s) => s.trouble === 'closed');
+  const beside = besideTimeFiles({ connectedCompany, receiving, settings: { workweekStartsOn: startsOn } }, day, now, web, stopped);
 
   const next = addDays(day, 1);
   const isToday = day >= startOfDay(now);
@@ -52,24 +57,27 @@ export function TimeLogsScreen({ navigation }: ScreenProps<'TimeLogs'>) {
       sub="Tap a line for locations and corrections"
       onBack={navigation.goBack}
       footer={
-        held ? (
-          <Notice tone="warn" icon={TriangleAlert} title={held} />
-        ) : (
-          <Button
-            testID="export-week"
-            label="Export this week to Excel"
-            icon={FileSpreadsheet}
-            kind="ink"
-            onPress={() =>
-              // Asked again as the file is made, of the records it is made from: the window can move after the screen drew.
-              windowWords(useStore.getState(), day, web) === null &&
-              exportReport(() => {
-                const weekStart = startOfWeek(day, startsOn);
-                return payrollReport({ ...useStore.getState() }, { start: weekStart, end: addDays(weekStart, 7) }, Date.now());
-              }, files.choose)
-            }
-          />
-        )
+        <>
+          {beside.said.map((words) => (
+            <Notice key={words} tone="warn" icon={TriangleAlert} title={words} />
+          ))}
+          {beside.held ? null : (
+            <Button
+              testID="export-week"
+              label="Export this week to Excel"
+              icon={FileSpreadsheet}
+              kind="ink"
+              onPress={() =>
+                // Asked again as the file is made, of the records it is made from: the window can move after the screen drew.
+                windowWords(useStore.getState(), day, web) === null &&
+                exportReport(() => {
+                  const weekStart = startOfWeek(day, startsOn);
+                  return payrollReport({ ...useStore.getState() }, { start: weekStart, end: addDays(weekStart, 7) }, Date.now());
+                }, files.choose)
+              }
+            />
+          )}
+        </>
       }
     >
       <View style={styles.nav}>
