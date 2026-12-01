@@ -135,6 +135,28 @@ describe('record_problem', () => {
     assert.deepEqual(unsaid, []);
   });
 
+  it('names each variant of a good record as the phones do, and takes the ones they read', async () => {
+    // One value of a good case set at a path to the variant's JSON text, which PostgreSQL reads itself, so a
+    // number JSON.parse reads as Infinity reaches record_problem as written.
+    const rows = await db.adminRows(
+      `select v.n, b.value ->> 'kind' as kind, v.value ->> 'base' as base, v.value -> 'path' as path, v.value ->> 'json' as json,
+              v.value ->> 'problem' as phone, (x.data #> x.path) = (v.value ->> 'json')::jsonb as applied,
+              public.record_problem(b.value ->> 'kind', b.value ->> 'id', x.data) as problem
+       from pg_catalog.jsonb_array_elements($1::jsonb -> 'variants') with ordinality as v(value, n)
+       join pg_catalog.jsonb_array_elements($1::jsonb -> 'good') as b(value) on b.value ->> 'id' = v.value ->> 'base'
+       cross join lateral (
+         select p.path, pg_catalog.jsonb_set(b.value -> 'data', p.path, (v.value ->> 'json')::jsonb) as data
+         from (select array(select t.key from pg_catalog.jsonb_array_elements_text(v.value -> 'path') with ordinality as t(key, i) order by t.i) as path) as p
+       ) as x
+       order by v.n`,
+      [FIXTURE_TEXT],
+    );
+    assert.equal(rows.length, FIXTURE.variants.length, 'each variant has one good case as its base');
+    assert.deepEqual(rows.filter((r) => !r.applied).map((r) => r.n), [], 'each variant sets a value where its path is');
+    const wrong = rows.filter((r) => r.problem !== (r.phone === null ? null : SAYS[r.kind][r.phone]));
+    assert.deepEqual(wrong.map(({ base, path, json, phone, problem }) => ({ base, path, json, phone, problem })), []);
+  });
+
   it('reads a shift as blank exactly when String.prototype.trim leaves nothing of it', async () => {
     // Every character Unicode counts as white space, and those near it that are not: ASCII and Latin-1
     // (controls, no-break space, next line), the Ogham space mark, the Mongolian vowel separator, General
@@ -165,6 +187,11 @@ describe('record_problem', () => {
       }
       // A row with no id is no row's.
       assert.equal(await problemOf(kind, null, JSON.stringify(record)), NOT_ITS_ID, kind);
+      // An id that is not text but prints as the row's id: its type is checked, not only its text.
+      for (const [rowId, id] of [['7', 7], ['true', true]]) {
+        assert.equal(await problemOf(kind, rowId, JSON.stringify(sampleRecord(kind, rowId))), null, `${kind} "${rowId}"`);
+        assert.equal(await problemOf(kind, rowId, JSON.stringify({ ...sampleRecord(kind, rowId), id })), NOT_ITS_ID, `${kind} ${rowId}`);
+      }
     }
   });
 
