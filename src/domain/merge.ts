@@ -60,7 +60,7 @@ export { KEEP_BYTES, keepFrom, trimReceived } from './keep';
  *   added goes to the company on top of the version it was put on. A request's
  *   completion made here that onTop does not take also takes back the date
  *   fixed it wrote on the phone's copy of its exam, unless the company holds
- *   that copy as it is: a date fixed the company holds is never taken back.
+ *   that copy as it is, as every date fixed on it is then the company's.
  *
  * In a browser (`web`) every sentence says "this browser" where it would say
  * "this phone".

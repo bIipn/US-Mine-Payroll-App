@@ -94,7 +94,8 @@ export function windowWords(state: WindowState, spanStart: number, web: boolean)
  * that it holds the records of its period, and the Excel safety log lists them all, so one made from part of
  * them would be handed over as the whole. Whether the company keeps time has nothing to do with it. The
  * office dashboard makes both files from the whole record. The same holds while the phone holds a checklist, a
- * use of a unit, an exam or a request it could not read.
+ * use of a unit, an exam, a request or a shift it could not read (the Excel file's Time On Site sheet lists
+ * shifts).
  *
  * These are the safety log's own words, written here and nowhere else. In a browser they speak of the browser,
  * never the phone.
