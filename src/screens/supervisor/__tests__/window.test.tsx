@@ -1,13 +1,15 @@
-// The window on the time screens. A supervisor's phone joined to its company holds other people's closed
-// hours only so far back (receiving.keptFrom), and all of them only once it has read every kind of record
-// to the end (receiving.wholeAt). Hours are figured over whole workweeks, so a span whose first workweek
-// starts before the window is short of hours: Payroll, the Time log, one person's hours and the safety log
-// say how far back the phone holds the crew's time, and no file is made of such a span, nor of any span
-// before the first full read, nor while the phone does not yet know where its records start (a null keptFrom
-// on a joined phone is not known yet, never everything). A phone never joined to a company has no window: it
-// says neither sentence and makes its files as ever. The safety log is safety's own record: only its Excel
-// file draws on the crew's hours, and only where the company keeps time. The exports are stand-ins that count
-// what was asked of them. Everyone and everything here is made up.
+// The window on the supervisor's screens. A supervisor's phone joined to its company holds other people's
+// closed records only so far back (receiving.keptFrom), and all of them only once it has read every kind of
+// record to the end (receiving.wholeAt). Hours are figured over whole workweeks, so a span whose first workweek
+// starts before the window is short of hours: Payroll, the Time log and one person's hours say how far back
+// the phone holds the crew's time, and no file is made of such a span, nor of any span before the first full
+// read, nor while the phone does not yet know where its records start (a null keptFrom on a joined phone is
+// not known yet, never everything), whatever the company's time switch says. The safety log goes by the same
+// window in words of its own: the phone holds other people's closed checklists and exams no further back than
+// their hours, so of a range it does not hold whole it makes neither the PDF for an MSHA inspector nor its
+// Excel file, whether or not the company keeps time. The window speaks only on a phone joined to its company
+// now: one that never joined, and one that left its company, say neither sentence and make their files as
+// ever. The exports are stand-ins that count what was asked of them. Everyone and everything here is made up.
 import type { Platform as PlatformType } from 'react-native';
 
 import type { AreaExam, Employee } from '../../../domain/types';
@@ -69,6 +71,10 @@ const BROWSER_FROM_SEP_29 = 'This browser holds the crew’s time from Tue, Sep 
 const HELD_FROM_NOV_2 = 'This phone holds the crew’s time from Mon, Nov 2. Older hours are on the office dashboard.';
 const BROWSER_FROM_NOV_2 = 'This browser holds the crew’s time from Mon, Nov 2. Older hours are on the office dashboard.';
 const GETTING = 'Getting the crew’s records. Payroll may be missing hours until they come.';
+/** The safety log's own words, of the checklists and exams the same window holds. */
+const SAFETY_FROM_SEP_29 = 'This phone holds the crew’s checklists and exams from Tue, Sep 29. Older ones are on the office dashboard.';
+const SAFETY_BROWSER_FROM_SEP_29 = 'This browser holds the crew’s checklists and exams from Tue, Sep 29. Older ones are on the office dashboard.';
+const SAFETY_GETTING = 'Getting the crew’s records. Checklists and exams may be missing until they come.';
 
 let clock: jest.SpyInstance | null = null;
 beforeEach(() => {
@@ -114,6 +120,11 @@ function samsPhone(window: PhoneWindow | null, company: { timeClock?: false } = 
     syncedWith: window ? 'c-test-a' : null,
     receiving: window ? { ...receive.freshReceiving('c-test-a', 'supervisor'), reads: receive.RECEIVE_READS, cursor: 40, caughtUpAt: NOW - HOUR, ...window } : null,
   });
+}
+/** The phone leaves its company. It is joined to none now, and what it knew of receiving is still in the store. */
+function leavesItsCompany() {
+  useStore.setState({ connectedCompany: null });
+  expect(useStore.getState().receiving).not.toBeNull();
 }
 /** The window moves while a screen is open: a trim, or a read that starts again. */
 const windowBecomes = (window: PhoneWindow) =>
@@ -171,11 +182,13 @@ afterEach(async () => {
 });
 
 const filesMade = () => exports.exportReport.mock.calls.length + exports.exportPdf.mock.calls.length + exports.exportCsv.mock.calls.length;
-/** Neither sentence is on the screen. */
+/** Neither sentence is on the screen: not of the crew's time, and not of their checklists and exams. */
 function saysNeither(r: Root) {
-  expect(shown(r)).not.toContain('holds the crew’s time');
+  expect(shown(r)).not.toContain('holds the crew’s');
   expect(shown(r)).not.toContain('Getting the crew’s records');
 }
+/** How many times these words are on the screen. */
+const timesShown = (r: Root, words: string) => shown(r).split(words).length - 1;
 
 it('warns for a period whose first workweek starts before keptFrom, though the period itself does not', async () => {
   // The one rule, by itself. October's period starts two days inside the window, and the workweek it starts in
@@ -247,7 +260,7 @@ it('makes no payroll, time log or safety log file for a span before the window',
   await close();
   exports.exportReport.mockClear();
 
-  // The safety log's Excel file has the crew's time on site in it. Today is inside the window.
+  // The safety log goes by the same window, and says so in its own words. Today is inside it.
   samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
   r = await open(SafetyLogScreen);
   saysNeither(r);
@@ -255,7 +268,7 @@ it('makes no payroll, time log or safety log file for a span before the window',
   expect(exports.exportReport).toHaveBeenCalledTimes(1);
   // The last 12 months are not.
   await tapWords(r, 'Last 12 months');
-  expect(shown(r)).toContain(HELD_FROM_SEP_29);
+  expect(shown(r)).toContain(SAFETY_FROM_SEP_29);
   expect(byId(r, 'export-safety')).toHaveLength(0);
   expect(exports.exportReport).toHaveBeenCalledTimes(1);
 });
@@ -295,7 +308,7 @@ it('makes no payroll file before the first full read, and says "Getting the crew
   expect(byId(log, 'export-week')).toHaveLength(0);
   await close();
   const safety = await open(SafetyLogScreen);
-  expect(shown(safety)).toContain(GETTING);
+  expect(shown(safety)).toContain(SAFETY_GETTING);
   expect(byId(safety, 'export-safety')).toHaveLength(0);
   expect(filesMade()).toBe(0);
 });
@@ -315,10 +328,7 @@ it('takes a null keptFrom on a joined phone for not known yet, never for everyth
   expect(windowWords(useStore.getState(), NOV_1, false)).toBeNull();
   expect(windowWords(useStore.getState(), OCT_1, false)).toBe(HELD_FROM_SEP_29);
 
-  // Only where the company keeps time, as ever: with none kept there are no hours to wait for.
-  samsPhone({ keptFrom: null, wholeAt: NOW - HOUR }, { timeClock: false });
-  expect(windowWords(useStore.getState(), NOV_1, false)).toBeNull();
-  // And a phone never joined to a company has no window at all.
+  // A phone never joined to a company has no window at all.
   samsPhone(null);
   expect(windowWords(useStore.getState(), new Date(2025, 0, 1).getTime(), false)).toBeNull();
 });
@@ -358,7 +368,7 @@ it('says "Getting the crew’s records…" and makes no file while the phone has
   exports.exportReport.mockClear();
   exports.exportCsv.mockClear();
 
-  // The Time log, one person's hours and the safety log's Excel file go by the same rule.
+  // The Time log, one person's hours and the safety log go by the same rule, the safety log in its own words.
   samsPhone({ keptFrom: null, wholeAt: NOW - HOUR });
   r = await open(TimeLogsScreen);
   expect(shown(r)).toContain(GETTING);
@@ -368,7 +378,7 @@ it('says "Getting the crew’s records…" and makes no file while the phone has
   expect(shown(r)).toContain(GETTING);
   await close();
   r = await open(SafetyLogScreen);
-  expect(shown(r)).toContain(GETTING);
+  expect(shown(r)).toContain(SAFETY_GETTING);
   expect(byId(r, 'export-safety')).toHaveLength(0);
   expect(filesMade()).toBe(0);
 });
@@ -389,11 +399,6 @@ it('speaks of this browser on the web', async () => {
   await close();
 
   r = await open(PayrollEmployeeScreen, { employeeId: 'emp-bo', start: OCT_1, view: 'period' });
-  saysBrowser(r);
-  await close();
-
-  r = await open(SafetyLogScreen);
-  await tapWords(r, 'Last 12 months');
   saysBrowser(r);
   await close();
 
@@ -460,33 +465,288 @@ it('says it on one person’s hours too', async () => {
   expect(shown(r)).toContain(GETTING);
 });
 
-it('the safety log holds back only the file that draws on the crew’s hours, and only where the company keeps time', async () => {
-  // The PDF for an MSHA inspector has no hours in it: it is made for any range, and before the first full read.
-  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
-  let r = await open(SafetyLogScreen);
-  await tapWords(r, 'Last 12 months');
-  expect(shown(r)).toContain(HELD_FROM_SEP_29);
+/** Neither of the safety log's two files can be asked for: the PDF for an MSHA inspector, and the Excel safety log. */
+function offersNeitherFile(r: Root) {
+  expect(byId(r, 'export-inspector-pdf')).toHaveLength(0);
   expect(byId(r, 'export-safety')).toHaveLength(0);
-  await tap(r, 'export-inspector-pdf');
-  expect(exports.exportPdf).toHaveBeenCalledTimes(1);
-  await windowBecomes({ keptFrom: null, wholeAt: null });
-  expect(shown(r)).toContain(GETTING);
-  await tap(r, 'export-inspector-pdf');
-  expect(exports.exportPdf).toHaveBeenCalledTimes(2);
-  expect(exports.exportReport).not.toHaveBeenCalled();
+}
+
+it('the safety log makes neither file for a range before the window, and says "This phone holds the crew’s checklists and exams from Tue, Sep 29. Older ones are on the office dashboard."', async () => {
+  const { safetyWindowWords } = require('../../../domain/window') as typeof import('../../../domain/window');
+  const { fmtDate } = require('../../../util/format') as typeof import('../../../util/format');
+  // The date in the sentence is the day the phone's records of other people start.
+  expect(SAFETY_FROM_SEP_29).toContain(`from ${fmtDate(SEP_29)}.`);
+
+  // The rule, by itself. It is the time screens' one test for before the window: October 1 is after the day
+  // the records start, and the workweek it falls in began two days before them.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  expect(safetyWindowWords(useStore.getState(), OCT_1, false)).toBe(SAFETY_FROM_SEP_29);
+  expect(safetyWindowWords(useStore.getState(), NOV_1, false)).toBeNull();
+  // A company whose workweek starts on Thursday has that whole week: October 1 starts it.
+  useStore.setState({ settings: { ...useStore.getState().settings, workweekStartsOn: 4 } });
+  expect(safetyWindowWords(useStore.getState(), OCT_1, false)).toBeNull();
+
+  // On the screen. Today is inside the window: nothing is said, and both files can be asked for.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  const r = await open(SafetyLogScreen);
+  saysNeither(r);
+  expect(byId(r, 'export-inspector-pdf')).not.toHaveLength(0);
+  expect(byId(r, 'export-safety')).not.toHaveLength(0);
+  // The last 12 months are not. One notice says why, where both buttons were, in the safety log's own words.
+  await tapWords(r, 'Last 12 months');
+  expect(timesShown(r, SAFETY_FROM_SEP_29)).toBe(1);
+  expect(shown(r)).not.toContain('holds the crew’s time');
+  offersNeitherFile(r);
+  expect(filesMade()).toBe(0);
+  // Back on a range it holds whole, the notice goes and the buttons are there again.
+  await tapWords(r, 'Last 30 days');
+  saysNeither(r);
+  expect(byId(r, 'export-inspector-pdf')).not.toHaveLength(0);
+  expect(byId(r, 'export-safety')).not.toHaveLength(0);
+});
+
+it('the safety log makes neither file before the first full read, and says "Getting the crew’s records. Checklists and exams may be missing until they come."', async () => {
+  const { safetyWindowWords } = require('../../../domain/window') as typeof import('../../../domain/window');
+  const LONG_AGO = new Date(2025, 0, 1).getTime();
+
+  // Joined, and the crew's records have not all come yet: wholeAt is null. Not for today, and not for any other range.
+  samsPhone({ keptFrom: null, wholeAt: null });
+  expect(safetyWindowWords(useStore.getState(), NOV_1, false)).toBe(SAFETY_GETTING);
+  expect(safetyWindowWords(useStore.getState(), LONG_AGO, false)).toBe(SAFETY_GETTING);
+  let r = await open(SafetyLogScreen);
+  expect(timesShown(r, SAFETY_GETTING)).toBe(1);
+  expect(shown(r)).not.toContain('Payroll may be missing hours');
+  offersNeitherFile(r);
+  await tapWords(r, 'Last 12 months');
+  expect(timesShown(r, SAFETY_GETTING)).toBe(1);
+  offersNeitherFile(r);
+  // A read that starts again (a change of role) says it again, whatever the phone held before.
+  await windowBecomes({ keptFrom: SEP_29, wholeAt: null });
+  await tapWords(r, 'Today');
+  expect(shown(r)).toContain(SAFETY_GETTING);
+  expect(shown(r)).not.toContain('holds the crew’s');
+  offersNeitherFile(r);
+  expect(filesMade()).toBe(0);
   await close();
 
-  // A company that keeps no time in the app: nothing about hours is said, and the safety log is made as ever.
-  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR }, { timeClock: false });
+  // Again with everything read and the trim not yet run: wholeAt is set and keptFrom is still null. That is
+  // not known yet, never everything, so no range is held whole: not today, and not one from years back.
+  samsPhone({ keptFrom: null, wholeAt: NOW - HOUR });
+  expect(safetyWindowWords(useStore.getState(), NOV_1, false)).toBe(SAFETY_GETTING);
+  expect(safetyWindowWords(useStore.getState(), LONG_AGO, false)).toBe(SAFETY_GETTING);
   r = await open(SafetyLogScreen);
+  expect(timesShown(r, SAFETY_GETTING)).toBe(1);
+  offersNeitherFile(r);
   await tapWords(r, 'Last 12 months');
+  expect(shown(r)).toContain(SAFETY_GETTING);
+  expect(shown(r)).not.toContain('holds the crew’s');
+  offersNeitherFile(r);
+  expect(filesMade()).toBe(0);
+
+  // The trim runs, and both are known. The last 12 months are before the window, and today is held whole.
+  await windowBecomes({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  expect(shown(r)).toContain(SAFETY_FROM_SEP_29);
+  expect(shown(r)).not.toContain('Getting the crew’s records');
+  offersNeitherFile(r);
+  await tapWords(r, 'Today');
   saysNeither(r);
+  await tap(r, 'export-inspector-pdf');
   await tap(r, 'export-safety');
+  expect(exports.exportPdf).toHaveBeenCalledTimes(1);
   expect(exports.exportReport).toHaveBeenCalledTimes(1);
-  await windowBecomes({ keptFrom: null, wholeAt: null });
+});
+
+it('the safety log holds its files back where the company keeps no time too', async () => {
+  const { safetyWindowWords } = require('../../../domain/window') as typeof import('../../../domain/window');
+  // A company that runs the safety forms alone. Its crew's checklists and exams come to the phone for the same
+  // window, so the rule does not look at the time switch.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR }, { timeClock: false });
+  expect(safetyWindowWords(useStore.getState(), OCT_1, false)).toBe(SAFETY_FROM_SEP_29);
+  expect(safetyWindowWords(useStore.getState(), NOV_1, false)).toBeNull();
+
+  // Today is inside the window: both files, as ever.
+  const r = await open(SafetyLogScreen);
   saysNeither(r);
+  await tap(r, 'export-inspector-pdf');
   await tap(r, 'export-safety');
-  expect(exports.exportReport).toHaveBeenCalledTimes(2);
+  expect(exports.exportPdf).toHaveBeenCalledTimes(1);
+  expect(exports.exportReport).toHaveBeenCalledTimes(1);
+  // The last 12 months are not: neither.
+  await tapWords(r, 'Last 12 months');
+  expect(timesShown(r, SAFETY_FROM_SEP_29)).toBe(1);
+  offersNeitherFile(r);
+  // Nor before the first full read, for any range.
+  await windowBecomes({ keptFrom: null, wholeAt: null });
+  expect(safetyWindowWords(useStore.getState(), NOV_1, false)).toBe(SAFETY_GETTING);
+  expect(shown(r)).toContain(SAFETY_GETTING);
+  offersNeitherFile(r);
+  await tapWords(r, 'Today');
+  expect(shown(r)).toContain(SAFETY_GETTING);
+  offersNeitherFile(r);
+  // Nor while the phone does not yet know where its records start.
+  await windowBecomes({ keptFrom: null, wholeAt: NOW - HOUR });
+  expect(shown(r)).toContain(SAFETY_GETTING);
+  offersNeitherFile(r);
+  expect(filesMade()).toBe(2);
+});
+
+it('inside the window the safety log makes both files and says nothing', async () => {
+  const { safetyWindowWords } = require('../../../domain/window') as typeof import('../../../domain/window');
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  expect(safetyWindowWords(useStore.getState(), NOV_1, false)).toBeNull();
+  expect(safetyWindowWords(useStore.getState(), NOV_1, true)).toBeNull();
+  // Saturday, October 3. Counted from Sunday, its workweek began two days before the records do. Counted from
+  // Tuesday, it began on the very day they do, and is held whole.
+  const OCT_3 = new Date(2026, 9, 3).getTime();
+  expect(safetyWindowWords(useStore.getState(), OCT_3, false)).toBe(SAFETY_FROM_SEP_29);
+  useStore.setState({ settings: { ...useStore.getState().settings, workweekStartsOn: 2 } });
+  expect(safetyWindowWords(useStore.getState(), OCT_3, false)).toBeNull();
+
+  // Today, the last 7 days and the last 30: each starts in a workweek the phone holds whole.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  const r = await open(SafetyLogScreen);
+  let files = 0;
+  for (const range of ['Today', 'Last 7 days', 'Last 30 days']) {
+    await tapWords(r, range);
+    saysNeither(r);
+    await tap(r, 'export-inspector-pdf');
+    await tap(r, 'export-safety');
+    files += 1;
+    expect(exports.exportPdf).toHaveBeenCalledTimes(files);
+    expect(exports.exportReport).toHaveBeenCalledTimes(files);
+  }
+  expect(exports.exportCsv).not.toHaveBeenCalled();
+});
+
+it('the safety log speaks of this browser on the web', async () => {
+  const { safetyWindowWords } = require('../../../domain/window') as typeof import('../../../domain/window');
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  expect(safetyWindowWords(useStore.getState(), OCT_1, false)).toBe(SAFETY_FROM_SEP_29);
+  expect(safetyWindowWords(useStore.getState(), OCT_1, true)).toBe(SAFETY_BROWSER_FROM_SEP_29);
+
+  os = jest.replaceProperty(Platform, 'OS', 'web');
+  const r = await open(SafetyLogScreen);
+  await tapWords(r, 'Last 12 months');
+  expect(timesShown(r, SAFETY_BROWSER_FROM_SEP_29)).toBe(1);
+  expect(shown(r)).not.toContain('This phone');
+  offersNeitherFile(r);
+  // Until the records have come, the sentence names neither the phone nor the browser, so the web says the same.
+  await windowBecomes({ keptFrom: null, wholeAt: null });
+  expect(safetyWindowWords(useStore.getState(), OCT_1, true)).toBe(SAFETY_GETTING);
+  expect(shown(r)).toContain(SAFETY_GETTING);
+  expect(shown(r)).not.toContain('This phone');
+  offersNeitherFile(r);
+  expect(filesMade()).toBe(0);
+});
+
+it('a phone that never joined a company, and one that left its company, say neither sentence and make their files', async () => {
+  const { windowWords, safetyWindowWords } = require('../../../domain/window') as typeof import('../../../domain/window');
+  const LONG_AGO = new Date(2025, 0, 1).getTime();
+  const saidOf = (spanStart: number) => [windowWords(useStore.getState(), spanStart, false), safetyWindowWords(useStore.getState(), spanStart, false)];
+
+  // The rule, by itself. Joined and still reading, both sentences are said of any span.
+  samsPhone({ keptFrom: null, wholeAt: null });
+  expect(saidOf(NOV_1)).toEqual([GETTING, SAFETY_GETTING]);
+  // The phone leaves its company. What it knew of receiving speaks for nothing now.
+  leavesItsCompany();
+  expect(saidOf(NOV_1)).toEqual([null, null]);
+  expect(saidOf(LONG_AGO)).toEqual([null, null]);
+  // Nor does it once it knew where its records started.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  expect(saidOf(OCT_1)).toEqual([HELD_FROM_SEP_29, SAFETY_FROM_SEP_29]);
+  leavesItsCompany();
+  expect(saidOf(OCT_1)).toEqual([null, null]);
+  // What is left from one company does not speak for another the phone is joined to now.
+  useStore.setState({ connectedCompany: { id: 'c-test-b', name: 'Test Pit B', role: 'supervisor', userId: 'u-sam', email: 'sam@example.test' } });
+  expect(saidOf(OCT_1)).toEqual([null, null]);
+  // A phone that never joined a company has no window at all.
+  samsPhone(null);
+  expect(saidOf(LONG_AGO)).toEqual([null, null]);
+
+  // On the screens. Each phone holds everything it has, and makes its files as ever: Payroll for October's
+  // period, the Time log for a week ten days back, and both of the safety log's for the last 12 months. One
+  // person's hours from long ago say nothing either.
+  const phones: [string, () => void][] = [
+    ['never joined', () => samsPhone(null)],
+    [
+      'left its company',
+      () => {
+        samsPhone({ keptFrom: SEP_29, wholeAt: null });
+        leavesItsCompany();
+      },
+    ],
+  ];
+  for (const [, setUp] of phones) {
+    setUp();
+    let r = await open(PayrollScreen);
+    await tap(r, 'period-prev');
+    expect(shown(r)).toContain('Oct 1 – Oct 31');
+    saysNeither(r);
+    await tap(r, 'export-payroll');
+    await tap(r, 'export-hours-file');
+    await tap(r, 'hours-file-period');
+    expect(exports.exportReport).toHaveBeenCalledTimes(1);
+    expect(exports.exportCsv).toHaveBeenCalledTimes(1);
+    await close();
+
+    r = await open(PayrollEmployeeScreen, { employeeId: 'emp-bo', start: LONG_AGO, view: 'period' });
+    expect(shown(r)).toContain('Jan 1 – Jan 31');
+    saysNeither(r);
+    await close();
+
+    r = await open(TimeLogsScreen);
+    for (let day = 0; day < 10; day += 1) await tap(r, 'day-prev');
+    saysNeither(r);
+    await tap(r, 'export-week');
+    expect(exports.exportReport).toHaveBeenCalledTimes(2);
+    await close();
+
+    r = await open(SafetyLogScreen);
+    await tapWords(r, 'Last 12 months');
+    saysNeither(r);
+    await tap(r, 'export-inspector-pdf');
+    await tap(r, 'export-safety');
+    expect(exports.exportPdf).toHaveBeenCalledTimes(1);
+    expect(exports.exportReport).toHaveBeenCalledTimes(3);
+    await close();
+    for (const fn of [exports.exportReport, exports.exportPdf, exports.exportCsv]) fn.mockClear();
+  }
+});
+
+it('the time screens hold their files back whatever the time switch says', async () => {
+  const { windowWords } = require('../../../domain/window') as typeof import('../../../domain/window');
+  // The rule, by itself, at a company that keeps no time in the app. The switch was only ever looked at to
+  // keep the safety log clear of the hours' sentence, and the safety log has a rule of its own now.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR }, { timeClock: false });
+  expect(windowWords(useStore.getState(), OCT_1, false)).toBe(HELD_FROM_SEP_29);
+  expect(windowWords(useStore.getState(), OCT_1, true)).toBe(BROWSER_FROM_SEP_29);
+  expect(windowWords(useStore.getState(), NOV_1, false)).toBeNull();
+  samsPhone({ keptFrom: null, wholeAt: null }, { timeClock: false });
+  expect(windowWords(useStore.getState(), NOV_1, false)).toBe(GETTING);
+  samsPhone({ keptFrom: null, wholeAt: NOW - HOUR }, { timeClock: false });
+  expect(windowWords(useStore.getState(), NOV_1, false)).toBe(GETTING);
+
+  // On Payroll there. This month's period is held whole, and its files are made.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR }, { timeClock: false });
+  const r = await open(PayrollScreen);
+  expect(shown(r)).toContain('Nov 1 – Nov 30');
+  saysNeither(r);
+  await tap(r, 'export-payroll');
+  expect(exports.exportReport).toHaveBeenCalledTimes(1);
+  // October's is before the window: the screen says so where the buttons were, and makes neither file.
+  await tap(r, 'period-prev');
+  expect(shown(r)).toContain('Oct 1 – Oct 31');
+  expect(shown(r)).toContain(HELD_FROM_SEP_29);
+  expect(byId(r, 'export-payroll')).toHaveLength(0);
+  expect(byId(r, 'export-hours-file')).toHaveLength(0);
+  expect(byId(r, 'hours-file-period')).toHaveLength(0);
+  // And none before the first full read.
+  await tap(r, 'period-next');
+  await windowBecomes({ keptFrom: SEP_29, wholeAt: null });
+  expect(shown(r)).toContain(GETTING);
+  expect(byId(r, 'export-payroll')).toHaveLength(0);
+  expect(byId(r, 'export-hours-file')).toHaveLength(0);
+  expect(filesMade()).toBe(1);
 });
 
 it('the safety log does not point to an Excel file it is not making', async () => {
@@ -533,10 +793,26 @@ it('makes no file from a tap that lands as the window moves', async () => {
   expect(filesMade()).toBe(0);
   await close();
 
+  // The safety log's two buttons each ask again, of the checklists and exams the file would be made from.
   samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
   r = await open(SafetyLogScreen);
+  const pdf = pressOf(byId(r, 'export-inspector-pdf')[0]);
   const safety = pressOf(byId(r, 'export-safety')[0]);
   await windowBecomes({ keptFrom: NOW, wholeAt: NOW - HOUR });
+  await act(async () => pdf());
   await act(async () => safety());
   expect(filesMade()).toBe(0);
+  expect(shown(r)).toContain('This phone holds the crew’s checklists and exams from Tue, Nov 10. Older ones are on the office dashboard.');
+  await close();
+
+  // And before a read that starts again has finished.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  r = await open(SafetyLogScreen);
+  const pdfAgain = pressOf(byId(r, 'export-inspector-pdf')[0]);
+  const safetyAgain = pressOf(byId(r, 'export-safety')[0]);
+  await windowBecomes({ keptFrom: SEP_29, wholeAt: null });
+  await act(async () => pdfAgain());
+  await act(async () => safetyAgain());
+  expect(filesMade()).toBe(0);
+  expect(shown(r)).toContain(SAFETY_GETTING);
 });

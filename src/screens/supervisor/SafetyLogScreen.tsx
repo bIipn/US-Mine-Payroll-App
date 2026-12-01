@@ -6,7 +6,7 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { Button, Chips, Divider, EmptyState, Notice, Page, Panel, Row, Segmented, Tag, Txt, UnitPlate } from '../../components/ui';
 import { examFindings, examResult, shiftLabel } from '../../domain/areaExam';
 import { cardsBetween } from '../../domain/checklistCard';
-import { windowWords } from '../../domain/window';
+import { safetyWindowWords } from '../../domain/window';
 import type { ScreenProps } from '../../navigation/types';
 import { exportPdf, exportReport } from '../../services/exportReport';
 import { inspectorReport } from '../../services/inspectorReport';
@@ -39,12 +39,14 @@ export function SafetyLogScreen({ navigation }: ScreenProps<'SafetyLog'>) {
   const cards = useMemo(() => cardsBetween({ inspections, opLogs, equipment }, from, to), [inspections, opLogs, equipment, from, to]);
   const made = useMemo(() => exams.filter((x) => x.submittedAt >= from && x.submittedAt < to).reverse(), [exams, from, to]);
   const shown = tab === 'cards' ? cards.length : made.length;
-  // The Excel log lists the crew's time on site, and a phone joined to its company holds that only so far back,
-  // and all of it only once it has read every record. Of a range it does not hold whole it says so where that
-  // button is, and makes no Excel file. Only where the company keeps time (windowWords): nothing about safety
-  // waits on hours, and the PDF for an inspector has none in it.
+  // A phone joined to its company holds other people's closed checklists and exams only so far back, and all of
+  // them only once it has read every record. Both files are the record of their range: the PDF for an inspector
+  // says so of itself. Of a range the phone does not hold whole the screen says so in one notice where the two
+  // buttons are, and makes neither file, whether or not the company keeps time (safetyWindowWords).
   const web = Platform.OS === 'web';
-  const held = useStore((s) => windowWords(s, from, web));
+  const held = useStore((s) => safetyWindowWords(s, from, web));
+  /** Asked again as a file is made, of the records it is made from: the window can move after the screen drew. */
+  const heldNow = () => safetyWindowWords(useStore.getState(), from, web) !== null;
 
   return (
     <Page
@@ -52,31 +54,27 @@ export function SafetyLogScreen({ navigation }: ScreenProps<'SafetyLog'>) {
       title="Checklists and exams"
       onBack={navigation.goBack}
       footer={
-        <>
-          {/* The records an MSHA inspector asks for, as one PDF with the date and time on every record. */}
-          <Button
-            testID="export-inspector-pdf"
-            label="PDF for an MSHA inspector"
-            icon={FileText}
-            kind="outline"
-            onPress={() => exportPdf(() => inspectorReport({ ...useStore.getState() }, from, to, Date.now()), files.choose)}
-          />
-          {held ? (
-            <Notice tone="warn" icon={TriangleAlert} title={held} />
-          ) : (
+        held ? (
+          <Notice tone="warn" icon={TriangleAlert} title={held} />
+        ) : (
+          <>
+            {/* The records an MSHA inspector asks for, as one PDF with the date and time on every record. */}
+            <Button
+              testID="export-inspector-pdf"
+              label="PDF for an MSHA inspector"
+              icon={FileText}
+              kind="outline"
+              onPress={() => !heldNow() && exportPdf(() => inspectorReport({ ...useStore.getState() }, from, to, Date.now()), files.choose)}
+            />
             <Button
               testID="export-safety"
               label="Export safety log to Excel"
               icon={FileSpreadsheet}
               kind="ink"
-              onPress={() =>
-                // Asked again as the file is made, of the records it is made from: the window can move after the screen drew.
-                windowWords(useStore.getState(), from, web) === null &&
-                exportReport(() => safetyReport({ ...useStore.getState() }, from, to, Date.now()), files.choose)
-              }
+              onPress={() => !heldNow() && exportReport(() => safetyReport({ ...useStore.getState() }, from, to, Date.now()), files.choose)}
             />
-          )}
-        </>
+          </>
+        )
       }
     >
       <Segmented<Tab>

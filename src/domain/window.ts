@@ -1,14 +1,13 @@
-import { startOfWeek } from '../util/format';
-import { keepsTime } from './company';
+import { fmtDate, startOfWeek } from '../util/format';
 import { heldFromWords, type Receiving } from './receive';
 import type { Settings } from './types';
 
 /**
- * The window: how far back a phone joined to its company holds the crew's time.
- * It keeps other people's closed hours from `Receiving.keptFrom` on, and has all
- * of those only once it has read every kind of record to the end (`wholeAt`).
- * Older hours stay on the office dashboard. A phone that never joined a company
- * has no window: it holds everything it has.
+ * The window: how far back a phone joined to its company holds the crew's records.
+ * It keeps other people's closed hours, checklists and exams from `Receiving.keptFrom`
+ * on, and has all of those only once it has read every kind of record to the end
+ * (`wholeAt`). Older ones stay on the office dashboard. A phone that is not joined to
+ * a company now has no window: it holds everything it has.
  */
 
 /**
@@ -20,7 +19,8 @@ export const GETTING_RECORDS = 'Getting the crew’s records. Payroll may be mis
 /**
  * Whether a span of days starts before the phone's window. Hours are figured over whole workweeks
  * (`computeRange` starts at the workweek the span's first day falls in), so a span is held whole only when
- * that workweek is: a pay period can start inside the window and still be short of hours.
+ * that workweek is: a pay period can start inside the window and still be short of hours. The safety log
+ * goes by the same test, since its Excel file lists the crew's time on site: one test, everywhere.
  */
 export function beforeWindow(spanStart: number, weekStartsOn: number, keptFrom: number): boolean {
   return startOfWeek(spanStart, weekStartsOn) < keptFrom;
@@ -28,23 +28,53 @@ export function beforeWindow(spanStart: number, weekStartsOn: number, keptFrom: 
 
 /** What the window is read from: the store, or any part of it that has these. */
 export interface WindowState {
-  receiving: Pick<Receiving, 'keptFrom' | 'wholeAt'> | null;
-  settings: Pick<Settings, 'company' | 'workweekStartsOn'>;
+  connectedCompany: { id: string } | null;
+  receiving: Pick<Receiving, 'company' | 'keptFrom' | 'wholeAt'> | null;
+  settings: Pick<Settings, 'workweekStartsOn'>;
 }
 
 /**
- * What a screen says of a span whose hours the phone does not hold whole, or null where it does. While
+ * What the phone knows of receiving from the company it is joined to now, or null. The window speaks only
+ * there. A phone that never joined a company has none, and neither has one that left its company: what it
+ * knew of receiving stays in the store, and is about a company it no longer reads.
+ */
+function joinedNow({ connectedCompany, receiving }: WindowState): WindowState['receiving'] {
+  return connectedCompany && receiving?.company === connectedCompany.id ? receiving : null;
+}
+
+/**
+ * What a time screen says of a span whose hours the phone does not hold whole, or null where it does. While
  * there is something to say, no file with the crew's hours in it is made of the span: a payroll file from
- * part of the hours would be wrong. A company that keeps no time in the app has no hours to speak of.
+ * part of the hours would be wrong. That holds whatever the company's time switch says.
  *
  * On a joined phone a null `keptFrom` is not known yet, never everything: the first full read brings other
  * people's closed hours only from the window on, and the trim that writes `keptFrom` comes after it. Until
  * both are known the phone is still getting the crew's records, and holds no span whole.
  */
 export function windowWords(state: WindowState, spanStart: number, web: boolean): string | null {
-  const { receiving, settings } = state;
-  if (!receiving || !keepsTime(settings.company)) return null;
+  const receiving = joinedNow(state);
+  if (!receiving) return null;
   const { keptFrom, wholeAt } = receiving;
   if (wholeAt == null || keptFrom == null) return GETTING_RECORDS;
-  return beforeWindow(spanStart, settings.workweekStartsOn, keptFrom) ? heldFromWords(keptFrom, web) : null;
+  return beforeWindow(spanStart, state.settings.workweekStartsOn, keptFrom) ? heldFromWords(keptFrom, web) : null;
+}
+
+/**
+ * What the safety log says of a range whose checklists and exams the phone does not hold whole, or null where
+ * it does. The same window holds other people's closed checklists and exams as their hours. While there is
+ * something to say the safety log makes neither of its files: the PDF for an MSHA inspector says of itself
+ * that it holds the records of its period, and the Excel safety log lists them all, so one made from part of
+ * them would be handed over as the whole. Whether the company keeps time has nothing to do with it. The
+ * office dashboard makes both files from the whole record.
+ *
+ * These are the safety log's own words, written here and nowhere else. In a browser they speak of the browser,
+ * never the phone.
+ */
+export function safetyWindowWords(state: WindowState, spanStart: number, web: boolean): string | null {
+  const receiving = joinedNow(state);
+  if (!receiving) return null;
+  const { keptFrom, wholeAt } = receiving;
+  if (wholeAt == null || keptFrom == null) return 'Getting the crew’s records. Checklists and exams may be missing until they come.';
+  if (!beforeWindow(spanStart, state.settings.workweekStartsOn, keptFrom)) return null;
+  return `This ${web ? 'browser' : 'phone'} holds the crew’s checklists and exams from ${fmtDate(keptFrom)}. Older ones are on the office dashboard.`;
 }
