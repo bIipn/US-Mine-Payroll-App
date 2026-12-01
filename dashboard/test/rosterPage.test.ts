@@ -526,13 +526,18 @@ describe('the Roster page and the link from a row to its person', () => {
     expect(draw([sam], [nobodyOn]).text).toContain('Link to Sam Ortiz');
   });
 
-  it('offers no Link to where the row is linked, or not exactly one person fits', () => {
+  it('offers no Link to where the row is linked, not exactly one person fits, or another row is written exactly like it', () => {
     expect(draw([sam], [claimed]).text).not.toContain('Link to');
     expect(draw([sam, person('emp_twin', 'Sam', 'Ortiz')], [unlinked]).text).not.toContain('Link to');
     expect(draw([person('emp_park', 'Lee', 'Park')], [unlinked]).text).not.toContain('Link to');
     // Another row of the company names the person already.
     const theirs = { ...rosterRow({ first_name: 'Sam J', last_name: 'Ortiz', active: false }), employee_id: 'emp_ortiz', person_from: null };
     expect(draw([sam], [unlinked, theirs]).text).not.toContain('Link to');
+    // Two active rows written exactly alike, each with an account on it: the page cannot tell which is Sam Ortiz’s, so neither offers it.
+    const twins = [{ ...unlinked, id: 'row-a', user_id: 'user-a' }, { ...unlinked, id: 'row-b', user_id: 'user-b' }];
+    expect(draw([sam], twins).text).not.toContain('Link to');
+    // With the other taken off, the one left is theirs alone, and offers it.
+    expect(draw([sam], [{ ...twins[0], active: false }, twins[1]]).text).toContain('Link to Sam Ortiz');
   });
 
   it('shows none of it, and no word of linking, against a server that does not have the columns yet', async () => {

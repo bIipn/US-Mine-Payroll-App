@@ -907,24 +907,24 @@ type LinkOutcome = 'linked' | 'passed' | 'taken' | 'no_person' | { failed: strin
  * person and the row are saved: what was saved before it stays saved whatever comes of it. The page's own matcher
  * (`matchRows`, the phone's rule) runs once, over the sign-in rows and the people as they are when the links are
  * written (`now`), and a row is linked to a person only when it gives that row exactly that person, and no other
- * active row is written exactly like the row: the matcher marks each of two rows written alike `shared`, and which
- * is the person's one row is for a supervisor to say. Otherwise nothing is written, and the row is left for Link to.
- * Link to is that supervisor saying it (`picked`): of two rows written alike, the row pressed is linked, and the
- * matcher must still give it that person.
+ * active row is written exactly like the row: the matcher marks each of two rows written alike `shared`, and the
+ * page cannot tell which of them, or which account on them, is the person's. Otherwise nothing is written, and the
+ * row is left for Link to. Link to goes through here like every other link, so of two rows written alike neither is
+ * linked until one of them is taken off.
  *
  * Nothing is written over a link, nothing on a row a server without the column sent (it has no `employee_id` key),
  * and a row is tried once in a pass. Whether another row of the company names the person already is the server's
  * to say (`taken`), and the page says so in its own words. That server's refusal of a column it does not have is
  * passed over, and is not said.
  */
-async function linkRows(io: PeopleWrites, now: Pick<Rosters, 'people' | 'rows'>, wanted: readonly Wanted[], picked = false): Promise<LinkOutcome[]> {
+async function linkRows(io: PeopleWrites, now: Pick<Rosters, 'people' | 'rows'>, wanted: readonly Wanted[]): Promise<LinkOutcome[]> {
   if (wanted.length === 0) return [];
   const matches = matchRows(now.rows, now.people);
   const tried = new Set<string>();
   const out: LinkOutcome[] = [];
   for (const { row, person } of wanted) {
     const match = matches.get(row.id);
-    const gives = match?.kind === 'person' && match.person.id === person.id && (picked || !match.shared);
+    const gives = match?.kind === 'person' && match.person.id === person.id && !match.shared;
     if (!gives || row.employee_id !== null || tried.has(row.id)) {
       out.push('passed');
       continue;
@@ -984,24 +984,24 @@ function addedWithLink(told: Told, link: LinkDone | undefined, row: Pick<RosterR
  * The person Link to is offered for beside a row, or null. It is offered on every row that names nobody yet, with or
  * without an account (the link is about the row, and a row linked before anyone joins is ready for the person who
  * does), when exactly one person fits it by the page's own matching (`match`, from `matchRows`: the phone's rule),
- * and no other row of the company names that person. Two rows written alike are both the person's, and each offers
- * it: a supervisor says which is their one row. A row taken off, and a row from a server without the column, offer
- * nothing.
+ * and no other row of the company names that person. It is offered only where the one gate would write the link: of
+ * two rows written alike (`shared`) neither offers it, since the page cannot tell which is the person's, until one of
+ * them is taken off. A row taken off, and a row from a server without the column, offer nothing.
  */
 export function linkOffer(rows: readonly RosterRow[], row: RosterRow, match: RowMatch | undefined): Employee | null {
   if (!row.active || row.employee_id !== null) return null;
-  if (match?.kind !== 'person') return null;
+  if (match?.kind !== 'person' || match.shared) return null;
   return linkedTo(rows, match.person.id, row.id) ? null : match.person;
 }
 
 /**
- * Link to, pressed: the row's link alone is written, through the gate, over the rosters as the page holds them, the
- * row picked by the supervisor. On a row an account holds, phones get it; on one nobody has joined on, it counts once
- * someone does. Null when nothing was written and there is nothing to say: the server has no such column, or the
- * page's own matching does not give the row this person, and the page draws the row again as it now is.
+ * Link to, pressed: the row's link alone is written, through the gate, over the rosters as the page holds them. On a
+ * row an account holds, phones get it; on one nobody has joined on, it counts once someone does. Null when nothing
+ * was written and there is nothing to say: the server has no such column, the page's own matching does not give the
+ * row this person, or another active row is written exactly like it; the page draws the row again as it now is.
  */
 export async function linkTo(io: PeopleWrites, rosters: Pick<Rosters, 'people' | 'rows'>, row: RosterRow, person: Employee): Promise<Told | null> {
-  const [outcome] = await linkRows(io, rosters, [{ row, person }], true);
+  const [outcome] = await linkRows(io, rosters, [{ row, person }]);
   const name = personName(person);
   if (outcome === 'linked') return { tone: 'ok', text: row.user_id ? PEOPLE_SAVED : LINKED_UNJOINED };
   if (outcome === 'taken') return { tone: 'bo', text: linkedElsewhereWords(name) };
@@ -1013,7 +1013,7 @@ export async function linkTo(io: PeopleWrites, rosters: Pick<Rosters, 'people' |
  * Link rows just put on the sign-in roster for people the app has already (`made`, the rows as the server made
  * them), each to its own person: the page made each row from its person. They go through the gate in one pass, so a
  * row is linked only when the page's own matching gives it that person: two people of one name, and two rows written
- * alike, are left for Link to. Null when there is nothing to say: every link was written or passed over.
+ * alike, are left unlinked. Null when there is nothing to say: every link was written or passed over.
  */
 export async function linkNewRows(io: PeopleWrites, rosters: Pick<Rosters, 'people' | 'rows'>, made: readonly RosterRow[], people: readonly Employee[]): Promise<Told | null> {
   const madeIds = new Set(made.map((m) => m.id));
