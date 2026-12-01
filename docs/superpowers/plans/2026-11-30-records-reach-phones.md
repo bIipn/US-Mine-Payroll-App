@@ -378,17 +378,17 @@ Task 5a was added after Task 5 was numbered. It runs here, after Task 3 and befo
   - `RECEIVE_READS = 2`.
   - `Receiving` gains `reads: number`, `wholeAt: number | null`, `keptFrom: number | null` and `unconfirmed: Readonly<Record<string, true>>`. `freshReceiving` sets `reads: 1`, so the four kinds come first (Task 12), with `wholeAt` and `keptFrom` null and `unconfirmed` empty.
   - `mergeRows` takes only the four kinds' rows (`ReferenceRow`, with a type guard `isReferenceRow`), so the wider `ReceivedRow.kind` typechecks.
-  - `standingChange(state: { employees; shifts; denied; leave; synced; receiving }, standing: Standing | null, me: string | null)` returns the same shape:
+  - `standingChange(state: StandingState, standing: Standing | null, whose: readonly string[])` returns the same shape (`StandingState` is `{ employees; shifts; denied; leave; synced; receiving }`). `whose` are the phone's own people: the person its sign-in is for and the person signed in on it, whichever are known:
     - a role change, besides reading from 0 under a new epoch, resets `wholeAt`;
-    - made crew, or not on the roster, it also drops the `shift`, `denied` and `leave` records that are in step and whose `employeeId !== me` (none when `me` is null), with their `synced` entries.
-  - `signInGone` drops other people's hours in step the same way.
+    - made crew, or not on the roster, it also drops the `shift`, `denied` and `leave` records that are in step and whose `employeeId` is not in `whose` (none when `whose` is empty), with their `synced` entries and `sent` marks. In step: the version is the one confirmed, the key is not held and not unconfirmed.
+  - `signInGone(state: StandingState, whose: readonly string[])` drops other people's hours in step the same way.
   - `STATE_VERSION = 11`. The step gives `receiving`:
     - `epoch + 1` and `cursor: 0`;
     - `reads` set to `RECEIVE_READS` when `caughtUpAt` is set, else 1;
     - `wholeAt: null`, `keptFrom: null`;
     - every `synced` key of the seven kinds in `unconfirmed`.
 
-    It keeps `caughtUpAt`. It drops each `synced` key `denied:<id>` whose record is gone, with that key's `sent` mark and hold.
+    It keeps `caughtUpAt`. It drops each `synced` key `denied:<id>` whose record is gone, with that key's `sent` mark and hold. A phone with no saved `receiving` that left a company (`syncedWith`) holding entries of the seven kinds gets `{ ...freshReceiving(syncedWith), unconfirmed }`.
   - `markSending` marks every kind.
 
 - [ ] **Step 1: Write the failing tests:**
@@ -401,7 +401,7 @@ Task 5a was added after Task 5 was numbered. It runs here, after Task 3 and befo
   - `with its person unknown, a standing change takes no hours off`
   - `marks every kind it sends`
 - [ ] **Step 2:** Run the three test files. Expected: FAIL.
-- [ ] **Step 3: Implement.** `applyStanding` and `signInDeleted` pass `me = signInPerson(employees, receiving)`'s person, else the session's.
+- [ ] **Step 3: Implement.** `applyStanding` and `signInDeleted` pass `whose` (`hoursStay()` in the store): `signInPerson(employees, receiving)`'s person and the session's person, whichever are known. `phonesPerson()` is the one `me` later tasks take: the sign-in's person, else the session's.
 - [ ] **Step 4:** Run `npm test` and `npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** "Receiving 11: every kind read again; unconfirmed keys; a phone made crew lets go of others' hours".
 
@@ -620,7 +620,7 @@ export type MergePage = typeof mergePage;
   - `marks a request number given out twice on the request queue`
   - Also: `overview.test.ts` passes unchanged.
 - [ ] **Step 2:** Run the new and changed files. Expected: FAIL.
-- [ ] **Step 3: Implement.** The panel order is the spec's (section 8). Show up to 5 Bad Orders, then "And {n} more" linking to the safety log.
+- [ ] **Step 3: Implement.** The panel order is the spec's (section 8). Show up to 5 Bad Orders, then "And {n} more"; a tap lists the rest in place on the board, each opening its checklist (the safety log opens on today and cannot tell an open Bad Order from a corrected one). The list folds back to five when the board loses focus.
 - [ ] **Step 4:** Run `npm test`, `npm run typecheck` and `cd dashboard && npm test && npm run build`. Expected: PASS.
 - [ ] **Step 5: Commit** "Crew board: dangers from every phone first, then the open Bad Orders".
 
