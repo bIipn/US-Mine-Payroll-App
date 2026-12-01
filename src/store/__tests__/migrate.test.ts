@@ -269,6 +269,8 @@ describe('migratePersisted', () => {
         // Version 12: no link to the sign-in's person known yet.
         person: null,
         personFrom: null,
+        // Version 13: an older build did not keep where the row passed over is, so the next start reads from the start.
+        unreadableSeq: { 'areaSheet:a9': 0 },
       });
       // The cut punch's entry is gone, so no deletion is sent for it. Paid leave taken off still goes as one.
       expect(next.synced).toEqual(syncedLeft);
@@ -377,10 +379,12 @@ describe('migratePersisted', () => {
 
     it('version 12 gives a saved receiving person and personFrom null and changes nothing else', () => {
       // The next standing read gives them, and reads everything again once the company links the sign-in to its person.
-      expect(migratePersisted(v11, 11, false, COMPANY)).toEqual({ ...v11, receiving: { ...receiving11, person: null, personFrom: null } });
+      // Version 13's step runs after it and notes the row passed over at 0 (see the next describe).
+      const after = { ...receiving11, person: null, personFrom: null, unreadableSeq: { 'areaSheet:a9': 0 } };
+      expect(migratePersisted(v11, 11, false, COMPANY)).toEqual({ ...v11, receiving: after });
       // A phone that left its company and kept what it knew of receiving from it: the same.
       const left = { ...v11, connectedCompany: null };
-      expect(migratePersisted(left, 11, false, COMPANY)).toEqual({ ...left, receiving: { ...receiving11, person: null, personFrom: null } });
+      expect(migratePersisted(left, 11, false, COMPANY)).toEqual({ ...left, receiving: after });
     });
 
     it('changes nothing on a phone never connected, and copes with a preview’s sample store and one that kept nothing about receiving', () => {
@@ -393,10 +397,64 @@ describe('migratePersisted', () => {
       expect(migratePersisted(bare, 11, false, COMPANY)).toEqual(bare);
     });
 
-    it('leaves a state already at version 12 alone', () => {
-      const at12 = { ...v11, receiving: { ...receiving11, person: 'e1', personFrom: '2026-11-02T14:05:00+00:00' } };
-      expect(migratePersisted(at12, 12, false, COMPANY)).toEqual(at12);
-      expect(STATE_VERSION).toBe(12);
+  });
+
+  describe('from before a phone kept where each row it passed over is', () => {
+    /** What version 12 kept about receiving: the rows it passed over, but not where they are on the company's list. */
+    const receiving12 = {
+      company: 'c-a',
+      epoch: 4,
+      cursor: 412,
+      reads: 2,
+      caughtUpAt: 1_700_000_500_000,
+      wholeAt: 1_700_000_600_000,
+      keptFrom: 1_690_000_000_000,
+      pageSize: 100,
+      role: 'employee',
+      name: { firstName: 'Ana', lastName: 'Diaz' },
+      sent: { 'equipment:q1': 'r-q2' },
+      units: { q1: { status: 'ready', meter: 12 } },
+      unreadable: ['areaSheet:a9', 'inspection:i9'],
+      held: { 'leave:lv-off': { rev: 'deleted', reason: 'supervisor_only', seen: true } },
+      unconfirmed: { 'shift:s1': true },
+      gone: {},
+      notices: [{ id: 'n1', at: 1_700_000_400_000, words: 'Something' }],
+      person: 'e1',
+      personFrom: '2026-11-02T14:05:00+00:00',
+    };
+    const v12 = {
+      ...v1,
+      leave: [{ id: 'lv1' }],
+      payRates: { e1: 2500 },
+      exams: [{ id: 'x1' }],
+      areaSheets: [{ id: 'a1' }],
+      denied: [{ id: 'd-kept', employeeId: 'e1', at: 5 }],
+      settings: { lunchReminders: false, company: COMPANY },
+      synced: { 'employee:e1': 'r-e1', 'areaSheet:a1': 'r-a1', 'shift:s1': 'r-s1' },
+      syncedWith: 'c-a',
+      connectedCompany: { id: 'c-a', name: 'Test Pit A', role: 'employee', userId: 'u1' },
+      joinAsked: null,
+      receiving: receiving12,
+    };
+
+    it('version 13 reads each row passed over again from the start, once, and changes nothing else', () => {
+      // An older build did not keep where each is on the company's list: 0, so the next start reads from the start, with
+      // no window where the phone has read every kind (wholeAt stays), and notes where each is as it passes them over again.
+      expect(migratePersisted(v12, 12, false, COMPANY)).toEqual({ ...v12, receiving: { ...receiving12, unreadableSeq: { 'areaSheet:a9': 0, 'inspection:i9': 0 } } });
+      // A phone that passed nothing over has nothing to read again.
+      const none = { ...v12, receiving: { ...receiving12, unreadable: [] } };
+      expect(migratePersisted(none, 12, false, COMPANY)).toEqual({ ...none, receiving: { ...none.receiving, unreadableSeq: {} } });
+    });
+
+    it('changes nothing on a phone that keeps nothing about receiving', () => {
+      const never = { ...v12, denied: [], synced: {}, syncedWith: null, connectedCompany: null, receiving: null };
+      expect(migratePersisted(never, 12, false, COMPANY)).toEqual(never);
+    });
+
+    it('leaves a state already at version 13 alone', () => {
+      const at13 = { ...v12, receiving: { ...receiving12, unreadableSeq: { 'areaSheet:a9': 52, 'inspection:i9': 0 } } };
+      expect(migratePersisted(at13, 13, false, COMPANY)).toEqual(at13);
+      expect(STATE_VERSION).toBe(13);
     });
   });
 

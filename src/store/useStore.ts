@@ -416,7 +416,11 @@ interface Actions {
   applyStanding: (ctx: ReceiveContext, standing: Standing | null) => boolean;
   /** A company that never sent its settings: fill a blank company from the company's own row. */
   takeCompanyRow: (ctx: ReceiveContext, row: CompanyRow) => boolean;
-  /** At start-up: read the company's records again from the beginning under a new epoch when some could not be read: not whole yet. */
+  /**
+   * At start-up: read the company's records again, under a new epoch, from just below the first row this version
+   * passed over, so each comes again with every change after it. Whole stays whole: no window, and the time screens
+   * keep their files. Each row stays on the list until it is read.
+   */
   readUnreadableAgain: () => void;
   /** The rows the next page asks for: halved after a page that had no answer in time, doubled after a quick full one. */
   setReceivePageSize: (ctx: ReceiveContext, size: number) => void;
@@ -1903,8 +1907,13 @@ export const useStore = create<Store>()(
         readUnreadableAgain: () => {
           const r = get().receiving;
           if (!r?.unreadable.length) return;
-          // Not whole yet, as readsChanged's: the new epoch's first read of every kind is within the window (spec section 2).
-          set({ receiving: { ...r, epoch: r.epoch + 1, cursor: 0, unreadable: [], wholeAt: null } });
+          // Just below the first row passed over (0 where its place is not known). wholeAt stays, so a phone that has read
+          // every kind reads on with no window: a close written while it was away comes, and so does a row passed over
+          // that is now outside the window. The list stays until the merge reads each row.
+          const first = r.unreadable.reduce((low, key) => Math.min(low, r.unreadableSeq[key] ?? 0), Infinity);
+          const from = Math.max(0, first - 1);
+          if (from >= r.cursor) return;
+          set({ receiving: { ...r, epoch: r.epoch + 1, cursor: from } });
         },
 
         markSending: (changes, companyId) => {

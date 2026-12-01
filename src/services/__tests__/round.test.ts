@@ -22,6 +22,26 @@ jest.mock('../../util/hash', () => {
   return { ...actual, sha256: (text: string) => (mockHashed.push(text), actual.sha256(text)) };
 });
 
+/**
+ * Values a newer build writes that this version of the app does not have: a checklist held for parts, and a meal
+ * note for an on-duty meal. A row with one is passed over until the test updates the app (`mockUpdated.now`); the
+ * app then reads them as values it has, and keeps the row as it came.
+ */
+const mockUpdated = { now: false };
+jest.mock('../../domain/recordShape', () => {
+  const actual = jest.requireActual<typeof import('../../domain/recordShape')>('../../domain/recordShape');
+  const asKnown = (kind: string, d: Record<string, unknown>) => {
+    if (kind === 'inspection' && d.result === 'held_for_parts') return { ...d, result: 'defect' };
+    if (kind === 'shift' && d.mealNote === 'on_duty_meal') return { ...d, mealNote: 'worked_through' };
+    return d;
+  };
+  return {
+    ...actual,
+    problemWith: (kind: Parameters<typeof actual.problemWith>[0], d: Record<string, unknown>, options?: { strict?: boolean }) =>
+      actual.problemWith(kind, mockUpdated.now ? asKnown(kind, d) : d, options),
+  };
+});
+
 type Loaded = {
   sync: typeof import('../sync');
   store: typeof import('../../store/useStore');
@@ -363,6 +383,7 @@ describe('the company’s records, every kind within the window', () => {
     jest.useFakeTimers();
     jest.setSystemTime(NOW);
     mockHandOver.mockReset();
+    mockUpdated.now = false;
   });
   afterEach(() => jest.useRealTimers());
 
@@ -590,42 +611,141 @@ describe('the company’s records, every kind within the window', () => {
     stop();
   });
 
-  it('a start that reads passed-over rows again reads from 0 within the window', async () => {
+  /** Watches Bo Lark's shift on the phone: the returned function stops, and answers what it was after each write. */
+  const watchBo = (useStore: ReturnType<typeof phone>['useStore']) => {
+    const seen: string[] = [];
+    const unwatch = useStore.subscribe((state) => {
+      const bo = state.shifts.find((s) => s.id === 'sh-bo');
+      seen.push(!bo ? 'gone' : bo.clockOut ? 'closed' : 'open');
+    });
+    return () => (unwatch(), seen);
+  };
+
+  it('a start reads again from just below the first row it passed over, with no window, so a record closed while the phone was away comes closed', async () => {
     const { app, useStore, stop } = phone();
     const server = company(app);
-    // Bo Lark's equipment checklists, none of them open: one from two years ago, long outside a supervisor's window,
-    // and one from 2 days ago. And one from yesterday that a newer build wrote, with a result this version does not
-    // have: the phone passes it over.
+    // Bo Lark is on the clock as the phone first reads every kind. A checklist of Bo's from yesterday was written by a
+    // newer build, with a result this version does not have: the phone passes it over.
+    const open = { id: 'sh-bo', employeeId: 'emp-bo', clockIn: { at: NOW - DAY }, lunches: [], breaks: [] };
+    server.hold('shift', open, { at: NOW - DAY });
     const newer = { ...checklist('in-newer', 'emp-bo', NOW - DAY), result: 'held_for_parts' };
-    server.hold('inspection', checklist('in-old', 'emp-bo', NOW - 730 * DAY), { at: NOW - 730 * DAY });
-    server.hold('inspection', checklist('in-recent', 'emp-bo', NOW - 2 * DAY), { at: NOW - 2 * DAY });
-    server.hold('inspection', newer, { at: NOW - DAY });
+    const passed = server.hold('inspection', newer, { at: NOW - DAY });
     server.connect();
     await run();
-    const since = app.keep.keepFrom(NOW, 'supervisor');
-    expect(server.reads.filter((read) => read.startsWith('all'))).toEqual([`all, since ${since}`, `all, since ${since}`]);
-    expect(useStore.getState().receiving).toMatchObject({ reads: 2, unreadable: ['inspection:in-newer'] });
-    expect(useStore.getState().receiving?.wholeAt).not.toBeNull();
+    expect(useStore.getState().shifts).toContainEqual(open);
+    expect(useStore.getState().receiving?.unreadable).toEqual(['inspection:in-newer']);
+    const { wholeAt } = useStore.getState().receiving!;
+    expect(wholeAt).not.toBeNull();
 
-    // The next start of the app reads the rows it passed over again, from 0 (onRehydrateStorage).
-    const came = new Set<string>();
-    const unwatch = useStore.subscribe((state) => state.inspections.forEach((i) => came.add(i.id)));
+    // The phone is away 80 days, longer than a supervisor's window. On the fifth day a supervisor set the shift's end;
+    // later an area sheet changed.
+    const end = NOW - DAY + 10 * HOUR;
+    const closed = { ...open, clockOut: { at: end }, edits: [{ at: NOW + 5 * DAY, byEmployeeId: 'emp-ana', field: 'clockOut' as const, to: end, reason: 'Forgot to clock out' }] };
+    server.hold('shift', closed, { at: NOW + 5 * DAY });
+    server.hold('areaSheet', sheet());
+    jest.setSystemTime(NOW + 80 * DAY);
+
+    // The next start of the app (onRehydrateStorage), and its round.
+    const stopWatching = watchBo(useStore);
+    server.calls.length = 0;
     server.reads.length = 0;
     useStore.getState().readUnreadableAgain();
     await app.sync.syncNow();
     await run();
-    unwatch();
-    // Within the window, as the new epoch's first whole read: the company's history from before it did not come.
-    expect(server.reads).toEqual([`all, since ${since}`, `all, since ${since}`]);
-    expect([...came].sort()).toEqual(['in-recent']);
-    expect(useStore.getState().receiving).toMatchObject({ reads: 2, unreadable: ['inspection:in-newer'] });
-    expect(useStore.getState().receiving?.wholeAt).not.toBeNull();
+    const seen = stopWatching();
+    // Every change after the row passed over came, with no window: Bo's shift came closed, and then, closed and older
+    // than the window, it went. The sheet came. The row passed over came again and is still on the list, and the phone
+    // is as whole as it was.
+    expect(seen).toContain('closed');
+    expect(seen[seen.length - 1]).toBe('gone');
+    expect(useStore.getState().areaSheets).toEqual([sheet()]);
+    expect(useStore.getState().receiving?.unreadable).toEqual(['inspection:in-newer']);
+    expect(useStore.getState().receiving?.wholeAt).toBe(wholeAt);
+    expect(server.reads).toEqual(['all, since null', 'all, since null']);
+    expect(server.calls.filter((call) => call.startsWith('pull'))[0]).toBe(`pull ${passed.seq - 1}`);
+    stop();
+  });
 
-    // Read to the end again: every change after the cursor comes, with no window.
-    server.reads.length = 0;
+  it('a close this version passed over comes once the app is updated, however long ago it was written', async () => {
+    const { app, useStore, stop } = phone();
+    const server = company(app);
+    // Bo Lark is on the clock as the phone first reads every kind.
+    const open = { id: 'sh-bo', employeeId: 'emp-bo', clockIn: { at: NOW - DAY }, lunches: [], breaks: [] };
+    server.hold('shift', open, { at: NOW - DAY });
+    server.connect();
+    await run();
+    expect(useStore.getState().shifts).toContainEqual(open);
+
+    // On the sixth day a supervisor on a newer build set the shift's end, with a meal note this version does not have.
+    // The phone reads it that day and passes it over, so it holds the shift open still.
+    jest.setSystemTime(NOW + 6 * DAY);
+    const end = NOW - DAY + 10 * HOUR;
+    const closed = {
+      ...open,
+      clockOut: { at: end },
+      mealNote: 'on_duty_meal',
+      edits: [{ at: NOW + 6 * DAY, byEmployeeId: 'emp-ana', field: 'clockOut' as const, to: end, reason: 'Forgot to clock out' }],
+    };
+    server.hold('shift', closed);
     await app.sync.syncNow();
     await run();
-    expect(server.reads).toEqual(['all, since null']);
+    expect(useStore.getState().receiving?.unreadable).toEqual(['shift:sh-bo']);
+    expect(useStore.getState().shifts).toContainEqual(open);
+    // The next day an area sheet changed, and the phone read past it.
+    jest.setSystemTime(NOW + 7 * DAY);
+    server.hold('areaSheet', sheet());
+    await app.sync.syncNow();
+    await run();
+    expect(useStore.getState().areaSheets).toEqual([sheet()]);
+
+    // On the 80th day the app is updated, and reads that meal note. Its start reads again from just below the close,
+    // with no window: the close comes, though it is closed and Bo's, and both its time and its last write are older
+    // than the window. Then, closed and older than the window, it goes.
+    jest.setSystemTime(NOW + 80 * DAY);
+    mockUpdated.now = true;
+    const stopWatching = watchBo(useStore);
+    useStore.getState().readUnreadableAgain();
+    await app.sync.syncNow();
+    await run();
+    const seen = stopWatching();
+    expect(seen).toContain('closed');
+    expect(seen[seen.length - 1]).toBe('gone');
+    expect(useStore.getState().receiving?.unreadable).toEqual([]);
+    stop();
+  });
+
+  it('a row passed over outside the window stays on the list until it is read', async () => {
+    const { app, useStore, stop } = phone();
+    const server = company(app);
+    // A checklist of Bo Lark's from yesterday, written by a newer build with a result this version does not have.
+    const newer = { ...checklist('in-newer', 'emp-bo', NOW - DAY), result: 'held_for_parts' };
+    server.hold('inspection', newer, { at: NOW - DAY });
+    server.connect();
+    await run();
+    expect(useStore.getState().receiving?.unreadable).toEqual(['inspection:in-newer']);
+
+    // 80 days on it is closed, Bo's, and long before a supervisor's window. Each start reads it again, still cannot
+    // read it, and keeps it on the list, which the records row counts as a record that could not be read.
+    jest.setSystemTime(NOW + 80 * DAY);
+    for (let start = 0; start < 2; start += 1) {
+      useStore.getState().readUnreadableAgain();
+      await app.sync.syncNow();
+      await run();
+      expect(useStore.getState().receiving?.unreadable).toEqual(['inspection:in-newer']);
+    }
+
+    // Updated, the app reads it at its next start. It comes and is off the list; as someone else's closed record from
+    // before the window, it is not kept.
+    mockUpdated.now = true;
+    const came = new Set<string>();
+    const unwatch = useStore.subscribe((state) => state.inspections.forEach((i) => came.add(i.id)));
+    useStore.getState().readUnreadableAgain();
+    await app.sync.syncNow();
+    await run();
+    unwatch();
+    expect([...came]).toEqual(['in-newer']);
+    expect(useStore.getState().receiving?.unreadable).toEqual([]);
+    expect(ids(useStore.getState().inspections)).toEqual([]);
     stop();
   });
 

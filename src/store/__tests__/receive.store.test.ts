@@ -10,6 +10,7 @@ import { mergePage, type MergePage, type Merged } from '../../domain/merge';
 import { freshReceiving, RECEIVE_READS } from '../../domain/receive';
 import { changesToSend, DELETED, revOf, sharedSettings, SYNC_KINDS, type ReceivedRow, type Standing } from '../../domain/sync';
 import type { Account, DeniedPunch, Employee, Equipment, Inspection, LeaveEntry, Mrf, OperatingLog, Shift } from '../../domain/types';
+import { safetyWindowWords, windowWords } from '../../domain/window';
 import { fmtDate } from '../../util/format';
 import { migratePersisted } from '../migrate';
 import { SAMPLE_CREW_IDS } from '../seed';
@@ -842,24 +843,73 @@ describe('takeCompanyRow', () => {
 });
 
 describe('at each start', () => {
-  it('reads again from the start when some of the company’s records could not be read', () => {
+  it('reads again from just below the first row it passed over, under a new epoch, and keeps each row on the list', () => {
     connect('employee');
-    useStore.setState({ receiving: { ...s().receiving!, cursor: 80, epoch: 3, unreadable: ['areaSheet:x'] } });
+    // Two rows passed over, at 52 and 31 on the company's list; the phone has read up to 80.
+    const passed = { ...s().receiving!, cursor: 80, epoch: 3, unreadable: ['areaSheet:x', 'shift:y'], unreadableSeq: { 'areaSheet:x': 52, 'shift:y': 31 } };
+    useStore.setState({ receiving: passed });
     s().readUnreadableAgain();
-    expect(s().receiving).toMatchObject({ cursor: 0, epoch: 4, unreadable: [] });
+    expect(s().receiving).toEqual({ ...passed, epoch: 4, cursor: 30 });
+    // The read is already there: nothing moves.
     s().readUnreadableAgain();
-    expect(s().receiving).toMatchObject({ cursor: 0, epoch: 4 });
+    expect(s().receiving).toEqual({ ...passed, epoch: 4, cursor: 30 });
+    // A row whose place on the list is not known (0, or none) is read again from the start.
+    const unknowns: Record<string, number>[] = [{ 'areaSheet:x': 52, 'shift:y': 0 }, { 'areaSheet:x': 52 }];
+    for (const unknown of unknowns) {
+      useStore.setState({ receiving: { ...passed, unreadableSeq: unknown } });
+      s().readUnreadableAgain();
+      expect(s().receiving).toEqual({ ...passed, unreadableSeq: unknown, epoch: 4, cursor: 0 });
+      s().readUnreadableAgain();
+      expect(s().receiving).toEqual({ ...passed, unreadableSeq: unknown, epoch: 4, cursor: 0 });
+    }
+    // With nothing passed over, nothing moves.
+    const none = { ...passed, unreadable: [], unreadableSeq: {} };
+    useStore.setState({ receiving: none });
+    s().readUnreadableAgain();
+    expect(s().receiving).toEqual(none);
   });
 
-  it('reads what it passed over again from 0 within the window, as the new epoch’s first whole read', () => {
+  it('reads what it passed over again with no window: wholeAt, and the rest of receiving, stay', () => {
     // A supervisor's phone that read every kind to the end, and passed one row over.
     connect('supervisor');
-    const whole = { ...s().receiving!, reads: RECEIVE_READS, epoch: 3, cursor: 80, caughtUpAt: at(6), wholeAt: at(5), keptFrom: at(0) - 70 * DAY, unreadable: ['inspection:in-x'] };
+    const whole = {
+      ...s().receiving!,
+      reads: RECEIVE_READS,
+      epoch: 3,
+      cursor: 80,
+      caughtUpAt: at(6),
+      wholeAt: at(5),
+      keptFrom: at(0) - 70 * DAY,
+      unreadable: ['inspection:in-x'],
+      unreadableSeq: { 'inspection:in-x': 61 },
+    };
     useStore.setState({ receiving: whole });
     s().readUnreadableAgain();
-    // The new epoch has not read every kind to the end, so the round reads within the window again until it does, and
-    // the time screens say the crew's records are still coming. The account stays open, and where the records start stays.
-    expect(s().receiving).toEqual({ ...whole, epoch: 4, cursor: 0, unreadable: [], wholeAt: null });
+    // Still whole, so the round reads on from there with no window: the row passed over comes again, with every change
+    // after it, closes among them. The account stays open, and where the records start stays.
+    expect(s().receiving).toEqual({ ...whole, epoch: 4, cursor: 60 });
+  });
+
+  it('leaves the time screens and the safety log as they were on a phone that has read every kind', () => {
+    connect('supervisor');
+    // Sunday, September 6: where the phone's records of other people start.
+    const keptFrom = new Date(2026, 8, 6).getTime();
+    useStore.setState({
+      receiving: { ...s().receiving!, reads: RECEIVE_READS, cursor: 80, caughtUpAt: at(6), wholeAt: at(5), keptFrom, unreadable: ['inspection:in-x'], unreadableSeq: { 'inspection:in-x': 61 } },
+    });
+    // A span inside the window, whose files are made, and one before it.
+    const said = () => [at(0), keptFrom - 30 * DAY].flatMap((start) => [windowWords(s(), start, false), safetyWindowWords(s(), start, false)]);
+    const before = said();
+    expect(before).toEqual([
+      null,
+      null,
+      'This phone holds the crew’s time from Sun, Sep 6. Older hours are on the office dashboard.',
+      'This phone holds the crew’s checklists and exams from Sun, Sep 6. Older ones are on the office dashboard.',
+    ]);
+    s().readUnreadableAgain();
+    expect(said()).toEqual(before);
+    // The start did read again: from just below the row passed over.
+    expect(s().receiving!.cursor).toBe(60);
   });
 });
 

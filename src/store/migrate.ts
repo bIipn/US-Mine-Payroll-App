@@ -6,7 +6,7 @@ import type { Lunch, SiteConfig } from '../domain/types';
 import { sha256 } from '../util/hash';
 
 /** Version of the saved app state. Raise it when the shape of the data changes. */
-export const STATE_VERSION = 12;
+export const STATE_VERSION = 13;
 
 type Saved = Record<string, unknown>;
 type SavedEvent = { at?: number; by?: string; status?: string; note?: string };
@@ -69,6 +69,13 @@ type SavedMrf = { status?: string; completedAt?: number; completedBy?: string; r
  * next standing read gives them, and reads everything again once the company
  * has a link. Nothing else changes, and a phone that keeps nothing about
  * receiving still keeps nothing.
+ * Version 13 keeps where each row a connected phone passed over is on the
+ * company's list (`unreadableSeq` on `receiving`), so that a start reads them
+ * again from just below the first of them, with every change after it, and no
+ * window once the phone has read every kind. An older build did not keep it,
+ * so the next start reads the rows it passed over again from the start, once.
+ * Nothing else changes, and a phone that keeps nothing about receiving still
+ * keeps nothing.
  *
  * A build keeps every record that people entered. A preview that holds the
  * sample crew (`samples`) clears its "sample data loaded" marker instead, so
@@ -183,6 +190,10 @@ export function migratePersisted(
   }
   if (fromVersion < 12 && isSaved(state.receiving)) {
     state.receiving = { ...state.receiving, person: null, personFrom: null };
+  }
+  if (fromVersion < 13 && isSaved(state.receiving)) {
+    const passed: unknown[] = Array.isArray(state.receiving.unreadable) ? state.receiving.unreadable : [];
+    state.receiving = { ...state.receiving, unreadableSeq: Object.fromEntries(passed.map((key) => [String(key), 0])) };
   }
   if (fromVersion < STATE_VERSION && samples && 'seededAt' in state) {
     state.seededAt = null;

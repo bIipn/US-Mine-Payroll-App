@@ -937,14 +937,22 @@ it('passes over a row of the seven kinds that is not the strict shape, holds a p
   expect(after.synced).toEqual(before.synced);
   expect(after.synced['shift:sh_sam']).toBe(revOf(open));
   expect(words(after)).toEqual([]);
-  // The merge lists each key, and that is all it does about them.
+  // The merge lists each key, with where its row was on the company's list, and that is all it does about them.
   expect(after.receiving.unreadable).toEqual(['shift:sh_sam', 'mrf:mrf_1042', 'leave:lv_sam', 'timesheet:ts_1']);
+  expect(after.receiving.unreadableSeq).toEqual({ 'shift:sh_sam': 201, 'mrf:mrf_1042': 202, 'leave:lv_sam': 203, 'timesheet:ts_1': 204 });
   // The cursor still moves past them.
   expect(after.receiving.cursor).toBe(204);
 
   // Once a row of it reads, or it is deleted, it is off the list.
   const read = mergePage({ ...before, ...after }, [rowOf('shift', endSetBy(shift, ANA, at(3, 17), at(4, 7))), row('leave', 'lv_sam', null)], reader(SAM));
   expect(read.receiving.unreadable).toEqual(['mrf:mrf_1042', 'timesheet:ts_1']);
+  expect(read.receiving.unreadableSeq).toEqual({ 'mrf:mrf_1042': 202, 'timesheet:ts_1': 204 });
+
+  // A later version passed over too: its row is where the company's list has it now.
+  const later = { ...row('mrf', 'mrf_1042', { ...started(request, LEE, at(3, 12)), items: [{ label: 'Mirrors', rate: 3150 }] }), seq: 300 };
+  const again = mergePage({ ...before, ...read }, [later], reader(SAM));
+  expect(again.receiving.unreadable).toEqual(['mrf:mrf_1042', 'timesheet:ts_1']);
+  expect(again.receiving.unreadableSeq).toEqual({ 'mrf:mrf_1042': 300, 'timesheet:ts_1': 204 });
 });
 
 // ---- The open shift of the phone's person ---------------------------------------------------------------------
@@ -1555,10 +1563,12 @@ describe('the four kinds, by mergeRows', () => {
       expect(after.areaSheets).toEqual([sheet()]);
       expect(after.synced).toEqual(before.synced);
       expect(after.receiving.unreadable).toEqual(['areaSheet:wash-bay']);
+      expect(after.receiving.unreadableSeq).toEqual({ 'areaSheet:wash-bay': unreadable.seq });
       expect(after.receiving.cursor).toBe(unreadable.seq);
       // Read again once it can be: the key comes off the list.
       const fixed = mergeRows({ ...before, ...after }, [row('areaSheet', 'wash-bay', sheet({ title: 'Wash bay north' }))], NOW);
       expect(fixed.receiving.unreadable).toEqual([]);
+      expect(fixed.receiving.unreadableSeq).toEqual({});
     });
   });
 

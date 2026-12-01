@@ -275,6 +275,7 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
   const held = { ...r.held };
   const unconfirmed: Record<string, true> = { ...r.unconfirmed };
   const unreadable = new Set(r.unreadable);
+  const unreadableSeq: Record<string, number> = { ...r.unreadableSeq };
   const fresh: ReceiveNotice[] = [];
   let mrfSeq = state.mrfSeq;
   let cursor = r.cursor;
@@ -288,9 +289,11 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
     const theirs = row.deleted ? null : (readReceived(kind, id, row.data) as Rec | null);
     if (!isTimed(kind) || (!row.deleted && theirs === null)) {
       unreadable.add(key);
+      unreadableSeq[key] = row.seq;
       continue;
     }
     unreadable.delete(key);
+    delete unreadableSeq[key];
     const S = synced[key];
     const unproven = unconfirmed[key] === true;
     const mine = recordsOf(kind).get(id);
@@ -377,7 +380,7 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
       mrfs,
       opLogs: opLogs.filter((use) => ctx.whose.includes(use.employeeId)),
       synced,
-      receiving: { ...r, sent, held, unconfirmed, unreadable: [...unreadable], notices: withNotices(r.notices, fresh, ctx.now) },
+      receiving: { ...r, sent, held, unconfirmed, unreadable: [...unreadable], unreadableSeq, notices: withNotices(r.notices, fresh, ctx.now) },
     },
     rows.filter(isReferenceRow),
     ctx.now,
@@ -588,6 +591,7 @@ export function mergeRows(state: ReceiveState, rows: readonly ReferenceRow[], no
   const held = { ...r.held };
   const gone = { ...r.gone };
   const unreadable = new Set(r.unreadable);
+  const unreadableSeq: Record<string, number> = { ...r.unreadableSeq };
   const fresh: ReceiveNotice[] = [];
   let cursor = r.cursor;
 
@@ -597,9 +601,11 @@ export function mergeRows(state: ReceiveState, rows: readonly ReferenceRow[], no
     const theirs = row.deleted ? null : readRecord(row.kind, row.id, row.data);
     if (!row.deleted && theirs === null) {
       unreadable.add(key);
+      unreadableSeq[key] = row.seq;
       continue;
     }
     unreadable.delete(key);
+    delete unreadableSeq[key];
     const S = synced[key];
     const took = () => {
       synced[key] = row.rev;
@@ -745,6 +751,7 @@ export function mergeRows(state: ReceiveState, rows: readonly ReferenceRow[], no
       held,
       gone,
       unreadable: [...unreadable],
+      unreadableSeq,
       notices: withNotices(r.notices, fresh, now),
     },
   };

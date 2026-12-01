@@ -42,7 +42,7 @@ export const RECEIVE_READS = 2;
 export interface Receiving {
   /** The company this is about. Equals syncedWith. */
   company: string;
-  /** Raised each time the cursor is put back to 0; a page read under another epoch is not applied. */
+  /** Raised each time the cursor is put back; a page read under another epoch is not applied. */
   epoch: number;
   /** Every row of the four kinds with a seq up to here is merged. */
   cursor: number;
@@ -76,6 +76,12 @@ export interface Receiving {
   units: Readonly<Record<string, UnitBase>>;
   /** Keys of rows passed over because this version of the app cannot read them. */
   unreadable: readonly string[];
+  /**
+   * Where each row on `unreadable` was passed over on the company's list: its `seq`. At each start the read goes
+   * back to just below the first of them (`readUnreadableAgain`), so every row passed over comes again, with every
+   * change after it. 0 where that is not known: read again from the start.
+   */
+  unreadableSeq: Readonly<Record<string, number>>;
   /** Changes the server would not take from this phone's sign-in: key -> the rev it refused and why; `seen` once Done was tapped. */
   held: Readonly<Record<string, { rev: string; reason: HeldReason; seen?: true }>>;
   /**
@@ -107,6 +113,7 @@ export function freshReceiving(company: string, role: Role | null = null): Recei
     sent: {},
     units: {},
     unreadable: [],
+    unreadableSeq: {},
     held: {},
     unconfirmed: {},
     gone: {},
