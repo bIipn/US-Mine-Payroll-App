@@ -1,10 +1,12 @@
 // A round of the phone's sync with its company, against a fake company server: what was made here
-// first, then who the phone's sign-in is, then the company's records page by page, then the phone's
-// changes of the four kinds made from what it just read. Made-up company, people, units and sheets;
-// no request leaves the test.
+// first, then who the phone's sign-in is, then the company's records page by page, then what still
+// waits and the phone's changes of the four kinds made from what it just read. Made-up company,
+// people, units and sheets; no request leaves the test.
 import type { TimedKind } from '../../domain/keep';
-import type { PushAnswer, ReceivedRow, Standing } from '../../domain/sync';
-import type { AreaExam, AreaSheet, DeniedPunch, Equipment, Inspection, LeaveEntry, Mrf, OperatingLog } from '../../domain/types';
+import { readPushAnswer } from '../../domain/serverAnswers';
+import type { Change, PushAnswer, ReceivedRow, Standing, SyncKind } from '../../domain/sync';
+import { startedLunch } from '../../domain/time';
+import type { AreaExam, AreaSheet, DeniedPunch, Equipment, Inspection, LeaveEntry, Mrf, OperatingLog, Shift } from '../../domain/types';
 
 jest.mock('expo-network', () => ({
   getNetworkStateAsync: async () => ({ isConnected: true }),
@@ -248,9 +250,9 @@ describe('a round', () => {
     server.answerWith((changes) => ({ took: [], stale: [], floored: [], held: changes.map(({ key, rev }) => ({ key, rev, reason: 'supervisor_only' as const })), unconfirmed: [] }));
     server.connect();
     await settle();
-    // The company's first answer about the sign-in (a supervisor's, from not knowing) lets what was held go once more.
-    expect(useStore.getState().receiving?.held).toEqual({});
-    await app.sync.syncNow();
+    // The company's first answer about the sign-in (a supervisor's, from not knowing) lets what was held go once more:
+    // it goes again after the read, in the same round, and is held again.
+    expect(server.calls.filter((call) => call.startsWith('push'))).toEqual(['push shift', 'push shift']);
     expect(useStore.getState().receiving?.held).toEqual({ 'shift:sh-1': { rev: app.domain.revOf(shift), reason: 'supervisor_only' } });
     expect(useStore.getState().synced['shift:sh-1']).toBeUndefined();
     expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 0, notTaken: 1 });
@@ -1165,6 +1167,481 @@ describe('the company’s records, every kind within the window', () => {
     await app.sync.syncNow();
     await run();
     expect(handedOver).toEqual([out]);
+    stop();
+  });
+});
+
+// ---- Sending, in an order the server can take -------------------------------------------------------------------
+
+describe('sending, in an order the server can take', () => {
+  // Wednesday, November 18, 2026, 10 AM, by the phone's clock.
+  const NOW = new Date(2026, 10, 18, 10, 0).getTime();
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+  const DAY = 24 * HOUR;
+  const LEE = { firstName: 'Lee', lastName: 'Park' };
+  /** Lee Park on the company's roster: a mechanic. */
+  const lee = { id: 'emp-lee', ...LEE, role: 'employee' as const, active: true };
+  /** Lets a round run to its end on the fake clock: the warm-up's turns, the reads and the sends. */
+  const run = () => jest.advanceTimersByTimeAsync(100);
+  const keysOf = (records: readonly { key: string }[]) => records.map((r) => r.key);
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(NOW);
+    mockUpdated.now = false;
+  });
+  afterEach(() => jest.useRealTimers());
+
+  /** A haul truck in the fleet. */
+  const truck = (status: 'ready' | 'defect' = 'ready') => ({ id: 'eq-t1', unit: 'T-1', category: 'haul_truck', make: 'Made', model: 'Up', meter: 1200, meterUnit: 'hrs', status });
+  /** A pre shift exam of the test bench with a Bad Order on each of its two lines, signed at `at`. */
+  const examOf = (id: string, employeeId: string, at: number): AreaExam => ({
+    id,
+    sheetId: 'test-bench',
+    area: 'Test bench',
+    employeeId,
+    shift: 'day',
+    startedAt: at - 10 * MINUTE,
+    submittedAt: at,
+    rows: [
+      { id: 'r1', label: 'Walkways', guarding: 'bo', electrical: 'ok', access: 'ok', note: 'Guard rail loose' },
+      { id: 'r2', label: 'Handrails', guarding: 'ok', electrical: 'ok', access: 'bo', note: 'Rail bent' },
+    ],
+    conditions: [],
+  });
+  /** An open maintenance request that Bo Lark sent. */
+  const requestOf = (id: string, number: number, more: Partial<Mrf> = {}): Mrf => ({
+    id,
+    number,
+    requestedBy: 'emp-bo',
+    createdAt: NOW - 2 * HOUR,
+    description: 'Guard rail loose',
+    priority: 'routine',
+    items: [],
+    taggedOut: false,
+    status: 'open',
+    history: [{ at: NOW - 2 * HOUR, by: 'emp-bo', status: 'open' }],
+    ...more,
+  });
+  /** A day of Bo Lark's PTO, as a supervisor entered it. */
+  const ptoOf = (enteredBy: string) => ({ id: 'lv-1', employeeId: 'emp-bo', day: NOW - DAY, type: 'pto' as const, hours: 800, enteredBy, at: NOW - 2 * DAY });
+
+  /** What the phone asked of each call: its changes in order, the kinds it receives, and the keys stale if refused. */
+  type Asked = { keys: string[]; received?: readonly SyncKind[]; staleIfRefused?: string[] };
+  /**
+   * The company's server as push_records keeps records, enough for these tests. It takes a change only on top of the
+   * version it holds (or the version it already has), and answers any other `superseded`. What it takes is the
+   * company's row from then on, with the next seq, so the next read brings it. Its answer is read as the transport reads
+   * it (readPushAnswer), by the kinds the round says the phone receives and the keys it says are stale if refused.
+   * `refuse` turns a change down first, for a reason of the test's own. `lose.next` loses the next answer on its way
+   * back, after the server has written what it took.
+   */
+  function keeping(server: ReturnType<typeof company>, app: Loaded, refuse: (change: Change) => string | null = () => null) {
+    const asked: Asked[] = [];
+    /** What the server took, in order. */
+    const took: string[] = [];
+    const lose = { next: false };
+    const push = async (changes: readonly Change[], _signal?: AbortSignal, received?: readonly SyncKind[], staleIfRefused?: ReadonlySet<string>): Promise<PushAnswer> => {
+      server.calls.push(`push ${[...new Set(changes.map((c) => c.kind))].join(',')}`);
+      asked.push({ keys: keysOf(changes), received, staleIfRefused: staleIfRefused && [...staleIfRefused] });
+      const accepted: { key: string; rev: string }[] = [];
+      const ignored: { key: string; rev: string; reason: string }[] = [];
+      for (const change of changes) {
+        const row = server.rows.find((r) => `${r.kind}:${r.id}` === change.key);
+        const theirs = row && !row.deleted ? row.rev : undefined;
+        const reason = refuse(change) ?? (theirs !== undefined && theirs !== change.base && theirs !== change.rev ? 'superseded' : null);
+        if (reason) {
+          ignored.push({ key: change.key, rev: change.rev, reason });
+          continue;
+        }
+        accepted.push({ key: change.key, rev: change.rev });
+        took.push(change.key);
+        if (change.record) server.hold(change.kind, change.record as { id: string });
+        else {
+          if (row) server.rows.splice(server.rows.indexOf(row), 1);
+          seq += 1;
+          server.rows.push({ kind: change.kind, id: change.id, rev: 'deleted', seq, deleted: true, data: null });
+        }
+      }
+      if (lose.next) {
+        lose.next = false;
+        throw app.domain.sendError('unreachable', 'No answer from the server');
+      }
+      return readPushAnswer({ accepted, ignored }, changes, received, staleIfRefused);
+    };
+    server.transport.push = push as typeof server.transport.push;
+    return { asked, took, lose };
+  }
+  /** A server without the read of every kind (its migration not live): the phone reads the four kinds. */
+  const readsTheFourOnly = (server: ReturnType<typeof company>, app: Loaded) =>
+    server.pullWith(async (after, max, since, which) => {
+      if (which === 'all') throw Object.assign(app.domain.sendError('server', 'The company server is not ready to take records yet.'), { missingRead: true as const });
+      return server.serve(after, max, since, which);
+    });
+
+  it('sends new records first, then changes with requests first', async () => {
+    const { app, useStore, stop } = phone();
+    useStore.setState({ shifts: [] });
+    const g = useStore.getState;
+    const avery = g().employees.find((e) => e.lastName === 'Quill')!;
+    const server = company(app);
+    // The company has a haul truck at a defect, held there by an open request, a shift of Avery's and a day of Bo Lark's PTO.
+    server.hold('equipment', truck('defect'));
+    server.hold('mrf', requestOf('mrf-1', 101, { equipmentId: 'eq-t1', description: 'Hydraulic hose leaking' }));
+    const worked = { id: 'sh-av', employeeId: avery.id, clockIn: { at: NOW - 9 * HOUR }, clockOut: { at: NOW - HOUR }, lunches: [], breaks: [] };
+    server.hold('shift', worked);
+    server.hold('leave', ptoOf(avery.id));
+    const sent = keeping(server, app);
+    server.connect();
+    await run();
+    expect(g().session?.employeeId).toBe(avery.id);
+
+    // Avery adds a unit and a sheet, completes the request, which lowers the truck, and takes the PTO off. Avery also
+    // notes the meal on the old shift, clocks in, and signs an exam.
+    expect(g().addEquipment({ unit: 'T-2', category: 'haul_truck', make: 'Made', model: 'Up', meter: 50 })).toEqual({ ok: true });
+    expect(g().addAreaSheet('North bench', 'Walkways\nHandrails')).toMatchObject({ ok: true });
+    expect(g().completeMrf('mrf-1', { remarks: 'Replaced the hose' })).toEqual({ ok: true });
+    expect(g().removeLeave('lv-1')).toEqual({ ok: true });
+    useStore.setState({
+      shifts: [
+        ...g().shifts.map((s) => (s.id === 'sh-av' ? { ...s, mealNote: 'worked_through' as const } : s)),
+        { id: 'sh-new', employeeId: avery.id, clockIn: { at: NOW - 10 * MINUTE }, lunches: [], breaks: [] },
+      ],
+      exams: [...g().exams, examOf('ex-new', avery.id, NOW - 5 * MINUTE)],
+    });
+    expect(g().equipment.find((e) => e.id === 'eq-t1')?.status).toBe('ready');
+    const unit = g().equipment.find((e) => e.unit === 'T-2')!;
+    const area = g().areaSheets.find((s) => s.title === 'North bench')!;
+    server.calls.length = 0;
+    sent.asked.length = 0;
+    await app.sync.syncNow();
+    await run();
+    expect(sent.asked.map((a) => a.keys)).toEqual([
+      // What was made here: new records first, the unit and the sheet ahead of the seven kinds in their order; then
+      // changes to records the company has, the request first; then what was taken off.
+      [`equipment:${unit.id}`, `areaSheet:${area.id}`, 'shift:sh-new', 'exam:ex-new', 'mrf:mrf-1', 'shift:sh-av', 'leave:lv-1'],
+      // After the read, the truck the completed request lowered: the completion is on the server before it.
+      ['equipment:eq-t1'],
+    ]);
+    expect(server.calls.filter((call) => !call.startsWith('pull'))).toEqual(['push equipment,areaSheet,shift,exam,mrf,leave', 'standing', 'push equipment']);
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 0, notTaken: 0 });
+    stop();
+  });
+
+  /**
+   * Lee Park's crew sign-in, caught up. Bo Lark found a loose guard rail on the test bench, and the request sent on that
+   * line is assigned to Lee. `refuse` is the server's rule, given the server, for what it turns down.
+   */
+  async function leesRequest(refuse: (server: ReturnType<typeof company>) => (change: Change) => string | null) {
+    const { app, useStore, stop } = phone();
+    useStore.setState({ shifts: [] });
+    const server = company(app, { standing: { role: 'employee', name: LEE, person: null, personFrom: null } });
+    server.hold('employee', lee);
+    const found = examOf('ex-bo', 'emp-bo', NOW - 3 * HOUR);
+    const sentOn = { ...found, rows: found.rows.map((r) => (r.id === 'r1' ? { ...r, mrfId: 'mrf-2' } : r)) };
+    server.hold('exam', sentOn);
+    const request = requestOf('mrf-2', 102, {
+      examId: 'ex-bo',
+      findingKey: 'row:r1',
+      assignedTo: 'emp-lee',
+      history: [
+        { at: NOW - 2 * HOUR, by: 'emp-bo', status: 'open' },
+        { at: NOW - HOUR, by: 'emp-ana', status: 'open', assignedTo: 'emp-lee' },
+      ],
+    });
+    server.hold('mrf', request);
+    const sent = keeping(server, app, refuse(server));
+    server.connect();
+    await run();
+    expect(useStore.getState().session?.employeeId).toBe('emp-lee');
+    return { app, useStore, stop, server, sent, request };
+  }
+
+  it('sends a date fixed on someone else’s exam only after the request changes are taken, even when the completion was stale first', async () => {
+    // The server takes a change to Bo's exam from Lee's sign-in only when a completed request on its line backs it.
+    const { app, useStore, stop, server, sent, request } = await leesRequest((server) => {
+      const backed = () => server.rows.some((r) => r.kind === 'mrf' && (r.data as Mrf | null)?.examId === 'ex-bo' && (r.data as Mrf).status === 'completed');
+      return (change) => (change.kind === 'exam' && !backed() ? 'not_yours' : null);
+    });
+    const g = useStore.getState;
+
+    // Ana Diaz raises the request's priority on the dashboard, which the phone has not read. Then Lee completes the
+    // request: the completion, and the date fixed on Bo's line.
+    const raised: Mrf = { ...request, priority: 'high' };
+    server.hold('mrf', raised);
+    expect(g().completeMrf('mrf-2', { remarks: 'Rail welded back on' })).toEqual({ ok: true });
+    // Both wait, and the records row counts both.
+    expect(app.sync.useSyncStatus.getState().waiting).toBe(2);
+    expect(keysOf(app.sync.waitingChanges()).sort()).toEqual(['exam:ex-bo', 'mrf:mrf-2']);
+
+    sent.asked.length = 0;
+    sent.took.length = 0;
+    await app.sync.syncNow();
+    await run();
+    expect(sent.asked.map((a) => [a.keys, a.staleIfRefused])).toEqual([
+      // The completion was made from the version before the new priority: stale.
+      [['mrf:mrf-2'], undefined],
+      // The date fixed went once that was answered, its key stale if refused: refused, as no completed request backs it.
+      [['exam:ex-bo'], ['exam:ex-bo']],
+      // After the read, the completion went again, on top of the company's version; then the date fixed it backs.
+      [['mrf:mrf-2'], undefined],
+      [['exam:ex-bo'], ['exam:ex-bo']],
+    ]);
+    expect(sent.took).toEqual(['mrf:mrf-2', 'exam:ex-bo']);
+    // Every answer was read by every kind, which the phone now receives.
+    expect(sent.asked.every((a) => a.received === app.domain.SYNC_KINDS)).toBe(true);
+    // In step, nothing held and nothing waiting.
+    const s = g();
+    expect(s.synced['mrf:mrf-2']).toBe(app.domain.revOf(s.mrfs.find((m) => m.id === 'mrf-2')));
+    expect(s.synced['exam:ex-bo']).toBe(app.domain.revOf(s.exams.find((x) => x.id === 'ex-bo')));
+    expect(s.receiving?.held).toEqual({});
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 0, notTaken: 0 });
+    // The company holds the completion on the raised priority, and the date fixed it backs.
+    expect(server.rows.find((r) => r.kind === 'mrf')?.data).toMatchObject({ priority: 'high', status: 'completed', completedBy: 'emp-lee', remarks: 'Rail welded back on' });
+    expect((server.rows.find((r) => r.kind === 'exam')?.data as AreaExam).rows[0].fixed).toMatchObject({ by: 'emp-lee', note: 'Rail welded back on' });
+    stop();
+  });
+
+  it('holds a date fixed on someone else’s exam that the company turns down once the request changes were taken', async () => {
+    // The server turns down every change to Bo's exam from Lee's sign-in.
+    const { app, useStore, stop, server, sent } = await leesRequest(() => (change) => (change.kind === 'exam' ? 'not_yours' : null));
+    const g = useStore.getState;
+    expect(g().completeMrf('mrf-2', { remarks: 'Rail welded back on' })).toEqual({ ok: true });
+    sent.asked.length = 0;
+    server.calls.length = 0;
+    await app.sync.syncNow();
+    await run();
+    // The completion was taken, so the date fixed went with no key stale if refused. Turned down, it is held, and
+    // nothing is read or sent again for it.
+    expect(sent.asked.map((a) => [a.keys, a.staleIfRefused])).toEqual([
+      [['mrf:mrf-2'], undefined],
+      [['exam:ex-bo'], undefined],
+    ]);
+    expect(server.calls.filter((call) => !call.startsWith('pull'))).toEqual(['push mrf', 'push exam', 'standing']);
+    expect(g().receiving?.held).toEqual({ 'exam:ex-bo': { rev: app.domain.revOf(g().exams.find((x) => x.id === 'ex-bo')), reason: 'not_yours' } });
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 0, notTaken: 1 });
+    stop();
+  });
+
+  it('reads and sends again when a change of the seven kinds was made from an older version, and ends in step', async () => {
+    const { app, useStore, stop } = phone();
+    useStore.setState({ shifts: [] });
+    const g = useStore.getState;
+    const avery = g().employees.find((e) => e.lastName === 'Quill')!;
+    const server = company(app);
+    // Avery's exam of the test bench, with a Bad Order on both lines.
+    const found = examOf('ex-av', avery.id, NOW - 3 * HOUR);
+    server.hold('exam', found);
+    keeping(server, app);
+    server.connect();
+    await run();
+
+    // On another phone Bo Lark sends a request on line r1, which the company notes on the line. Avery, who has not read
+    // it, records the date line r2 was fixed.
+    server.hold('mrf', requestOf('mrf-3', 103, { examId: 'ex-av', findingKey: 'row:r1' }));
+    const pointed = { ...found, rows: found.rows.map((r) => (r.id === 'r1' ? { ...r, mrfId: 'mrf-3' } : r)) };
+    server.hold('exam', pointed);
+    expect(g().markFixed('ex-av', 'row:r2', 'Rail straightened')).toEqual({ ok: true });
+    server.calls.length = 0;
+    await app.sync.syncNow();
+    await run();
+    // Made from the version before the request's note, the change was stale. The phone read the company's version, put
+    // the date fixed on top of it, and sent it again, in the same round.
+    expect(server.calls.filter((call) => !call.startsWith('pull'))).toEqual(['push exam', 'standing', 'push exam']);
+    const exam = g().exams.find((x) => x.id === 'ex-av')!;
+    expect(exam.rows.map((r) => [r.mrfId, r.fixed?.note])).toEqual([
+      ['mrf-3', undefined],
+      [undefined, 'Rail straightened'],
+    ]);
+    expect(server.rows.find((r) => r.kind === 'exam')?.data).toEqual(exam);
+    expect(g().synced['exam:ex-av']).toBe(app.domain.revOf(exam));
+    expect(g().receiving).toMatchObject({ held: {}, unconfirmed: {} });
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 0, notTaken: 0 });
+    stop();
+  });
+
+  it('an unanswered lunch, then a clock-out, both reach the company in one round', async () => {
+    const { app, useStore, stop } = phone();
+    useStore.setState({ shifts: [] });
+    const g = useStore.getState;
+    const avery = g().employees.find((e) => e.lastName === 'Quill')!;
+    const server = company(app);
+    const sent = keeping(server, app);
+    server.connect();
+    await run();
+    // Avery clocks in, and the company has it.
+    const open: Shift = { id: 'sh-av', employeeId: avery.id, clockIn: { at: NOW - 4 * HOUR }, lunches: [], breaks: [] };
+    useStore.setState({ shifts: [open] });
+    await app.sync.syncNow();
+    await run();
+    expect(g().synced['shift:sh-av']).toBe(app.domain.revOf(open));
+
+    // Avery takes lunch. The company takes it, but its answer never reaches the phone.
+    const atLunch: Shift = { ...open, lunches: [startedLunch({ at: NOW })] };
+    useStore.setState({ shifts: [atLunch] });
+    sent.lose.next = true;
+    await app.sync.syncNow();
+    await run();
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ failed: true, trouble: 'unreachable' });
+    expect(g().synced['shift:sh-av']).toBe(app.domain.revOf(open));
+
+    // The lunch over, Avery clocks out, the phone still not knowing the company has the lunch.
+    jest.setSystemTime(NOW + 45 * MINUTE);
+    const out: Shift = { ...atLunch, clockOut: { at: NOW + 45 * MINUTE } };
+    useStore.setState({ shifts: [out] });
+    server.calls.length = 0;
+    await app.sync.syncNow();
+    await run();
+    // One round: the clock-out, made from the version before the lunch, was stale; the read brought the lunch as the
+    // company had it; the clock-out went again on top of it and was taken.
+    expect(server.calls.filter((call) => !call.startsWith('pull'))).toEqual(['push shift', 'standing', 'push shift']);
+    const held = server.rows.find((r) => r.kind === 'shift' && r.id === 'sh-av')!;
+    expect(held.data).toEqual(out);
+    expect((held.data as Shift).lunches).toHaveLength(1);
+    expect(g().shifts).toEqual([out]);
+    expect(g().synced['shift:sh-av']).toBe(app.domain.revOf(out));
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 0, failed: false });
+    stop();
+  });
+
+  it('with only the four kinds read, a refused change of the seven kinds is counted as sent, as before, and marked unconfirmed', async () => {
+    const { app, useStore, stop } = phone();
+    const g = useStore.getState;
+    const avery = g().employees.find((e) => e.lastName === 'Quill')!;
+    const server = company(app);
+    readsTheFourOnly(server, app);
+    const sent = keeping(server, app);
+    // A shift of Avery's and a day of Bo Lark's PTO, made here and taken by the company.
+    const worked: Shift = { id: 'sh-av', employeeId: avery.id, clockIn: { at: NOW - 9 * HOUR }, clockOut: { at: NOW - HOUR }, lunches: [], breaks: [] };
+    const pto = ptoOf(avery.id);
+    useStore.setState({ shifts: [worked], leave: [pto] });
+    server.connect();
+    await run();
+    expect(g().receiving?.reads).toBe(1);
+    expect(g().synced).toMatchObject({ 'shift:sh-av': app.domain.revOf(worked), 'leave:lv-1': app.domain.revOf(pto) });
+
+    // On another phone Ana Diaz corrects the shift's clock-out and the PTO's hours. Here, Avery notes the meal on the
+    // shift and takes the PTO off.
+    const corrected: Shift = {
+      ...worked,
+      clockOut: { at: NOW - 2 * HOUR },
+      edits: [{ at: NOW - 30 * MINUTE, byEmployeeId: 'emp-ana', field: 'clockOut', from: NOW - HOUR, to: NOW - 2 * HOUR, reason: 'Left early' }],
+    };
+    const fewerHours = { ...pto, hours: 400 };
+    server.hold('shift', corrected);
+    server.hold('leave', fewerHours);
+    const noted: Shift = { ...worked, mealNote: 'worked_through' };
+    useStore.setState({ shifts: [noted] });
+    expect(g().removeLeave('lv-1')).toEqual({ ok: true });
+    sent.asked.length = 0;
+    sent.took.length = 0;
+    server.calls.length = 0;
+    await app.sync.syncNow();
+    await run();
+    // Both refused as made from an older version, and read as the four kinds' read reads them: counted as sent, as
+    // before, and nothing read or sent again for them.
+    expect(sent.asked.map((a) => [a.keys, a.received])).toEqual([[['shift:sh-av', 'leave:lv-1'], REFERENCE]]);
+    expect(sent.took).toEqual([]);
+    expect(server.calls.filter((call) => !call.startsWith('pull'))).toEqual(['push shift,leave', 'standing']);
+    const s = g();
+    expect(s.synced['shift:sh-av']).toBe(app.domain.revOf(noted));
+    expect(s.synced['leave:lv-1']).toBeUndefined();
+    // But the shift's entry is no proof the company holds that version. The PTO's, out of synced, has nothing to prove.
+    expect(s.receiving?.unconfirmed).toEqual({ 'shift:sh-av': true });
+    expect(s.receiving?.held).toEqual({});
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 0, notTaken: 0 });
+    stop();
+  });
+
+  it('lets a key out of unconfirmed once its deletion is taken', async () => {
+    const { app, useStore, stop } = phone();
+    const g = useStore.getState;
+    const avery = g().employees.find((e) => e.lastName === 'Quill')!;
+    const server = company(app);
+    // Only the four kinds are read, so no read of the PTO's row follows the send.
+    readsTheFourOnly(server, app);
+    const sent = keeping(server, app);
+    useStore.setState({ shifts: [], leave: [ptoOf(avery.id)] });
+    server.connect();
+    await run();
+    expect(g().synced['leave:lv-1']).toBeDefined();
+    // An older build's note, which is no proof the company holds this version of the PTO.
+    useStore.setState({ receiving: { ...g().receiving!, unconfirmed: { 'leave:lv-1': true } } });
+    // Avery takes the PTO off, and the company takes the deletion.
+    expect(g().removeLeave('lv-1')).toEqual({ ok: true });
+    sent.took.length = 0;
+    await app.sync.syncNow();
+    await run();
+    expect(sent.took).toEqual(['leave:lv-1']);
+    expect(g().synced['leave:lv-1']).toBeUndefined();
+    expect(g().receiving?.unconfirmed).toEqual({});
+    stop();
+  });
+
+  it('sends nothing whose row this version could not read, counted as waiting and never as not taken, until the row reads', async () => {
+    const { app, useStore, stop } = phone();
+    useStore.setState({ shifts: [] });
+    const g = useStore.getState;
+    const avery = g().employees.find((e) => e.lastName === 'Quill')!;
+    const server = company(app);
+    // The test bench sheet, the truck, and Avery's equipment checklist on it, signed with a defect.
+    const checklist: Inspection = {
+      id: 'in-av',
+      equipmentId: 'eq-t1',
+      employeeId: avery.id,
+      templateId: 'operator_equipment_checklist',
+      templateVersion: 1,
+      startedAt: NOW - 3 * HOUR - 10 * MINUTE,
+      submittedAt: NOW - 3 * HOUR,
+      meter: 1200,
+      answers: [{ itemId: 'tires', answer: 'bo', note: 'Tread worn' }],
+      result: 'defect',
+    };
+    server.hold('areaSheet', sheet());
+    server.hold('equipment', truck());
+    server.hold('inspection', checklist);
+    keeping(server, app);
+    server.connect();
+    await run();
+
+    // A newer build at the company writes both in a way this version cannot read: the sheet paused, the checklist held
+    // for parts. The phone passes both rows over.
+    const paused = { ...sheet(), active: 'paused' };
+    const heldForParts = { ...checklist, result: 'held_for_parts' };
+    server.hold('areaSheet', paused);
+    server.hold('inspection', heldForParts);
+    await app.sync.syncNow();
+    await run();
+    expect([...g().receiving!.unreadable].sort()).toEqual(['areaSheet:test-bench', 'inspection:in-av']);
+
+    // Avery renames the sheet here, and chooses to run the truck with its defect.
+    useStore.setState({
+      areaSheets: g().areaSheets.map((s) => ({ ...s, title: 'Test bench north' })),
+      inspections: g().inspections.map((i) => ({ ...i, decision: 'operate' as const })),
+    });
+    server.calls.length = 0;
+    await app.sync.syncNow();
+    await run();
+    // Neither goes while its row cannot be read. Both wait, and the records row counts them; neither is on More's list
+    // of what the company did not take.
+    expect(server.calls.filter((call) => call.startsWith('push'))).toEqual([]);
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 2, notTaken: 0 });
+    expect(keysOf(app.sync.waitingChanges())).toEqual(['areaSheet:test-bench', 'inspection:in-av']);
+    expect(app.sync.notTakenChanges()).toEqual([]);
+
+    // The app is updated, and its start reads the passed-over rows again. The checklist reads, and Avery's choice goes on
+    // top of the company's version. The sheet's row still cannot be read, and the sheet still waits.
+    mockUpdated.now = true;
+    g().readUnreadableAgain();
+    server.calls.length = 0;
+    await app.sync.syncNow();
+    await run();
+    expect(server.calls.filter((call) => call.startsWith('push'))).toEqual(['push inspection']);
+    expect(server.rows.find((r) => r.kind === 'inspection')?.data).toMatchObject({ result: 'held_for_parts', decision: 'operate' });
+    expect(g().receiving?.unreadable).toEqual(['areaSheet:test-bench']);
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 1, notTaken: 0 });
+    expect(keysOf(app.sync.waitingChanges())).toEqual(['areaSheet:test-bench']);
     stop();
   });
 });

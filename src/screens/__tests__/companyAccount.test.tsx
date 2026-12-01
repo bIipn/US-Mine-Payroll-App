@@ -77,7 +77,7 @@ jest.mock('../../services/server', () => {
     deleteAccount: jest.fn(),
     deleteAccountWithPasscode: jest.fn(),
     // Rounds do not run here (nothing starts sync.ts), so the transport is never asked anything.
-    companyTransport: (company: string) => ({ company, push: async () => ({ took: [], stale: [], floored: [], held: [] }) }),
+    companyTransport: (company: string) => ({ company, push: async () => ({ took: [], stale: [], floored: [], held: [], unconfirmed: [] }) }),
   };
 });
 
@@ -252,7 +252,7 @@ const go = async (ref: Ref, name: 'CompanyAccount' | 'DeleteAccount' | 'Main', p
 function waiting() {
   const s = useStore.getState();
   const r = s.receiving!;
-  return changesToSend(s, s.synced, SAMPLE_CREW_IDS, { connected: true, role: r.role, caughtUp: r.caughtUpAt != null, unreadable: r.unreadable, held: r.held });
+  return changesToSend(s, s.synced, SAMPLE_CREW_IDS, { connected: true, role: r.role, caughtUp: r.caughtUpAt != null, unreadable: r.unreadable, held: r.held, me: s.session?.employeeId ?? null });
 }
 /** Blake's use of T-99 from an hour ago, still checked out. */
 const t99InUse = (me: string): OperatingLog => ({ id: 'op-t99', equipmentId: T99.id, employeeId: me, inspectionId: 'insp-t99', startAt: Date.now() - 3_600_000, startMeter: 100 });

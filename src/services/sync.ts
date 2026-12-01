@@ -3,16 +3,19 @@ import { AppState, Platform } from 'react-native';
 import { create } from 'zustand';
 
 import { CAN_SEND } from '../config';
+import { signInPerson } from '../domain/access';
 import { checkCompany } from '../domain/company';
 import { RECEIVE_READS } from '../domain/receive';
 import {
   callWithin,
   missingRead,
+  REFERENCE_KINDS,
   retryDelay,
   SEND_TIMEOUT_MS,
   sendWaiting,
   sharedSettings,
   sortedChanges,
+  SYNC_KINDS,
   timedOut,
   troubleOf,
   warmRevs,
@@ -48,9 +51,12 @@ import { syncReminders } from './reminders';
  * between chunks; meanwhile the records row says the phone is checking.
  *
  * A round, one at a time and never in the background:
- *  1. Send what was made here: shifts, turned-down punches, leave,
- *     checklists, end of use, exams and requests, with ahead of them a unit or
- *     a sheet this phone added. A punch never waits behind a read.
+ *  1. Send what was made here: new records first (a unit or a sheet this phone
+ *     added, then shifts, turned-down punches, leave, checklists, end of use,
+ *     exams and requests), then changes to records the company has, requests
+ *     first, then what was taken off. A punch never waits behind a read. Once
+ *     those are answered, the changes to other people's exams and checklists
+ *     that a request backs (a date fixed, a request pointer) go behind them.
  *  2. Ask who this phone's company sign-in is to the company: its own row of
  *     the roster. Not on it ends the round.
  *  3. Read the company's records after the phone's cursor, page by page, to an
@@ -62,10 +68,16 @@ import { syncReminders } from './reminders';
  *     phone lets go of the other people's records it does not keep. A server
  *     without the read of every kind is read for the four kinds, and asked for
  *     every kind again 30 minutes later.
- *  4. Send the phone's changes of those four kinds, made from the versions
- *     just read. One the server holds a newer version of sends steps 3 and 4
- *     again, at most twice.
- * A transport that cannot read (a test's, an older one) only sends.
+ *  4. Send what still waits of step 1, then the phone's changes of those four
+ *     kinds, made from the versions just read, then again what waits behind
+ *     the request changes. One the server holds a newer version of sends steps
+ *     3 and 4 again, at most twice; so does a change behind a request change
+ *     that came back stale, which the server turned down for want of it.
+ * Each answer is read by the kinds the phone receives: every kind once it
+ * reads them all, else the four, when a refusal of the seven counts as sent, as
+ * it always has, and its key is noted as no proof. A change whose row of the
+ * company's this version could not read waits, counted as waiting, until the
+ * row reads. A transport that cannot read (a test's, an older one) only sends.
  */
 
 export type { SyncStatus };
@@ -131,19 +143,25 @@ export function setSyncTransport(next: SyncTransport | null, why: SendTrouble | 
  */
 const isOnline = (state: NetworkState) => state.isConnected !== false;
 
+/** The phone's person: the one its company sign-in is for, else the one signed in, as the store has them. Null while neither is known. */
+const phonesPerson = (state: Store): string | null => {
+  const own = state.receiving ? signInPerson(state.employees, state.receiving) : null;
+  return own?.ok ? own.person.id : (state.session?.employeeId ?? null);
+};
 /** What the phone has to send, sorted for a phone connected to its company (`sortedChanges`). */
 const sortedNow = (): SortedChanges => {
   const state = useStore.getState();
   const r = state.receiving;
   // A phone connected to its company sorts what it sends the same way whether or not it can reach the server now.
   const here = state.connectedCompany
-    ? { connected: true, role: r?.role ?? null, caughtUp: r?.caughtUpAt != null, unreadable: r?.unreadable ?? [], held: r?.held ?? {} }
+    ? { connected: true, role: r?.role ?? null, caughtUp: r?.caughtUpAt != null, unreadable: r?.unreadable ?? [], held: r?.held ?? {}, me: phonesPerson(state) }
     : undefined;
   return sortedChanges(state, state.synced, SAMPLE_CREW_IDS, here);
 };
+/** Everything that waits: what a round sends, and what waits behind a row of the company's this version could not read. */
 const waitingNow = (): Change[] => {
   const sorted = sortedNow();
-  return [...sorted.now, ...sorted.afterReceive];
+  return [...sorted.now, ...sorted.afterReceive, ...sorted.afterRequests, ...sorted.unread];
 };
 /**
  * Once per start of the app, before anything counts what waits (a round, setSyncTransport, or a record
@@ -244,8 +262,11 @@ async function round(): Promise<void> {
   if (receives) store().ensureReceiving();
   useSyncStatus.setState({ ...waitingCounts(), notTaken: notTakenNow() });
   if (!useSyncStatus.getState().online) return;
-  const first = sortedNow().now.filter((c) => stuck.get(c.key) !== c.rev);
-  if (!receives && !first.length) return;
+  /** Of these, what the server has not turned down at the version they are now. */
+  const ready = (changes: readonly Change[]) => changes.filter((c) => stuck.get(c.key) !== c.rev);
+  const sorted = sortedNow();
+  const first = ready(sorted.now);
+  if (!receives && !first.length && !ready(sorted.afterRequests).length) return;
   const abort = typeof AbortController === 'function' ? new AbortController() : null;
   inFlight = abort;
   // Only while the phone still sends to the same company through the same link: after a
@@ -261,8 +282,12 @@ async function round(): Promise<void> {
     trouble = troubleOf(error);
     problem = error instanceof Error && trouble !== 'unreachable' ? error.message : null;
   };
+  /** The kinds the phone receives, which each answer is read by: every kind once its read is every kind's, else the four. */
+  const received = () => ((store().receiving?.reads ?? 0) >= RECEIVE_READS ? SYNC_KINDS : REFERENCE_KINDS);
+  /** A request change of this round came back stale: what waits behind the requests then goes with its keys stale if refused. */
+  let requestStale = false;
   /** Sends these, noting what became of each. */
-  const send = async (changes: readonly Change[]): Promise<SendResult & { stale: boolean }> => {
+  const send = async (changes: readonly Change[], staleIfRefused?: ReadonlySet<string>): Promise<SendResult & { stale: boolean }> => {
     if (company) store().markSending(changes, company);
     let stale = false;
     const result = await sendWaiting(
@@ -279,34 +304,49 @@ async function round(): Promise<void> {
         if (company) {
           store().holdRefused(answer.held, company);
           store().keepFloor(answer.floored, company);
+          // Read by the four kinds' read, a refusal of the seven counts as sent, but its key is no proof the company holds that version.
+          store().markUnconfirmed(answer.unconfirmed, company);
         }
         if (answer.stale.length) stale = true;
+        if (answer.stale.some((c) => c.key.startsWith('mrf:'))) requestStale = true;
       },
-      { still: current, signal: abort?.signal },
+      { still: current, signal: abort?.signal, received: received(), staleIfRefused },
     );
     for (const change of result.stuck) stuck.set(change.key, change.rev);
     sent += result.sent;
     return { ...result, stale };
+  };
+  /**
+   * One pass of sending: these, then, once their answers are in, the changes to other people's exams and checklists
+   * that a request backs (afterRequests), worked out again from the store as it is then. When a request change of the
+   * round came back stale, those go with their keys stale if refused: turned down because the request is not on the
+   * server yet, they are read and sent again, at most twice in a round, rather than held.
+   */
+  const sendPass = async (changes: readonly Change[]): Promise<SendResult & { stale: boolean }> => {
+    const before = changes.length ? await send(changes) : { sent: 0, failed: false, trouble: null, problem: null, stuck: [], stopped: false, stale: false };
+    if (before.stopped || before.failed || !current()) return before;
+    const behind = ready(sortedNow().afterRequests);
+    if (!behind.length) return before;
+    const after = await send(behind, requestStale ? new Set(behind.map((c) => c.key)) : undefined);
+    return { ...after, sent: before.sent + after.sent, stuck: [...before.stuck, ...after.stuck], stale: before.stale || after.stale };
   };
   const context = (): ReceiveContext | null => {
     const r = store().receiving;
     return r && company && account ? { company, account, epoch: r.epoch } : null;
   };
   try {
-    // 1. What was made here.
+    // 1. What was made here, then what waits behind its request changes.
     let notMember = false;
-    if (first.length) {
-      const result = await send(first);
-      if (result.stopped || !current()) return;
-      if (result.failed) {
-        if (result.trouble !== 'not_member' || !receives) {
-          failed = true;
-          ({ trouble, problem } = result);
-          return;
-        }
-        // Read the standing all the same, so the phone knows for certain.
-        notMember = true;
+    const made = await sendPass(first);
+    if (made.stopped || !current()) return;
+    if (made.failed) {
+      if (made.trouble !== 'not_member' || !receives) {
+        failed = true;
+        ({ trouble, problem } = made);
+        return;
       }
+      // Read the standing all the same, so the phone knows for certain.
+      notMember = true;
     }
     if (!receives) return;
 
@@ -332,9 +372,9 @@ async function round(): Promise<void> {
     for (let pass = 0; pass < 3; pass += 1) {
       const caughtUp = await receive(target, company!, account!, current, abort?.signal);
       if (!caughtUp || !current()) return;
-      const rest = sortedNow().afterReceive.filter((c) => stuck.get(c.key) !== c.rev);
-      if (!rest.length) return;
-      const result = await send(rest);
+      // What still waits of step 1, then the rest of the four kinds, made from the versions just read.
+      const left = sortedNow();
+      const result = await sendPass(ready([...left.now, ...left.afterReceive]));
       if (result.stopped || !current()) return;
       if (result.failed) {
         failed = true;

@@ -89,7 +89,7 @@ describe('clearing the phone after the deletion', () => {
     g().applyStanding({ company: 'c-test-a', account: 'u-dana', epoch: r.epoch }, { role: 'supervisor', name: { firstName: 'Dana', lastName: 'Fry' }, person: null, personFrom: null });
     const here = () => {
       const now = g().receiving!;
-      return { connected: true, role: now.role, caughtUp: now.caughtUpAt != null, unreadable: now.unreadable, held: now.held };
+      return { connected: true, role: now.role, caughtUp: now.caughtUpAt != null, unreadable: now.unreadable, held: now.held, me: g().session?.employeeId ?? null };
     };
     const first = changesToSend(g(), g().synced, SAMPLE_CREW_IDS, here());
     g().markSynced(first.map(({ key, rev }) => ({ key, rev })), 'c-test-a');
@@ -98,7 +98,7 @@ describe('clearing the phone after the deletion', () => {
     expect(g().synced[unitKey]).toBeUndefined();
     // Not caught up: the unit is in no list at all, so nothing says it waits.
     const sorted = sortedChanges(g(), g().synced, SAMPLE_CREW_IDS, here());
-    expect([...sorted.now, ...sorted.afterReceive, ...sorted.notTaken].map((c) => c.key)).not.toContain(unitKey);
+    expect([...sorted.now, ...sorted.afterRequests, ...sorted.afterReceive, ...sorted.notTaken, ...sorted.unread].map((c) => c.key)).not.toContain(unitKey);
 
     g().disconnectCompany();
     expect(g().deleteMyAccount({ clearPhone: true })).toEqual({ ok: true, cleared: false });

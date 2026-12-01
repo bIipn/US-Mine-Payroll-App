@@ -221,7 +221,7 @@ describe('clearing the phone with the account', () => {
   function allSent(useStore: Store['useStore']) {
     const g = useStore.getState();
     const r = g.receiving!;
-    const waiting = changesToSend(g, g.synced, SAMPLE_CREW_IDS, { connected: true, role: r.role, caughtUp: true, unreadable: r.unreadable, held: r.held });
+    const waiting = changesToSend(g, g.synced, SAMPLE_CREW_IDS, { connected: true, role: r.role, caughtUp: true, unreadable: r.unreadable, held: r.held, me: g.session?.employeeId ?? null });
     g.markSynced(waiting.map(({ key, rev }) => ({ key, rev })), 'c-test-a');
   }
 

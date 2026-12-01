@@ -426,6 +426,11 @@ interface Actions {
   setReceivePageSize: (ctx: ReceiveContext, size: number) => void;
   /** Before a call goes: note the version of each change it carries, of every kind, so the phone's own write is known when it comes back. */
   markSending: (changes: readonly Change[], companyId: string) => void;
+  /**
+   * Keys whose synced entry is no proof that the company holds that version: refusals of the seven kinds that a round
+   * reading only the four kinds counts as sent (PushAnswer.unconfirmed). A key no longer in synced is not marked.
+   */
+  markUnconfirmed: (changes: readonly Pick<Change, 'key'>[], companyId: string) => void;
   /** Changes the server would not take from this phone's sign-in: kept, not sent again at that version, and not counted as sent. */
   holdRefused: (held: PushAnswer['held'], companyId: string) => void;
   /** Units the server keeps at the floor of what is open on them at the company, said as a raise not taken when it was one. */
@@ -691,8 +696,10 @@ export const useStore = create<Store>()(
       /** What this phone holds that its company does not, sorted as a round sorts it on a phone joined to a company (sortedChanges). */
       const sortedHere = (r: Receiving) => {
         const state = get();
-        return sortedChanges(state, state.synced, SAMPLE_CREW_IDS, { connected: true, role: r.role, caughtUp: r.caughtUpAt != null, unreadable: r.unreadable, held: r.held });
+        return sortedChanges(state, state.synced, SAMPLE_CREW_IDS, { connected: true, role: r.role, caughtUp: r.caughtUpAt != null, unreadable: r.unreadable, held: r.held, me: phonesPerson(r) });
       };
+      /** What waits on this phone, by the sort the round sends by: what a round sends, and what waits behind a row the phone could not read. */
+      const waitingHere = (sorted: ReturnType<typeof sortedChanges>) => sorted.now.length + sorted.afterReceive.length + sorted.afterRequests.length + sorted.unread.length;
       /** What the phone knows of receiving from the company it is connected to: none while it is not, or while what it keeps is another company's. */
       const receivingHere = () => {
         const { connectedCompany, receiving } = get();
@@ -773,7 +780,7 @@ export const useStore = create<Store>()(
         // Until the phone has read the company's records to the end, a round leaves its new units, sheets and settings out of what it would send.
         if (!state.syncedWith || !r || r.company !== state.syncedWith || r.caughtUpAt == null) return false;
         const sorted = sortedHere(r);
-        return sorted.now.length === 0 && sorted.afterReceive.length === 0 && sorted.notTaken.length === 0;
+        return waitingHere(sorted) === 0 && sorted.notTaken.length === 0;
       };
       /** A request is worked by a supervisor or by the person it is assigned to. */
       const canWork = (mrf: Mrf) => isSupervisor() || (!!mrf.assignedTo && mrf.assignedTo === get().session?.employeeId);
@@ -1064,7 +1071,7 @@ export const useStore = create<Store>()(
             caughtUp: r.caughtUpAt != null,
             sync: {
               online: round.online,
-              waiting: sorted.now.length + sorted.afterReceive.length,
+              waiting: waitingHere(sorted),
               notTaken: sorted.notTaken.length,
               stuck: round.stuck,
               trouble: r.role === 'none' ? 'not_member' : round.trouble,
@@ -1766,9 +1773,11 @@ export const useStore = create<Store>()(
             if (synced !== get().synced) set({ synced });
             return;
           }
-          // The sent marks go with their answer, and a unit the server took is the base of its next merge.
+          // The sent marks go with their answer, and a unit the server took is the base of its next merge. A key whose
+          // deletion was taken leaves synced, and unconfirmed with it: nothing is left there to prove.
           const marks = { ...r.sent };
           const units = { ...r.units };
+          const unconfirmed = without(r.unconfirmed, accepted.filter((c) => c.rev === DELETED).map((c) => c.key));
           const records = new Map(sent.map((c) => [`${c.key}@${c.rev}`, c.record]));
           for (const { key, rev } of accepted) {
             delete marks[key];
@@ -1778,7 +1787,7 @@ export const useStore = create<Store>()(
             if (rev === DELETED) delete units[id];
             else if (record) units[id] = { status: record.status, meter: record.meter };
           }
-          set({ synced, receiving: { ...r, sent: marks, units } });
+          set({ synced, receiving: { ...r, sent: marks, units, unconfirmed } });
         },
 
         ensureReceiving: () => {
@@ -1929,6 +1938,20 @@ export const useStore = create<Store>()(
             marked = true;
           }
           if (marked) set({ receiving: { ...r, sent: marks } });
+        },
+
+        markUnconfirmed: (changes, companyId) => {
+          const r = get().receiving;
+          if (!r || !changes.length || companyId !== get().syncedWith || companyId !== r.company) return;
+          const { synced } = get();
+          const unconfirmed = { ...r.unconfirmed };
+          let marked = false;
+          for (const { key } of changes) {
+            if (synced[key] === undefined || unconfirmed[key]) continue;
+            unconfirmed[key] = true;
+            marked = true;
+          }
+          if (marked) set({ receiving: { ...r, unconfirmed } });
         },
 
         holdRefused: (refused, companyId) => {

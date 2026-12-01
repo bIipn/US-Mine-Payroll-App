@@ -207,13 +207,14 @@ function madeUpSettings(settings: Settings): boolean {
 }
 
 /**
- * Every record the server does not have in its present version, people and
- * fleet first so a record never arrives ahead of what it points at.
+ * Everything that waits: every record the server does not have in its present
+ * version, in the order a round sends it, and what waits behind a row of the
+ * company's that the phone could not read.
  * `holdBack` names people whose records stay on the phone: the made-up sample crew.
  */
 export function changesToSend(data: SyncData, synced: Synced, holdBack: ReadonlySet<string>, here?: SendHere): Change[] {
   const sorted = sortedChanges(data, synced, holdBack, here);
-  return [...sorted.now, ...sorted.afterReceive];
+  return [...sorted.now, ...sorted.afterReceive, ...sorted.afterRequests, ...sorted.unread];
 }
 
 /** What a phone connected to its company knows when it works out what to send. */
@@ -228,48 +229,89 @@ export interface SendHere {
   unreadable: readonly string[];
   /** Changes the server would not take from this sign-in, at the version it refused. */
   held: Readonly<Record<string, { rev: string }>>;
+  /**
+   * The phone's person: the one its company sign-in is for, else the one signed in; null while neither is known.
+   * A change to an exam or a checklist of anyone else's goes behind the request changes (`afterRequests`).
+   */
+  me: string | null;
 }
 
 export interface SortedChanges {
-  /** Sent first in a round: the seven kinds a phone makes, and ahead of them a unit or sheet this phone added. */
+  /**
+   * Sent first in a round: new records (a unit or sheet this phone added, then the seven kinds in SYNC_KINDS order),
+   * then changes to records the server has, requests first, then deletions.
+   */
   now: Change[];
+  /**
+   * Sent once the request changes of the same pass are answered: changes to other people's exams and checklists,
+   * which only a request can back (a date fixed, a request pointer). They wait as everything a round sends does.
+   */
+  afterRequests: Change[];
   /** Sent once the round has read the company's records: the rest of the settings, the fleet and the sheets. */
   afterReceive: Change[];
   /** Not sent: the server would not take them from this phone's sign-in. Counted apart from what waits. */
   notTaken: Change[];
+  /**
+   * Not sent while the company's row of the record is one this version of the app could not read (`unreadable`).
+   * Counted as waiting, never as not taken: it goes once the key is off that list.
+   */
+  unread: Change[];
 }
+
+/** Changes to records the server has go in this order of kinds, requests first: a completion is on the server before what is sent after it. */
+const CHANGES_IN_ORDER: readonly SyncKind[] = ['mrf', 'shift', 'denied', 'leave', 'inspection', 'opLog', 'exam'];
+
+/** These changes in this order of kinds, and within a kind as they came. */
+const inOrder = (changes: readonly Change[], kinds: readonly SyncKind[]): Change[] => kinds.flatMap((kind) => changes.filter((c) => c.kind === kind));
 
 /**
  * changesToSend's list, sorted for a phone connected to its company. On such a
- * phone a person is never sent (people change on the dashboard); a crew
- * sign-in sends no sheet, no settings, no new unit and no removal of a unit,
- * which the server takes from a supervisor only, and those are counted as not
- * taken; nothing of the four kinds the server never had goes before the phone
- * has seen the company's; no settings go whose company is not whole; nothing
- * the phone could not read from the company goes; and a change the server
- * would not take is not sent again at the version it refused.
+ * phone a person is never sent (people change on the dashboard); a change whose
+ * row the phone could not read from the company waits for it, of any kind; a
+ * crew sign-in sends no sheet, no settings, no new unit and no removal of a
+ * unit, which the server takes from a supervisor only, and those are counted as
+ * not taken; nothing of the four kinds the server never had goes before the
+ * phone has seen the company's; no settings go whose company is not whole; and
+ * a change the server would not take is not sent again at the version it
+ * refused. What goes is sorted so the server can take it: a record ahead of
+ * what points at it, a request change ahead of what it backs.
  */
 export function sortedChanges(data: SyncData, synced: Synced, holdBack: ReadonlySet<string>, here?: SendHere): SortedChanges {
   const all = everyChange(data, synced, holdBack);
-  if (!here?.connected) return { now: all, afterReceive: [], notTaken: [] };
-  const sorted: SortedChanges = { now: [], afterReceive: [], notTaken: [] };
+  if (!here?.connected) return { now: all, afterRequests: [], afterReceive: [], notTaken: [], unread: [] };
+  const sorted: SortedChanges = { now: [], afterRequests: [], afterReceive: [], notTaken: [], unread: [] };
   const supervisor = here.role === 'supervisor';
   const unreadable = new Set(here.unreadable);
   const refused = (c: Change) => here.held[c.key]?.rev === c.rev;
+  /** An exam or a checklist of someone else's: what the phone's person changes on it, a request backs. */
+  const someoneElses = (c: Change) => (c.kind === 'exam' || c.kind === 'inspection') && (c.record as { employeeId?: unknown } | null)?.employeeId !== here.me;
+  // `now`, in its three parts.
+  const fresh: Change[] = [];
+  const onRecords: Change[] = [];
+  const deletions: Change[] = [];
   for (const c of all) {
-    if (!isReference(c.kind)) {
-      (refused(c) ? sorted.notTaken : sorted.now).push(c);
+    if (c.kind === 'employee') continue;
+    if (unreadable.has(c.key)) {
+      sorted.unread.push(c);
       continue;
     }
-    if (c.kind === 'employee' || unreadable.has(c.key)) continue;
     const isNew = synced[c.key] === undefined;
+    if (!isReference(c.kind)) {
+      if (refused(c)) sorted.notTaken.push(c);
+      else if (isNew) fresh.push(c);
+      else if (c.rev === DELETED) deletions.push(c);
+      else if (someoneElses(c)) sorted.afterRequests.push(c);
+      else onRecords.push(c);
+      continue;
+    }
     if (isNew && !here.caughtUp) continue;
     if (c.kind === 'settings' && c.record && !wholeCompany((c.record as SharedSettings).company)) continue;
     const onlyASupervisor = c.kind === 'areaSheet' || c.kind === 'settings' || (c.kind === 'equipment' && (isNew || c.rev === DELETED));
     if ((onlyASupervisor && !supervisor) || refused(c)) sorted.notTaken.push(c);
-    else if (isNew && (c.kind === 'equipment' || c.kind === 'areaSheet')) sorted.now.push(c);
+    else if (isNew && (c.kind === 'equipment' || c.kind === 'areaSheet')) fresh.push(c);
     else sorted.afterReceive.push(c);
   }
+  sorted.now = [...inOrder(fresh, SYNC_KINDS), ...inOrder(onRecords, CHANGES_IN_ORDER), ...deletions];
   return sorted;
 }
 

@@ -79,7 +79,7 @@ const shiftOf = (id: string, clockIn: number, clockOut: number): Shift => ({ id,
 function waiting(useStore: UseStore) {
   const s = useStore.getState();
   const r = s.receiving!;
-  return changesToSend(s, s.synced, SAMPLE_CREW_IDS, { connected: true, role: r.role, caughtUp: r.caughtUpAt != null, unreadable: r.unreadable, held: r.held });
+  return changesToSend(s, s.synced, SAMPLE_CREW_IDS, { connected: true, role: r.role, caughtUp: r.caughtUpAt != null, unreadable: r.unreadable, held: r.held, me: s.session?.employeeId ?? null });
 }
 /** The company took everything a round would send. */
 function allSent(useStore: UseStore) {
@@ -318,6 +318,74 @@ describe('forgetting the phone', () => {
     late.useStore.setState({ shifts: [shiftOf('sh-a', at(6), at(10)), shiftOf('sh-b', at(11), at(14))] });
     expect(late.g().forgetPhone(lastRound)).toEqual(NOT_SENT(2));
     expect(late.g().shifts).toHaveLength(2);
+  });
+
+  it('signing out is refused while a date fixed on someone else’s exam waits', () => {
+    // Bo Lark found a loose guard rail; the request sent on that line is assigned to Lee, who completes it here: the
+    // completion, and the date fixed on Bo's line. The company took the completion, and the date fixed waits behind it.
+    const bosExam = {
+      id: 'ex-bo',
+      sheetId: 'test-bench',
+      area: 'Test bench',
+      employeeId: 'emp-bo',
+      shift: 'day',
+      startedAt: at(6),
+      submittedAt: at(6, 10),
+      rows: [{ id: 'r1', label: 'Walkways', guarding: 'bo', electrical: 'ok', access: 'ok', note: 'Guard rail loose', mrfId: 'mrf-2' }],
+      conditions: [],
+    };
+    const request = {
+      id: 'mrf-2',
+      number: 102,
+      requestedBy: 'emp-bo',
+      createdAt: at(6, 15),
+      description: 'Guard rail loose',
+      priority: 'routine',
+      items: [],
+      taggedOut: false,
+      examId: 'ex-bo',
+      findingKey: 'row:r1',
+      assignedTo: 'emp-lee',
+      status: 'open',
+      history: [{ at: at(6, 15), by: 'emp-bo', status: 'open' }],
+    };
+    const fixedHere = () => {
+      const phone = leesPhone();
+      phone.round(LEE, [row('exam', 'ex-bo', bosExam), row('mrf', 'mrf-2', request)]);
+      expect(phone.g().completeMrf('mrf-2', { remarks: 'Rail welded back on' })).toEqual({ ok: true });
+      phone.g().markSynced([{ key: 'mrf:mrf-2', rev: revOf(phone.g().mrfs.find((m) => m.id === 'mrf-2')) }], PIT.id);
+      expect(waiting(phone.useStore).map((c) => c.key)).toEqual(['exam:ex-bo']);
+      return phone;
+    };
+
+    const signingOut = fixedHere();
+    expect(signingOut.g().forgetPhone()).toEqual(NOT_SENT(1));
+    expect(signingOut.g().exams.map((x) => x.id)).toEqual(['ex-bo']);
+
+    // Nor is the phone cleared with the account.
+    const deleting = fixedHere();
+    expect(deleting.g().deleteMyAccount({ clearPhone: true })).toEqual({ ok: true, cleared: false });
+    expect(deleting.g().exams.map((x) => x.id)).toEqual(['ex-bo']);
+  });
+
+  it('signing out waits for a change whose row this phone could not read, of the four kinds or the seven', () => {
+    const truck = { id: 'eq-t1', unit: 'T-1', category: 'haul_truck', make: 'Made', model: 'Up', meter: 1200, meterUnit: 'hrs', status: 'ready' };
+    const worked = shiftOf('sh-lee', at(6), at(10));
+    for (const changedHere of ['equipment:eq-t1', 'shift:sh-lee']) {
+      const { useStore, g, round } = leesPhone();
+      round(LEE, [row('equipment', 'eq-t1', truck), row('shift', 'sh-lee', worked)]);
+      // A newer build at the company writes both in a way this version cannot read: a status and a meal note it does not have.
+      round(LEE, [row('equipment', 'eq-t1', { ...truck, status: 'parked' }), row('shift', 'sh-lee', { ...worked, mealNote: 'on_duty_meal' })]);
+      expect([...g().receiving!.unreadable].sort()).toEqual(['equipment:eq-t1', 'shift:sh-lee']);
+      // Lee changes one of them here: the truck's reading, or a break on the shift.
+      if (changedHere === 'equipment:eq-t1') useStore.setState({ equipment: g().equipment.map((e) => ({ ...e, meter: 1210 })) });
+      else useStore.setState({ shifts: g().shifts.map((s) => ({ ...s, breaks: [{ start: at(8), end: at(8, 10) }] })) });
+      // It waits behind its row, and never as not taken: signing out and clearing the phone wait for it.
+      expect(waiting(useStore).map((c) => c.key)).toEqual([changedHere]);
+      expect(g().forgetPhone()).toEqual(NOT_SENT(1));
+      expect(g().deleteMyAccount({ clearPhone: true })).toEqual({ ok: true, cleared: false });
+      expect({ units: g().equipment.length, shifts: g().shifts.length }).toEqual({ units: 1, shifts: 1 });
+    }
   });
 
   it('is only for the person whose own sign-in the phone has, once it has read the company’s records', () => {

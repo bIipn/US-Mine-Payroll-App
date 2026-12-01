@@ -446,7 +446,7 @@ describe('what the server will take', () => {
 // ---- A phone connected to its company, once phones receive the four kinds -------------------------------
 
 describe('what a connected phone sends', () => {
-  const boss: SendHere = { connected: true, role: 'supervisor', caughtUp: true, unreadable: [], held: {} };
+  const boss: SendHere = { connected: true, role: 'supervisor', caughtUp: true, unreadable: [], held: {}, me: data.employees.find((e) => e.role === 'supervisor')!.id };
   const crew: SendHere = { ...boss, role: 'employee' };
   /** The phone holds every record of the sample data as the server last had it. */
   const inStep: Synced = Object.fromEntries(changesToSend(data, {}, none).map((c) => [c.key, c.rev]));
@@ -458,7 +458,7 @@ describe('what a connected phone sends', () => {
   it('sends no person, whatever it holds', () => {
     const renamed = changed({ employees: data.employees.map((e, i) => (i === 0 ? { ...e, title: 'Changed here' } : e)) });
     const sorted = sortedChanges(renamed, inStep, none, boss);
-    expect([...sorted.now, ...sorted.afterReceive, ...sorted.notTaken].filter((c) => c.kind === 'employee')).toEqual([]);
+    expect([...sorted.now, ...sorted.afterRequests, ...sorted.afterReceive, ...sorted.notTaken, ...sorted.unread].filter((c) => c.kind === 'employee')).toEqual([]);
   });
 
   it('from a crew sign-in sends no sheet, no settings, no new unit and no removal of a unit, and counts each as not taken', () => {
@@ -477,20 +477,70 @@ describe('what a connected phone sends', () => {
 
   it('sends nothing of the four kinds the server never had before it first caught up', () => {
     const fresh = sortedChanges(data, {}, none, { ...boss, caughtUp: false });
-    expect([...fresh.now, ...fresh.afterReceive, ...fresh.notTaken].filter((c) => ['settings', 'employee', 'equipment', 'areaSheet'].includes(c.kind))).toEqual([]);
+    expect(
+      [...fresh.now, ...fresh.afterRequests, ...fresh.afterReceive, ...fresh.notTaken, ...fresh.unread].filter((c) => ['settings', 'employee', 'equipment', 'areaSheet'].includes(c.kind)),
+    ).toEqual([]);
     expect(fresh.now.length).toBeGreaterThan(0);
   });
 
   it('sends no settings whose company is not whole', () => {
     const blank = changed({ settings: { ...settings, company: { ...settings.company, name: ' ' } } });
     const sorted = sortedChanges(blank, inStep, none, boss);
-    expect([...sorted.now, ...sorted.afterReceive, ...sorted.notTaken].some((c) => c.kind === 'settings')).toBe(false);
+    expect([...sorted.now, ...sorted.afterRequests, ...sorted.afterReceive, ...sorted.notTaken, ...sorted.unread].some((c) => c.kind === 'settings')).toBe(false);
   });
 
-  it('sends nothing it could not read from the company', () => {
-    const edited = changed({ areaSheets: data.areaSheets.map((s, i) => (i === 0 ? { ...s, active: !s.active } : s)) });
-    const sorted = sortedChanges(edited, inStep, none, { ...boss, unreadable: [`areaSheet:${area.id}`] });
-    expect([...sorted.now, ...sorted.afterReceive, ...sorted.notTaken]).toEqual([]);
+  it('sends nothing whose row it could not read from the company, and counts it as waiting, never as not taken, of the four kinds or the seven', () => {
+    const shift = data.shifts[0];
+    const edited = changed({
+      areaSheets: data.areaSheets.map((s, i) => (i === 0 ? { ...s, active: !s.active } : s)),
+      shifts: data.shifts.map((s, i) => (i === 0 ? { ...s, clockOut: { at: now } } : s)),
+    });
+    const passedOver = [`areaSheet:${area.id}`, `shift:${shift.id}`];
+    const turnedDown = Object.fromEntries(changesToSend(edited, inStep, none).map((c) => [c.key, { rev: c.rev, reason: 'supervisor_only' as const }]));
+    // A supervisor's sign-in; a crew sign-in, which sends no sheet; one the company turned both changes down for.
+    for (const here of [boss, crew, { ...boss, held: turnedDown }]) {
+      const sorted = sortedChanges(edited, inStep, none, { ...here, unreadable: passedOver });
+      expect(keys(sorted.unread)).toEqual(passedOver);
+      expect([...sorted.now, ...sorted.afterRequests, ...sorted.afterReceive, ...sorted.notTaken]).toEqual([]);
+      expect(keys(changesToSend(edited, inStep, none, { ...here, unreadable: passedOver }))).toEqual(passedOver);
+    }
+    // Off the list, each goes as it would have, on the version it was made from.
+    const sorted = sortedChanges(edited, inStep, none, boss);
+    expect(keys(sorted.now)).toEqual([`shift:${shift.id}`]);
+    expect(keys(sorted.afterReceive)).toEqual([`areaSheet:${area.id}`]);
+    expect([...sorted.now, ...sorted.afterReceive].map((c) => c.base)).toEqual([inStep[`shift:${shift.id}`], inStep[`areaSheet:${area.id}`]]);
+    expect(sorted.unread).toEqual([]);
+  });
+
+  it('counts what waits behind the request changes as waiting', () => {
+    // A mechanic, Lee Park, completes a request sent on someone else's exam line: the completion, the date fixed it
+    // backs on that line, and a request pointer on someone else's checklist.
+    const exam = data.exams[0];
+    const checklist = data.inspections.find((i) => i.employeeId !== exam.employeeId)!;
+    const request = data.mrfs[0];
+    const fix = { at: now, by: 'emp-lee', note: 'Guard bolted back on' };
+    const done = changed({
+      mrfs: data.mrfs.map((m) => (m.id === request.id ? { ...m, status: 'completed' as const, completedAt: now, completedBy: 'emp-lee', remarks: fix.note } : m)),
+      exams: data.exams.map((x) => (x.id === exam.id ? { ...x, rows: x.rows.map((r, i) => (i === 0 ? { ...r, fixed: fix } : r)) } : x)),
+      inspections: data.inspections.map((i) => (i.id === checklist.id ? { ...i, mrfId: request.id } : i)),
+    });
+    const lee: SendHere = { ...crew, me: 'emp-lee' };
+    const sorted = sortedChanges(done, inStep, none, lee);
+    // The request change goes first; the changes to other people's records that it backs wait behind it.
+    expect(keys(sorted.now)).toEqual([`mrf:${request.id}`]);
+    expect(keys(sorted.afterRequests)).toEqual([`inspection:${checklist.id}`, `exam:${exam.id}`]);
+    expect([...sorted.afterReceive, ...sorted.notTaken, ...sorted.unread]).toEqual([]);
+    // They wait, as everything a round sends does.
+    expect(keys(changesToSend(done, inStep, none, lee))).toEqual([`mrf:${request.id}`, `inspection:${checklist.id}`, `exam:${exam.id}`]);
+    // A change to the phone's own person's exam goes with the request changes, after them.
+    const own = sortedChanges(done, inStep, none, { ...lee, me: exam.employeeId });
+    expect(keys(own.now)).toEqual([`mrf:${request.id}`, `exam:${exam.id}`]);
+    expect(keys(own.afterRequests)).toEqual([`inspection:${checklist.id}`]);
+    // One the company turned down at that version is not taken, and does not wait.
+    const fixed = done.exams.find((x) => x.id === exam.id)!;
+    const holding = sortedChanges(done, inStep, none, { ...lee, held: { [`exam:${exam.id}`]: { rev: revOf(fixed) } } });
+    expect(keys(holding.afterRequests)).toEqual([`inspection:${checklist.id}`]);
+    expect(keys(holding.notTaken)).toEqual([`exam:${exam.id}`]);
   });
 
   it('holds a change the server would not take at that version, and sends the record again once it changes', () => {
