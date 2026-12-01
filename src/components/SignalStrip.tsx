@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { sendable } from '../domain/accountDeletion';
 import { useSyncStatus } from '../services/sync';
 import { color, space } from '../theme/theme';
 import { WifiOff } from './icons';
@@ -29,7 +30,9 @@ export function noSignalWords(server: boolean, waiting: number, checking: boolea
 export function SignalFrame({ children }: { children: React.ReactNode }) {
   const online = useSyncStatus((s) => s.online);
   const server = useSyncStatus((s) => s.server);
-  const waiting = useSyncStatus((s) => s.waiting);
+  // Only what will send once back in range: never what the server will not take as it is, what waits for records from
+  // the company that could not be read, or anything while nothing can go (sendable).
+  const willSend = useSyncStatus((s) => sendable({ waiting: s.waiting, stuck: s.stuck, unread: s.unread, trouble: s.trouble }));
   const checking = useSyncStatus((s) => !!s.checking);
   const insets = useSafeAreaInsets();
   const [height, setHeight] = useState(0);
@@ -45,7 +48,7 @@ export function SignalFrame({ children }: { children: React.ReactNode }) {
           onLayout={(e) => setHeight(Math.ceil(e.nativeEvent.layout.height))}
         >
           <WifiOff color={color.white} size={20} strokeWidth={2.5} />
-          <Txt v="smallStrong" c={color.white} style={styles.words}>{noSignalWords(server, waiting, checking)}</Txt>
+          <Txt v="smallStrong" c={color.white} style={styles.words}>{noSignalWords(server, willSend, checking)}</Txt>
           {/* Light status bar icons on the dark strip. */}
           <StatusBar style="light" />
         </View>

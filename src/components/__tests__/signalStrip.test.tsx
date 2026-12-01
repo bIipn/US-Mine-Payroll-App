@@ -61,4 +61,25 @@ describe('the strip', () => {
     await act(async () => useSyncStatus.setState({ checking: false }));
     expect(text(r.container.toJSON())).toContain('No signal. 4 records are saved on this phone and will send when you are back in range.');
   });
+
+  /** What the screen says with no signal, for these counts in the records row's status. */
+  async function stripWith(counts: { waiting: number; stuck: number; unread: number }): Promise<string> {
+    useSyncStatus.setState({ online: false, server: true, checking: false, trouble: null, ...counts });
+    root = createRoot();
+    const r = root;
+    await act(async () => r.render(React.createElement(SignalFrame, null, React.createElement(Text, null, 'The screen'))));
+    return text(r.container.toJSON());
+  }
+
+  it('names only what will send: three waiting, one of them the server will not take as it is, is two', async () => {
+    const said = await stripWith({ waiting: 3, stuck: 1, unread: 0 });
+    expect(said).toContain('No signal. 2 records are saved on this phone and will send when you are back in range.');
+    expect(said).not.toContain('3 records');
+  });
+
+  it('gives no count when all that waits is for records from the company that could not be read', async () => {
+    const said = await stripWith({ waiting: 2, stuck: 0, unread: 2 });
+    expect(said).toContain(NOTHING_LOST);
+    expect(said).not.toContain('2 records');
+  });
 });

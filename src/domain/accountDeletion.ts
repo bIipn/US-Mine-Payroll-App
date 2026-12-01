@@ -454,7 +454,8 @@ export function deletionPlan(input: DeletionInput): DeletionPlan {
         `${input.othersOnClock === 1 ? '1 person is' : `${input.othersOnClock} people are`} on the clock on this phone. Their punches wait on the phone until then.`,
       );
     }
-    if (me) phone.push(`Your records stay on this phone. They are ${possessive(company)}; a supervisor clears them from the phone.`);
+    // It stands for "cleared", which turns on what waits: while the phone works out what it has sent, neither is said.
+    if (me && !sync.checking) phone.push(`Your records stay on this phone. They are ${possessive(company)}; a supervisor clears them from the phone.`);
   } else if (signIn.kind === 'someone_else') {
     phone.push(`Your records stay on this phone, which others sign in to. They keep going to ${company} with this phone’s company sign-in.`);
     phone.push(`This phone’s company sign-in is ${signIn.name ? possessive(signIn.name) : 'someone else’s'}, and it is not changed.`);
@@ -620,12 +621,14 @@ export function signOutBlockers(input: SignOutInput): { blockers: Blocker[]; war
       });
     }
   } else {
-    if (toSend > 0 && sync.trouble === 'signed_out') {
-      // Nothing goes until the company sign-in is signed in again.
+    if (sync.trouble === 'signed_out' && toSend + toRead > 0) {
+      // Nothing goes, and nothing is read, until the company sign-in is signed in again: that comes first, for what
+      // waits for records the phone could not read as well, which then needs the app updated too (said below).
+      const n = toSend + toRead;
       blockers.push({
         kind: 'signed_out',
         title: signedOutWords(null),
-        body: `${SIGN_IN_AGAIN} to send ${toSend === 1 ? 'the record' : `the ${toSend} records`} waiting here, then sign out.`,
+        body: `${SIGN_IN_AGAIN} to send ${n === 1 ? 'the record' : `the ${n} records`} waiting here, then sign out.`,
         action: 'sign_in',
       });
     } else if (toSend > 0) {

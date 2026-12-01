@@ -283,6 +283,23 @@ describe('what a person is told about their records', () => {
     // With more waiting that a round sends, that goes first.
     expect(syncWords({ ...base, waiting: 3, unread: 2 }, at).sub).toBe('They send in a few seconds.');
   });
+
+  it('with no signal, or while sending, never says that what will not send goes once back in range', () => {
+    const stuckWords = { title: '2 records cannot be sent', sub: 'The server will not take them as they are. They stay saved on this phone. Tell your supervisor.', done: false, warn: true };
+    const toRead = { title: '2 records waiting', sub: 'They stay saved on this phone until the server has them.', done: false, warn: true };
+    // Only records the server will not take as they are.
+    expect(syncWords({ ...base, online: false, waiting: 2, stuck: 2 }, at)).toEqual(stuckWords);
+    // Only records that wait for ones from the company that could not be read, one of them stuck too.
+    expect(syncWords({ ...base, online: false, waiting: 2, unread: 2 }, at)).toEqual(toRead);
+    expect(syncWords({ ...base, online: false, waiting: 2, unread: 1, stuck: 1 }, at)).toEqual(toRead);
+    // The same while a round is sending.
+    expect(syncWords({ ...base, sending: true, waiting: 2, stuck: 2 }, at)).toEqual(stuckWords);
+    expect(syncWords({ ...base, sending: true, waiting: 2, unread: 2 }, at)).toEqual(toRead);
+    // A record that will send: as before.
+    expect(syncWords({ ...base, online: false, waiting: 1 }, at)).toEqual({ title: 'No signal', sub: '1 record saved on this phone. They send when you are back in range.', done: false, warn: false });
+    expect(syncWords({ ...base, online: false, waiting: 3, stuck: 1, unread: 1 }, at).title).toBe('No signal');
+    expect(syncWords({ ...base, sending: true, waiting: 3, stuck: 1 }, at).title).toBe('Sending 3 records');
+  });
 });
 
 describe('what the review of sending found', () => {

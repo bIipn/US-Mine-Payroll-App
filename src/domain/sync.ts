@@ -700,14 +700,16 @@ export function syncWords(status: SyncStatus, time: (ms: number) => string): { t
   // Until the phone has worked out what it sent, it says so, signal or not: the last count may be out of date.
   if (checking) return say('Checking what is sent', 'Everything is saved on this phone.');
   if (!waiting) return say('Everything is sent', lastSentAt ? `Last sent at ${time(lastSentAt)}.` : 'The server has every record on this phone.', true);
-  if (!online) return say('No signal', `${records(waiting)} saved on this phone. They send when you are back in range.`);
-  if (sending) return say(`Sending ${records(waiting)}`, 'They stay saved on this phone until the server has them.');
+  // What will not send as it is, or only once records from the company can be read, is said first: with no signal,
+  // or while a round sends, nothing says it goes once back in range.
   if (stuck && stuck >= waiting) {
     return say(`${records(stuck)} cannot be sent`, 'The server will not take them as they are. They stay saved on this phone. Tell your supervisor.', false, true);
   }
   // What waits for records from the company that could not be read on this phone goes only once those can be read, so
   // this line gives no time. The line under it, about the company's records (receiveWords), says which and what to do.
   if (unread && unread + stuck >= waiting) return say(count!, 'They stay saved on this phone until the server has them.', false, true);
+  if (!online) return say('No signal', `${records(waiting)} saved on this phone. They send when you are back in range.`);
+  if (sending) return say(`Sending ${records(waiting)}`, 'They stay saved on this phone until the server has them.');
   if (failed) {
     return say(count!, trouble === 'server' && problem ? `${problem} The phone tries again by itself.` : 'The server could not be reached. The phone tries again by itself.');
   }

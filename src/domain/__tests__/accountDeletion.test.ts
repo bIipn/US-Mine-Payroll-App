@@ -550,6 +550,25 @@ describe('while the phone works out what it has sent', () => {
     expect(deletionPlan(ownPhone({ sync: checking({ checking: false }) }))).toEqual(deletionPlan(ownPhone()));
     expect(kinds(deletionPlan(ownPhone({ sync: checking({ checking: false, waiting: 4 }) })))).toEqual(['waiting']);
   });
+
+  it('says nothing of the phone that turns on what waits: the records staying on it are left out, and every other line stays', () => {
+    const sends = 'This phone sends Test Pit A’s records with your company sign-in, the crew’s included. Once it is deleted, the phone stops sending until it is joined again with another sign-in.';
+    const stays = 'Your records stay on this phone. They are Test Pit A’s; a supervisor clears them from the phone.';
+    const elsewhere = 'An account you made in the app on another phone stays on that phone. Delete it there, under More.';
+    // Once checked, with records waiting, the phone is not cleared: the records stay on it, and it says so.
+    expect(deletionPlan(ownPhone({ sync: checking({ checking: false, waiting: 4 }) })).phone).toEqual([sends, stays, elsewhere]);
+    // While checking, what waits is not known: whether they stay or the phone is cleared is not said.
+    expect(deletionPlan(ownPhone({ sync: checking({ waiting: 4 }) })).phone).toEqual([sends, elsewhere]);
+    expect(deletionPlan(ownPhone({ sync: checking(), otherAccounts: 1, othersOnClock: 1 })).phone).toEqual([
+      sends,
+      '1 person is on the clock on this phone. Their punches wait on the phone until then.',
+      elsewhere,
+    ]);
+    // A phone this account does not send with says the same as once it has checked.
+    const shared = ownPhone({ standing: { role: 'employee', name: { firstName: 'Sam', lastName: 'Ortiz' } } });
+    expect(deletionPlan({ ...shared, sync: checking() }).phone).toEqual(deletionPlan({ ...shared, sync: checking({ checking: false }) }).phone);
+    expect(deletionPlan(input({ sync: checking() })).phone).toEqual(deletionPlan(input()).phone);
+  });
 });
 
 describe('signing out of a phone', () => {
@@ -633,8 +652,6 @@ describe('signing out of a phone', () => {
       { kind: 'waiting', title: '2 records have not reached Test Pit A yet', body: 'They are sent before this phone is signed out, so the company has them.', action: 'send' },
       { kind: 'unread', title: '1 record waits for records from Test Pit A that could not be read on this phone', body: 'Update the app. Once it is sent, sign out.' },
     ]);
-    // Signing in again would not send it, so it is not named as what signing in sends.
-    expect(signOutBlockers(out({ sync: { ...quiet, waiting: 1, unread: 1, trouble: 'signed_out' } })).blockers.map((b) => b.kind)).toEqual(['unread']);
     // MineMuster has stopped for the company: nothing goes, and it waits with the rest.
     expect(signOutBlockers(out({ sync: { ...quiet, waiting: 1, unread: 1, trouble: 'closed' } })).blockers.map((b) => b.kind)).toEqual(['waiting']);
   });
@@ -669,6 +686,24 @@ describe('signing out of a phone', () => {
     );
     // With nothing waiting, being signed out holds nothing up.
     expect(signOutBlockers(out({ sync: { ...quiet, trouble: 'signed_out' } })).blockers).toEqual([]);
+  });
+
+  it('asks for the company sign-in again first when it is signed out, then to update the app, for what waits for records the phone could not read', () => {
+    const signInFirst = (body: string) => ({ kind: 'signed_out', title: 'Your company sign-in is signed out on this phone', body, action: 'sign_in' });
+    // Only records waiting for rows the phone could not read: both steps, signing in first.
+    expect(signOutBlockers(out({ sync: { ...quiet, waiting: 1, unread: 1, trouble: 'signed_out' } })).blockers).toEqual([
+      signInFirst('Sign in to it on Company account first to send the record waiting here, then sign out.'),
+      { kind: 'unread', title: '1 record waits for records from Test Pit A that could not be read on this phone', body: 'Update the app. Once it is sent, sign out.' },
+    ]);
+    // With records a round can send beside them, signing in is for them all.
+    expect(signOutBlockers(out({ sync: { ...quiet, waiting: 3, unread: 2, trouble: 'signed_out' } })).blockers).toEqual([
+      signInFirst('Sign in to it on Company account first to send the 3 records waiting here, then sign out.'),
+      { kind: 'unread', title: '2 records wait for records from Test Pit A that could not be read on this phone', body: 'Update the app. Once they are sent, sign out.' },
+    ]);
+    // Only records a round can send: as before.
+    expect(signOutBlockers(out({ sync: { ...quiet, waiting: 2, trouble: 'signed_out' } })).blockers).toEqual([
+      signInFirst('Sign in to it on Company account first to send the 2 records waiting here, then sign out.'),
+    ]);
   });
 
   it('warns of an old shift with no clock-out, which only a supervisor can end now, as the deletion plan does', () => {

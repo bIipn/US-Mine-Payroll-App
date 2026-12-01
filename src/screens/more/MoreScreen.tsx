@@ -8,7 +8,7 @@ import { RateSheet } from '../../components/PayEstimate';
 import { Avatar, Button, Divider, Panel, Row, Sheet, Tag, Toggle, TopBar, Txt } from '../../components/ui';
 import { WebPageLinks } from '../../components/WebPageLinks';
 import { APP_NAME, DEMO_MODE, SAMPLE_CREW } from '../../config';
-import { moreRowWords, whoseSignIn } from '../../domain/accountDeletion';
+import { CHECKING_SENT, moreRowWords, whoseSignIn } from '../../domain/accountDeletion';
 import { keepsTime } from '../../domain/company';
 import { receiveWords, syncWords } from '../../domain/sync';
 import { deadlineWords } from '../../domain/time';
@@ -292,7 +292,12 @@ export function MoreScreen() {
       <Sheet testID="reset-sheet" visible={confirmReset} onClose={() => setConfirmReset(false)} title={RESET.ask}>
         <Txt v="body" c={color.inkSoft}>{RESET.warning}</Txt>
         {linked ? <Txt v="body" c={color.inkSoft}>This also disconnects the phone from {linked.name} and signs it out of the company server.</Txt> : null}
-        {sync.server && sync.waiting > 0 ? (
+        {/* Once after a start, while the phone works out what it has sent, the count it last had may be out of date: it says so, and the button waits. */}
+        {sync.server && sync.checking ? (
+          <Txt v="small" c={color.silica} testID="reset-checking">
+            {CHECKING_SENT}
+          </Txt>
+        ) : sync.server && sync.waiting > 0 ? (
           <Txt v="strong" c={color.red} testID="reset-unsent">
             {sync.waiting} {sync.waiting === 1 ? 'record has' : 'records have'} not reached the company’s server yet and would be lost.
           </Txt>
@@ -301,6 +306,7 @@ export function MoreScreen() {
           testID="confirm-reset"
           label={RESET.button}
           kind="red"
+          disabled={sync.server && !!sync.checking}
           onPress={() => {
             setConfirmReset(false);
             // The device forgets the company it sent to and signs out of the server, along with everything else.
