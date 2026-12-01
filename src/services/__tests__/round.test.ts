@@ -58,7 +58,7 @@ function company(app: Loaded, options: { standing?: Standing | null; settings?: 
     },
     async standing() {
       calls.push('standing');
-      return options.standing === undefined ? { role: 'supervisor' as const, name: AVERY } : options.standing;
+      return options.standing === undefined ? { role: 'supervisor' as const, name: AVERY, person: null, personFrom: null } : options.standing;
     },
     async companyRow() {
       calls.push('companyRow');

@@ -31,7 +31,7 @@ const at = (h: number, m = 0) => new Date(2026, 10, 23, h, m, 0).getTime();
 const DAY = 86_400_000;
 const PIT = { id: 'c-test-a', name: 'Test Pit A', role: 'employee' as const };
 const LEES_SIGN_IN = { id: 'u-lee', email: 'lee@example.test' };
-const LEE: Standing = { role: 'employee', name: { firstName: 'Lee', lastName: 'Park' } };
+const LEE: Standing = { role: 'employee', name: { firstName: 'Lee', lastName: 'Park' }, person: null, personFrom: null };
 
 let seq = 0;
 /** A row of the company's records as read_shared_records hands it over: in the order the company wrote them. */
@@ -140,13 +140,13 @@ describe('the account a phone joined to its company opens', () => {
 
     // It fits two people, and neither exactly.
     const two = joinedPhone({ id: 'u-riley', email: 'riley@example.test' });
-    two.round({ role: 'employee', name: { firstName: 'Riley', lastName: 'Quinn' } }, [person('emp-rj', 'Riley J', 'Quinn'), person('emp-rk', 'Riley K', 'Quinn')]);
+    two.round({ role: 'employee', name: { firstName: 'Riley', lastName: 'Quinn' }, person: null, personFrom: null }, [person('emp-rj', 'Riley J', 'Quinn'), person('emp-rk', 'Riley K', 'Quinn')]);
     expect(two.g().session).toBeNull();
     expect(two.g().accounts).toEqual([]);
 
     // The sign-in's own person is off the active roster: never someone else its name only loosely fits.
     const off = joinedPhone({ id: 'u-sam', email: 'sam@example.test' });
-    off.round({ role: 'employee', name: { firstName: 'Sam', lastName: 'Ortiz' } }, [person('emp-sam', 'Sam', 'Ortiz', { active: false }), person('emp-sam-jr', 'Sam', 'Ortiz Jr')]);
+    off.round({ role: 'employee', name: { firstName: 'Sam', lastName: 'Ortiz' }, person: null, personFrom: null }, [person('emp-sam', 'Sam', 'Ortiz', { active: false }), person('emp-sam-jr', 'Sam', 'Ortiz Jr')]);
     expect(off.g().session).toBeNull();
     expect(off.g().accounts).toEqual([]);
 
@@ -363,7 +363,7 @@ describe('forgetting the phone', () => {
     const sams = joinedPhone({ id: 'u-sam', email: 'sam@example.test' });
     const jrSignsUp = () => sams.g().signUp({ firstName: 'Sam', lastName: 'Ortiz Jr', email: 'samjr@example.test', password: 'haulroad88' });
     // During the first read only Sam Ortiz Jr's row has come: no account is made on that looser fit.
-    sams.g().applyStanding(sams.ctx(), { role: 'employee', name: { firstName: 'Sam', lastName: 'Ortiz' } });
+    sams.g().applyStanding(sams.ctx(), { role: 'employee', name: { firstName: 'Sam', lastName: 'Ortiz' }, person: null, personFrom: null });
     sams.g().applyReceived(sams.ctx(), [settings(), person('emp-sam-jr', 'Sam', 'Ortiz Jr')], mergePage);
     expect(jrSignsUp()).toEqual({ ok: false, error: 'This phone has not heard from the company yet. Try again once it has had signal.' });
     expect(sams.g().session).toBeNull();

@@ -222,7 +222,7 @@ async function joinedPhone({
   expect(g().connectCompany({ ...PIT_A, role: role === 'none' ? 'employee' : role }, { id: signIn.id, email: signIn.email })).toEqual({ ok: true });
   g().ensureReceiving();
   const ctx = () => ({ company: PIT_A.id, account: signIn.id, epoch: g().receiving!.epoch });
-  g().applyStanding(ctx(), { role: role === 'none' ? 'employee' : role, name });
+  g().applyStanding(ctx(), { role: role === 'none' ? 'employee' : role, name, person: null, personFrom: null });
   g().applyReceived(ctx(), [SETTINGS(), person('emp-blake', 'Blake', 'Rook'), person('emp-avery', 'Avery', 'Quill', 'supervisor'), row('equipment', T99.id, T99)], mergePage);
   g().applyReceived(ctx(), [], mergePage);
   // Off the roster: the next round's standing read found no row, and stopped there (sync.ts).

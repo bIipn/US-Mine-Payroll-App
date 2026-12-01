@@ -50,7 +50,10 @@ export interface Receiving {
   reads: number;
   /** The last time a read reached an empty page; null until the first. */
   caughtUpAt: number | null;
-  /** When the phone first read every kind to an empty page under `reads` 2; null before, and null again when a change of role reads everything from 0. */
+  /**
+   * When the phone first read every kind to an empty page under `reads` 2; null before, and null again when a change
+   * of the sign-in's role, person or personFrom reads everything from 0.
+   */
   wholeAt: number | null;
   /** Where the phone's records of other people now start, as the last trim left them (src/domain/keep.ts); null until one has run. */
   keptFrom: number | null;
@@ -60,6 +63,13 @@ export interface Receiving {
   role: Role | 'none' | null;
   /** The name on this phone's sign-in row, from the same read. */
   name: PersonName | null;
+  /**
+   * The app's person that row is for (roster.employee_id), and from when its account reads that person's time
+   * (roster.person_from), from the same read: null until a read gives them. Written only by standingChange, which
+   * reads everything again when either changes. Who the phone opens and whose account it holds go by the name.
+   */
+  person: string | null;
+  personFrom: string | null;
   /** A change sent, of any kind, whose answer has not been read: key -> the rev sent. */
   sent: Readonly<Record<string, string>>;
   /** Each unit's status and reading as the server last had them, in step with synced: the base of the status merge. */
@@ -92,6 +102,8 @@ export function freshReceiving(company: string, role: Role | null = null): Recei
     pageSize: 200,
     role,
     name: null,
+    person: null,
+    personFrom: null,
     sent: {},
     units: {},
     unreadable: [],
@@ -285,15 +297,23 @@ function withoutOthersHours(state: StandingState, whose: readonly string[]): Pic
 
 /**
  * What a phone does with the standing it read: its sign-in's own row of the
- * roster (null: not on the roster). The only writer of receiving.role and
- * receiving.name. Made crew or taken off the roster, every payroll ID comes
+ * roster (null: not on the roster). The only writer of receiving.role,
+ * receiving.name, receiving.person and receiving.personFrom. At every answer
+ * that is not a supervisor's (crew, or off the roster), every payroll ID comes
  * off, and so do other people's hours that are in step with the company
  * (withoutOthersHours; `whose` are the phone's own people, the person its
- * sign-in is for and the person signed in on it, none when neither is known). A
- * change of role reads everything again under a new epoch, so the crew-phone
- * rule puts the company's version back over a supervisor's edit not yet sent,
- * and a new supervisor's phone gets the people whole; the phone has then not
- * read every kind to the end (wholeAt). A new supervisor's held changes go again.
+ * sign-in is for and the person signed in on it, none when neither is known): a
+ * crew read brings no other person's hours, so the next answer finds nothing
+ * more to take. A change of the role, of the person the sign-in's row is for or
+ * of from when it reads that person's time reads everything again under a new
+ * epoch: the crew-phone rule puts the company's version back over a
+ * supervisor's edit not yet sent, a new supervisor's phone gets the people
+ * whole, and a new link or a supervisor's Show earlier hours brings what the
+ * person may now read; the phone has then not read every kind to the end
+ * (wholeAt). A new supervisor's held changes go again, every one; at a change
+ * of the person, whatever the role, those the company turned down as another
+ * person's (not_yours) go once more. A change of personFrom alone lets go of
+ * nothing held.
  */
 export function standingChange(state: StandingState, standing: Standing | null, whose: readonly string[]): StandingState {
   const r = state.receiving;
@@ -302,10 +322,13 @@ export function standingChange(state: StandingState, standing: Standing | null, 
     return { ...left, employees: withoutPayrollIds(state.employees), receiving: { ...left.receiving, role: 'none' } };
   }
   const { employees, shifts, denied, leave, synced } = state;
-  if (standing.role === r.role) return { employees, shifts, denied, leave, synced, receiving: { ...r, name: standing.name } };
-  const again: Receiving = { ...r, role: standing.role, name: standing.name, epoch: r.epoch + 1, cursor: 0, wholeAt: null };
-  if (standing.role === 'employee') return { ...withoutOthersHours({ ...state, receiving: again }, whose), employees: withoutPayrollIds(employees) };
-  return { employees, shifts, denied, leave, synced, receiving: { ...again, held: {} } };
+  const { role, name, person, personFrom } = standing;
+  const held = person === r.person ? r.held : Object.fromEntries(Object.entries(r.held).filter(([, h]) => h.reason !== 'not_yours'));
+  const kept: Receiving = { ...r, role, name, person, personFrom, held };
+  const next: Receiving =
+    role === r.role && person === r.person && personFrom === r.personFrom ? kept : { ...kept, epoch: r.epoch + 1, cursor: 0, wholeAt: null };
+  if (role === 'employee') return { ...withoutOthersHours({ ...state, receiving: next }, whose), employees: withoutPayrollIds(employees) };
+  return { employees, shifts, denied, leave, synced, receiving: role === r.role ? next : { ...next, held: {} } };
 }
 
 /**
@@ -329,7 +352,9 @@ const fullName = (people: readonly Employee[], id: string | undefined) => {
 
 /**
  * What a change the company did not take from this phone's sign-in is, the way
- * the person knows it, and why, with what to do: for the list on More.
+ * the person knows it, and why, with what to do: for the list on More. Work on
+ * a request turned down as another person's came from a sign-in the company
+ * has not linked to the person the request is assigned to.
  */
 export function notTakenWords(
   change: { kind: string; id: string },
@@ -392,7 +417,9 @@ export function notTakenWords(
       : reason === 'supervisor_only'
         ? 'Only a supervisor’s company sign-in can send this. A supervisor enters it on the office dashboard.'
         : reason === 'not_yours'
-          ? 'Another person’s record: the company keeps theirs.'
+          ? change.kind === 'mrf'
+            ? 'Only the person it is assigned to can work it, from their own company sign-in. If that is you, ask the office to link your sign-in to you on the dashboard’s Roster page.'
+            : 'Another person’s record: the company keeps theirs.'
           : reason === 'signed'
             ? 'Already signed: a signed record is not changed.'
             : 'The company’s server would not take it as it is. Tell the office.';

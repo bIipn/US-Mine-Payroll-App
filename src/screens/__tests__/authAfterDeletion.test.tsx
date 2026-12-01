@@ -64,7 +64,7 @@ it('does not hand the deleted person’s name to the next person who signs in on
   expect(g().connectCompany(PIT, { id: 'u-dana', email: '' })).toEqual({ ok: true });
   g().ensureReceiving();
   const ctx = (account: string) => ({ company: PIT.id, account, epoch: g().receiving!.epoch });
-  g().applyStanding(ctx('u-dana'), { role: 'employee', name: { firstName: 'Dana', lastName: 'Fry' } });
+  g().applyStanding(ctx('u-dana'), { role: 'employee', name: { firstName: 'Dana', lastName: 'Fry' }, person: null, personFrom: null });
   g().applyReceived(ctx('u-dana'), [], mergePage);
   const dana = g().session!.employeeId;
   expect(g().employees.find((e) => e.id === dana)).toMatchObject({ firstName: 'Dana', lastName: 'Fry' });
@@ -122,7 +122,7 @@ it('does not hand the deleted person’s name to the next person who signs in on
   expect(g().connectedCompany).toMatchObject({ id: PIT.id, userId: PATS_SIGN_IN.id });
   // The round reads Pat's own row of the roster and the company's records: the account that opens is Pat's.
   await act(async () => {
-    g().applyStanding(ctx('u-pat'), { role: 'employee', name: { firstName: 'Pat', lastName: 'Ortiz' } });
+    g().applyStanding(ctx('u-pat'), { role: 'employee', name: { firstName: 'Pat', lastName: 'Ortiz' }, person: null, personFrom: null });
     g().applyReceived(ctx('u-pat'), [], mergePage);
   });
   const openedFor = g().employees.find((e) => e.id === g().session?.employeeId);

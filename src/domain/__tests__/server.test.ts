@@ -625,11 +625,32 @@ describe('what read_shared_records and the roster answered', () => {
   });
 
   it('reads the phone’s own row of the roster, and none as not on the roster', () => {
-    expect(readStanding({ first_name: 'Lee', last_name: 'Park', role: 'supervisor' })).toEqual({ role: 'supervisor', name: { firstName: 'Lee', lastName: 'Park' } });
-    expect(readStanding([{ first_name: 'Lee', last_name: 'Park', role: 'employee' }])).toEqual({ role: 'employee', name: { firstName: 'Lee', lastName: 'Park' } });
+    expect(readStanding({ first_name: 'Lee', last_name: 'Park', role: 'supervisor' })).toEqual({ role: 'supervisor', name: { firstName: 'Lee', lastName: 'Park' }, person: null, personFrom: null });
+    expect(readStanding([{ first_name: 'Lee', last_name: 'Park', role: 'employee' }])).toEqual({ role: 'employee', name: { firstName: 'Lee', lastName: 'Park' }, person: null, personFrom: null });
     expect(readStanding(null)).toBeNull();
     expect(readStanding([])).toBeNull();
     expect(() => readStanding({ first_name: 'Lee', role: 'boss' })).toThrow(/does not understand/);
+  });
+
+  it('readStanding reads the person and person_from, and null when absent', () => {
+    const lee = { first_name: 'Lee', last_name: 'Park', role: 'employee' };
+    const name = { firstName: 'Lee', lastName: 'Park' };
+    const from = '2026-11-02T14:05:00.123+00:00';
+    // The person the row is linked to, and from when its account reads that person's time, kept as the server writes them.
+    expect(readStanding({ ...lee, employee_id: 'emp_lee', person_from: from })).toEqual({ role: 'employee', name, person: 'emp_lee', personFrom: from });
+    expect(readStanding([{ ...lee, employee_id: 'emp_lee', person_from: null }])).toEqual({ role: 'employee', name, person: 'emp_lee', personFrom: null });
+    // Linked to nobody: null.
+    expect(readStanding({ ...lee, employee_id: null, person_from: from })).toEqual({ role: 'employee', name, person: null, personFrom: from });
+    // A server before the link has neither column: null, as for a row linked to nobody.
+    expect(readStanding(lee)).toEqual({ role: 'employee', name, person: null, personFrom: null });
+    expect(readStanding({ ...lee, employee_id: undefined, person_from: undefined })).toEqual({ role: 'employee', name, person: null, personFrom: null });
+    // The rest of the row is not read into the phone.
+    const whole = { id: 'row-lee', company_id: 'c-a', user_id: 'u-lee', title: 'Mechanic', active: true, claimed_at: from, ...lee, employee_id: 'emp_lee', person_from: from };
+    expect(readStanding(whole)).toEqual({ role: 'employee', name, person: 'emp_lee', personFrom: from });
+    // Anything else in either is not understood, as a malformed name is not.
+    for (const bad of [{ employee_id: 7 }, { employee_id: {} }, { employee_id: ['emp_lee'] }, { employee_id: true }, { person_from: 1762092300123 }, { person_from: false }, { person_from: {} }]) {
+      expect(() => readStanding({ ...lee, ...bad })).toThrow(/does not understand/);
+    }
   });
 
   it('reads the company’s own row: its name, state and pay schedule', () => {

@@ -6,7 +6,7 @@ import type { Lunch, SiteConfig } from '../domain/types';
 import { sha256 } from '../util/hash';
 
 /** Version of the saved app state. Raise it when the shape of the data changes. */
-export const STATE_VERSION = 11;
+export const STATE_VERSION = 12;
 
 type Saved = Record<string, unknown>;
 type SavedEvent = { at?: number; by?: string; status?: string; note?: string };
@@ -63,6 +63,12 @@ type SavedMrf = { status?: string; completedAt?: number; completedBy?: string; r
  * When any is of those seven kinds, it starts receiving for that company as a
  * new phone does, with those notes unconfirmed, so that joined to the same
  * company again they are not read as proof.
+ * Version 12 keeps whom a connected phone's sign-in is for as its company has
+ * linked it (`person` and `personFrom` on `receiving`, from the roster row's
+ * employee_id and person_from). A saved `receiving` starts with neither: the
+ * next standing read gives them, and reads everything again once the company
+ * has a link. Nothing else changes, and a phone that keeps nothing about
+ * receiving still keeps nothing.
  *
  * A build keeps every record that people entered. A preview that holds the
  * sample crew (`samples`) clears its "sample data loaded" marker instead, so
@@ -174,6 +180,9 @@ export function migratePersisted(
       // with no role carried over.
       state.receiving = { ...freshReceiving(state.syncedWith), unconfirmed };
     }
+  }
+  if (fromVersion < 12 && isSaved(state.receiving)) {
+    state.receiving = { ...state.receiving, person: null, personFrom: null };
   }
   if (fromVersion < STATE_VERSION && samples && 'seededAt' in state) {
     state.seededAt = null;

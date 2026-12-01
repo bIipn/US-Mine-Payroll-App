@@ -291,13 +291,22 @@ export function readRows(raw: unknown): ReceivedRow[] {
   });
 }
 
-/** This phone's sign-in's own row of the roster, or null when it is not on the roster. */
+/**
+ * This phone's sign-in's own row of the roster, or null when it is not on the roster. Of the rest of the row, only
+ * the person it is linked to and from when its account reads that person's time: each null when the server has none,
+ * or has no such column yet.
+ */
 export function readStanding(raw: unknown): Standing | null {
   const row = one(raw);
   if (row === null || row === undefined) return null;
-  const { first_name, last_name, role } = (typeof row === 'object' ? row : {}) as Record<string, unknown>;
-  if (typeof first_name !== 'string' || typeof last_name !== 'string' || !isRole(role)) throw new Error(NOT_UNDERSTOOD);
-  return { role, name: { firstName: first_name, lastName: last_name } };
+  const { first_name, last_name, role, employee_id, person_from } = (typeof row === 'object' ? row : {}) as Record<string, unknown>;
+  // A string as it is, absent or null as null; anything else is not understood (undefined here).
+  const text = (value: unknown) => (value === undefined || value === null ? null : typeof value === 'string' ? value : undefined);
+  const [person, personFrom] = [text(employee_id), text(person_from)];
+  if (typeof first_name !== 'string' || typeof last_name !== 'string' || !isRole(role) || person === undefined || personFrom === undefined) {
+    throw new Error(NOT_UNDERSTOOD);
+  }
+  return { role, name: { firstName: first_name, lastName: last_name }, person, personFrom };
 }
 
 /** The company's own row: its name, state and pay schedule. */

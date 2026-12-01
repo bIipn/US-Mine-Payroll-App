@@ -490,7 +490,9 @@ export function companyTransport(companyId: string): SyncTransport {
     },
     async standing(signal) {
       const session = await usableSession();
-      const read = api().from('roster').select('first_name,last_name,role').eq('company_id', companyId).eq('user_id', session.user.id).maybeSingle();
+      // The whole row: the person it is linked to and from when (employee_id, person_from) come where the server has them,
+      // and the read is the same where it has not yet. readStanding keeps only those, the name and the role.
+      const read = api().from('roster').select('*').eq('company_id', companyId).eq('user_id', session.user.id).maybeSingle();
       return readStanding(await answered(read as unknown as Call, signal));
     },
     async companyRow(signal) {

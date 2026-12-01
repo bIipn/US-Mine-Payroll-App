@@ -82,6 +82,10 @@ export interface ReceivedRow {
 export interface Standing {
   role: Role;
   name: PersonName;
+  /** The app's person the row is for (roster.employee_id): null when it is linked to nobody, as on a server before the link. */
+  person: string | null;
+  /** From when the row's account reads that person's time (roster.person_from, as the server gives it): null for all of it, or no link. */
+  personFrom: string | null;
 }
 
 /** The company's own row: what a phone starts from when the company has never sent its settings. */

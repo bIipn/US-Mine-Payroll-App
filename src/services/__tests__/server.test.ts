@@ -632,10 +632,10 @@ describe('reading the company’s records', () => {
   it('reads the sign-in’s own row of the roster, and none as not on the roster', async () => {
     mockTable = () => ({ data: { first_name: 'Avery', last_name: 'Quill', role: 'supervisor' }, error: null });
     const stop = new AbortController();
-    expect(await server.companyTransport('c-a').standing!(stop.signal)).toEqual({ role: 'supervisor', name: { firstName: 'Avery', lastName: 'Quill' } });
+    expect(await server.companyTransport('c-a').standing!(stop.signal)).toEqual({ role: 'supervisor', name: { firstName: 'Avery', lastName: 'Quill' }, person: null, personFrom: null });
     expect(mockReads[0]).toMatchObject({ table: 'roster', signal: stop.signal });
     expect(mockReads[0].calls).toEqual([
-      ['select', ['first_name,last_name,role']],
+      ['select', ['*']],
       ['eq', ['company_id', 'c-a']],
       ['eq', ['user_id', AVERY.id]],
       ['maybeSingle', []],
@@ -644,6 +644,27 @@ describe('reading the company’s records', () => {
     expect(await server.companyTransport('c-a').standing!()).toBeNull();
     mockTable = () => ({ data: null, error: { message: 'TypeError: Failed to fetch' } });
     await expect(server.companyTransport('c-a').standing!()).rejects.toMatchObject({ trouble: 'unreachable' });
+  });
+
+  it('the standing read works with and without the new columns', async () => {
+    // The caller's whole row, as a member may read it.
+    const row = { id: 'row-avery', company_id: 'c-a', user_id: AVERY.id, first_name: 'Avery', last_name: 'Quill', title: 'Mechanic', role: 'employee', active: true, claimed_at: '2026-11-02T14:05:00+00:00' };
+    const name = { firstName: 'Avery', lastName: 'Quill' };
+    // With migration 4: the person the row is linked to and from when its account reads that person's time come with it.
+    mockTable = () => ({ data: { ...row, employee_id: 'emp_avery', person_from: '2026-11-02T14:05:00+00:00' }, error: null });
+    expect(await server.companyTransport('c-a').standing!()).toEqual({ role: 'employee', name, person: 'emp_avery', personFrom: '2026-11-02T14:05:00+00:00' });
+    // Linked to nobody, and every hour shown.
+    mockTable = () => ({ data: { ...row, employee_id: null, person_from: null }, error: null });
+    expect(await server.companyTransport('c-a').standing!()).toEqual({ role: 'employee', name, person: null, personFrom: null });
+    // Before migration 4 the row has no such columns: the same read answers, linked to nobody.
+    mockTable = () => ({ data: row, error: null });
+    expect(await server.companyTransport('c-a').standing!()).toEqual({ role: 'employee', name, person: null, personFrom: null });
+    // Each time the whole row of the caller's account in the company: a server with the columns hands them over, one without answers all the same.
+    expect(mockReads).toHaveLength(3);
+    for (const read of mockReads) {
+      expect(read.table).toBe('roster');
+      expect(read.calls).toEqual([['select', ['*']], ['eq', ['company_id', 'c-a']], ['eq', ['user_id', AVERY.id]], ['maybeSingle', []]]);
+    }
   });
 
   it('reads the company’s own row', async () => {

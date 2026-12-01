@@ -34,7 +34,7 @@ function takenOffWithOwnSignIn() {
   useStore.setState({ connectedCompany: { id: 'c-test-a', name: 'Test Pit A', role: 'employee', userId: 'u-dana', email: DANA.email }, syncedWith: 'c-test-a' });
   const r = g().ensureReceiving()!;
   const ctx = { company: 'c-test-a', account: 'u-dana', epoch: r.epoch };
-  expect(g().applyStanding(ctx, { role: 'employee', name: { firstName: 'Dana', lastName: 'Fry' } })).toBe(true);
+  expect(g().applyStanding(ctx, { role: 'employee', name: { firstName: 'Dana', lastName: 'Fry' }, person: null, personFrom: null })).toBe(true);
   // The next round's standing read finds no row, and the round ends there: the roster that took Dana off never comes.
   expect(g().applyStanding({ ...ctx, epoch: g().receiving!.epoch }, null)).toBe(true);
   expect(g().receiving!.role).toBe('none');
@@ -69,7 +69,7 @@ describe('a person whose own sign-in the company took off its roster', () => {
     expect(g().signUp({ firstName: 'Dana', lastName: 'Fry', ...DANA })).toMatchObject({ ok: true });
     useStore.setState({ connectedCompany: { id: 'c-test-a', name: 'Test Pit A', role: 'employee', userId: 'u-dana', email: DANA.email }, syncedWith: 'c-test-a' });
     const r = g().ensureReceiving()!;
-    g().applyStanding({ company: 'c-test-a', account: 'u-dana', epoch: r.epoch }, { role: 'employee', name: { firstName: 'Dana', lastName: 'Fry' } });
+    g().applyStanding({ company: 'c-test-a', account: 'u-dana', epoch: r.epoch }, { role: 'employee', name: { firstName: 'Dana', lastName: 'Fry' }, person: null, personFrom: null });
     g().signOut();
     expect(g().deleteAccountWithPassword(DANA.email, DANA.password)).toEqual({ ok: false, error: 'Sign in, then delete your account on More.' });
     expect(g().signIn(DANA.email, DANA.password)).toEqual({ ok: true });
@@ -86,7 +86,7 @@ describe('clearing the phone after the deletion', () => {
     expect(g().addEquipment({ unit: 'L-77', category: 'loader', make: 'Made', model: 'Up', meter: 120 })).toEqual({ ok: true });
     g().connectCompany({ id: 'c-test-a', name: 'Test Pit A', role: 'supervisor' }, { id: 'u-dana', email: DANA.email });
     const r = g().ensureReceiving()!;
-    g().applyStanding({ company: 'c-test-a', account: 'u-dana', epoch: r.epoch }, { role: 'supervisor', name: { firstName: 'Dana', lastName: 'Fry' } });
+    g().applyStanding({ company: 'c-test-a', account: 'u-dana', epoch: r.epoch }, { role: 'supervisor', name: { firstName: 'Dana', lastName: 'Fry' }, person: null, personFrom: null });
     const here = () => {
       const now = g().receiving!;
       return { connected: true, role: now.role, caughtUp: now.caughtUpAt != null, unreadable: now.unreadable, held: now.held };
@@ -113,7 +113,7 @@ describe('once the phone’s own sign-in is deleted', () => {
     g().ensureSeeded();
     useStore.setState({ connectedCompany: { id: 'c-test-a', name: 'Test Pit A', role: 'supervisor', userId: 'u-dana', email: DANA.email }, syncedWith: 'c-test-a' });
     const r = g().ensureReceiving()!;
-    g().applyStanding({ company: 'c-test-a', account: 'u-dana', epoch: r.epoch }, { role: 'supervisor', name: { firstName: 'Dana', lastName: 'Fry' } });
+    g().applyStanding({ company: 'c-test-a', account: 'u-dana', epoch: r.epoch }, { role: 'supervisor', name: { firstName: 'Dana', lastName: 'Fry' }, person: null, personFrom: null });
     useStore.setState({ employees: g().employees.map((e) => (e.lastName === 'Park' ? { ...e, payrollId: 'P-100' } : e)) });
 
     g().signInDeleted();

@@ -266,6 +266,9 @@ describe('migratePersisted', () => {
         },
         sent: { 'equipment:q1': 'r-q2' },
         held: { 'leave:lv-off': { rev: 'deleted', reason: 'supervisor_only', seen: true } },
+        // Version 12: no link to the sign-in's person known yet.
+        person: null,
+        personFrom: null,
       });
       // The cut punch's entry is gone, so no deletion is sent for it. Paid leave taken off still goes as one.
       expect(next.synced).toEqual(syncedLeft);
@@ -332,14 +335,68 @@ describe('migratePersisted', () => {
       const bare = { session: null, settings: { lunchReminders: true, company: COMPANY } };
       expect(migratePersisted(bare, 10, false, COMPANY)).toEqual(bare);
     });
+  });
 
-    it('leaves a state already at version 11 alone', () => {
-      const at11 = {
-        ...v10,
-        receiving: { ...receiving10, reads: 2, wholeAt: 1_700_000_600_000, keptFrom: 1_690_000_000_000, unconfirmed: { 'shift:s1': true } },
-      };
-      expect(migratePersisted(at11, 11, false, COMPANY)).toEqual(at11);
-      expect(STATE_VERSION).toBe(11);
+  describe('from before a phone kept whom its sign-in is linked to', () => {
+    /** What version 11 kept about receiving: no person and no personFrom. */
+    const receiving11 = {
+      company: 'c-a',
+      epoch: 4,
+      cursor: 412,
+      reads: 2,
+      caughtUpAt: 1_700_000_500_000,
+      wholeAt: 1_700_000_600_000,
+      keptFrom: 1_690_000_000_000,
+      pageSize: 100,
+      role: 'employee',
+      name: { firstName: 'Ana', lastName: 'Diaz' },
+      sent: { 'equipment:q1': 'r-q2' },
+      units: { q1: { status: 'ready', meter: 12 } },
+      unreadable: ['areaSheet:a9'],
+      // Work on a request the company would not take from this sign-in, and paid leave taken off.
+      held: { 'mrf:m1': { rev: 'r-m2', reason: 'not_yours' }, 'leave:lv-off': { rev: 'deleted', reason: 'supervisor_only', seen: true } },
+      unconfirmed: { 'shift:s1': true },
+      gone: {},
+      notices: [{ id: 'n1', at: 1_700_000_400_000, words: 'Something' }],
+    };
+    const v11 = {
+      ...v1,
+      leave: [{ id: 'lv1' }],
+      payRates: { e1: 2500 },
+      exams: [{ id: 'x1' }],
+      areaSheets: [{ id: 'a1' }],
+      denied: [{ id: 'd-kept', employeeId: 'e1', at: 5 }],
+      mrfs: [{ id: 'm1', status: 'in_progress' }],
+      settings: { lunchReminders: false, company: COMPANY },
+      synced: { 'employee:e1': 'r-e1', 'shift:s1': 'r-s1', 'mrf:m1': 'r-m1' },
+      syncedWith: 'c-a',
+      connectedCompany: { id: 'c-a', name: 'Test Pit A', role: 'employee', userId: 'u1' },
+      joinAsked: null,
+      receiving: receiving11,
+    };
+
+    it('version 12 gives a saved receiving person and personFrom null and changes nothing else', () => {
+      // The next standing read gives them, and reads everything again once the company links the sign-in to its person.
+      expect(migratePersisted(v11, 11, false, COMPANY)).toEqual({ ...v11, receiving: { ...receiving11, person: null, personFrom: null } });
+      // A phone that left its company and kept what it knew of receiving from it: the same.
+      const left = { ...v11, connectedCompany: null };
+      expect(migratePersisted(left, 11, false, COMPANY)).toEqual({ ...left, receiving: { ...receiving11, person: null, personFrom: null } });
+    });
+
+    it('changes nothing on a phone never connected, and copes with a preview’s sample store and one that kept nothing about receiving', () => {
+      const never = { ...v11, denied: [], synced: {}, syncedWith: null, connectedCompany: null, receiving: null };
+      expect(migratePersisted(never, 11, false, COMPANY)).toEqual(never);
+      // The samples are loaded again, as at every change of the saved shape, and nothing is made up about receiving.
+      const preview = { ...v1, leave: [], payRates: {}, exams: [], areaSheets: [], settings: { lunchReminders: false, company: COMPANY }, synced: {}, syncedWith: null, connectedCompany: null, joinAsked: null, receiving: null };
+      expect(migratePersisted(preview, 11, true, COMPANY)).toEqual({ ...preview, seededAt: null, session: null });
+      const bare = { session: null, settings: { lunchReminders: true, company: COMPANY } };
+      expect(migratePersisted(bare, 11, false, COMPANY)).toEqual(bare);
+    });
+
+    it('leaves a state already at version 12 alone', () => {
+      const at12 = { ...v11, receiving: { ...receiving11, person: 'e1', personFrom: '2026-11-02T14:05:00+00:00' } };
+      expect(migratePersisted(at12, 12, false, COMPANY)).toEqual(at12);
+      expect(STATE_VERSION).toBe(12);
     });
   });
 

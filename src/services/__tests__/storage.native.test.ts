@@ -1615,10 +1615,10 @@ describe('moving an older version’s records into the file', () => {
     fakeTimers();
     const clock = clockAt();
     // That build saved the store's records as this one does, in AsyncStorage on Android as on the iPhone: under the
-    // records key, beside the server session. It saved them at STATE_VERSION 10. Version 11 changed only what a phone
-    // connected to its company keeps about receiving, so this phone's row, never connected, has the same fields.
+    // records key, beside the server session. It saved them at STATE_VERSION 10. Versions 11 and 12 changed only what a
+    // phone connected to its company keeps about receiving, so this phone's row, never connected, has the same fields.
     const row = saved(await usedPhone('ios'), KEY)!;
-    expect(JSON.parse(row).version).toBe(11);
+    expect(JSON.parse(row).version).toBe(12);
     expect(JSON.parse(row).state.receiving).toBeNull();
     jest.clearAllTimers();
     const dev = device(new Map(), new Map([[KEY, row], [SESSION, 'tokens']]));

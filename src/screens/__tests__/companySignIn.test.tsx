@@ -271,7 +271,7 @@ async function round(standing: { firstName: string; lastName: string }, ...pages
   const ctx = () => ({ company: linked.id, account: linked.userId!, epoch: g().receiving!.epoch });
   await act(async () => {
     g().ensureReceiving();
-    expect(g().applyStanding(ctx(), { role: linked.role, name: standing })).toBe(true);
+    expect(g().applyStanding(ctx(), { role: linked.role, name: standing, person: null, personFrom: null })).toBe(true);
     for (const page of [...pages, []]) expect(g().applyReceived(ctx(), page, mergePage)).not.toBeNull();
   });
 }

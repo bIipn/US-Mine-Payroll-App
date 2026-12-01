@@ -407,9 +407,11 @@ interface Actions {
   /** Read the company's records again from the start under a new epoch, with this read (`Receiving.reads`): not whole yet. */
   readsChanged: (ctx: ReceiveContext, reads: number) => void;
   /**
-   * Who this phone's company sign-in is to the company: its role and name, or null for not on the roster.
-   * Made crew or off the roster, other people's hours that are in step with the company come off the phone (`standingChange`);
-   * the hours of the person signed in stay beside those of the sign-in's person.
+   * Who this phone's company sign-in is to the company: its role, name and the person its row is for, or null for
+   * not on the roster. At every answer that is not a supervisor's, other people's hours that are in step with the
+   * company come off the phone (`standingChange`); the hours of the person signed in stay beside those of the
+   * sign-in's person, whom the answer names. A change of the role, the person or from when the sign-in reads that
+   * person's time reads everything again.
    */
   applyStanding: (ctx: ReceiveContext, standing: Standing | null) => boolean;
   /** A company that never sent its settings: fill a blank company from the company's own row. */
@@ -710,6 +712,23 @@ export const useStore = create<Store>()(
       const hoursStay = (r: Receiving): string[] => {
         const me = phonesPerson(r);
         const signedIn = get().session?.employeeId;
+        if (me === null) return [];
+        return signedIn && signedIn !== me ? [me, signedIn] : [me];
+      };
+      /**
+       * Whose hours stay at a standing answer (standingChange), worked out from the answer itself, not from what the
+       * phone knew before it: the person its sign-in is for and the person signed in when that is someone else. The
+       * sign-in's person is the one its row is linked to when that is someone on this phone's roster, else the one its
+       * name is (signInPerson). An answer that the sign-in is off the roster names nobody, so the phone goes by the
+       * sign-in as it last knew it. Nobody known, nothing comes off.
+       */
+      const hoursStayAt = (r: Receiving, standing: Standing | null): string[] => {
+        const { employees, session } = get();
+        const told = standing ?? r;
+        const named = signInPerson(employees, told);
+        const own = employees.some((e) => e.id === told.person) ? told.person : named.ok ? named.person.id : null;
+        const me = own ?? session?.employeeId ?? null;
+        const signedIn = session?.employeeId;
         if (me === null) return [];
         return signedIn && signedIn !== me ? [me, signedIn] : [me];
       };
@@ -1859,7 +1878,7 @@ export const useStore = create<Store>()(
         applyStanding: (ctx, standing) => {
           const r = receivingFor(ctx);
           if (!r) return false;
-          putStanding(standingChange(standingState(r), standing, hoursStay(r)));
+          putStanding(standingChange(standingState(r), standing, hoursStayAt(r, standing)));
           openWhenReady();
           return true;
         },

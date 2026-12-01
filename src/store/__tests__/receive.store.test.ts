@@ -8,7 +8,7 @@ import { unitsCheckedOut } from '../../domain/fleet';
 import { keepFrom, trimReceived } from '../../domain/keep';
 import { mergePage, type MergePage, type Merged } from '../../domain/merge';
 import { freshReceiving, RECEIVE_READS } from '../../domain/receive';
-import { changesToSend, DELETED, revOf, sharedSettings, SYNC_KINDS, type ReceivedRow } from '../../domain/sync';
+import { changesToSend, DELETED, revOf, sharedSettings, SYNC_KINDS, type ReceivedRow, type Standing } from '../../domain/sync';
 import type { Account, DeniedPunch, Employee, Equipment, Inspection, LeaveEntry, Mrf, OperatingLog, Shift } from '../../domain/types';
 import { fmtDate } from '../../util/format';
 import { migratePersisted } from '../migrate';
@@ -38,6 +38,10 @@ function connect(role: 'employee' | 'supervisor' | null = 'employee') {
   if (role) useStore.setState({ receiving: { ...s().receiving!, role, name: { firstName: 'Lee', lastName: 'Park' } } });
 }
 const ctx = () => ({ company: COMPANY, account: ACCOUNT, epoch: s().receiving!.epoch });
+/** Lee's sign-in on the roster as crew, its row linked to nobody, as every answer was before the server linked rows. */
+const LEE_CREW = { role: 'employee' as const, name: { firstName: 'Lee', lastName: 'Park' }, person: null, personFrom: null };
+/** When a row's account was joined to it: from then on it reads the time of the person the row is for. */
+const CLAIMED = '2026-11-02T14:05:00+00:00';
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -535,7 +539,7 @@ describe('applyStanding', () => {
     s().confirmConnection({ userId: ACCOUNT, email: 'lee@example.test', role: 'employee', name: 'Test Pit A' });
     expect(s().receiving!.role).toBe('supervisor');
     expect(s().employees.filter((e) => e.payrollId)).toHaveLength(2);
-    expect(s().applyStanding(ctx(), { role: 'employee', name: { firstName: 'Lee', lastName: 'Park' } })).toBe(true);
+    expect(s().applyStanding(ctx(), LEE_CREW)).toBe(true);
     expect(s().receiving).toMatchObject({ role: 'employee', cursor: 0 });
     expect(s().employees.some((e) => e.payrollId)).toBe(false);
   });
@@ -550,6 +554,21 @@ describe('applyStanding', () => {
     connect('employee');
     expect(s().applyStanding({ ...ctx(), account: 'u-other' }, null)).toBe(false);
     expect(s().receiving!.role).toBe('employee');
+  });
+
+  it('keeps the sign-in’s person and person_from, and reads everything again when either changes', () => {
+    connect('employee');
+    useStore.setState({ receiving: { ...s().receiving!, epoch: 3, cursor: 80, reads: RECEIVE_READS, caughtUpAt: at(6), wholeAt: at(6) } });
+    // The same answer as before: it reads on from where it was.
+    s().applyStanding(ctx(), LEE_CREW);
+    expect(s().receiving).toMatchObject({ person: null, personFrom: null, epoch: 3, cursor: 80, wholeAt: at(6) });
+    // The office links the sign-in to Lee: everything again from 0, under a new epoch, so what Lee may now read comes.
+    s().applyStanding(ctx(), { ...LEE_CREW, person: 'emp_lee', personFrom: CLAIMED });
+    expect(s().receiving).toMatchObject({ person: 'emp_lee', personFrom: CLAIMED, epoch: 4, cursor: 0, wholeAt: null, reads: RECEIVE_READS, caughtUpAt: at(6) });
+    // Show earlier hours: again, so Lee's hours from before the claim come too.
+    useStore.setState({ receiving: { ...s().receiving!, cursor: 120, wholeAt: at(6) } });
+    s().applyStanding(ctx(), { ...LEE_CREW, person: 'emp_lee', personFrom: null });
+    expect(s().receiving).toMatchObject({ person: 'emp_lee', personFrom: null, epoch: 5, cursor: 0, wholeAt: null });
   });
 });
 
@@ -597,7 +616,7 @@ describe('other people’s hours, when the phone’s sign-in may no longer read 
   it('come off a phone made crew when they are in step, going by the person its sign-in is for', () => {
     connect('supervisor');
     withHours();
-    expect(s().applyStanding(ctx(), { role: 'employee', name: { firstName: 'Lee', lastName: 'Park' } })).toBe(true);
+    expect(s().applyStanding(ctx(), LEE_CREW)).toBe(true);
     expect(hours()).toEqual(LEES_AND_UNSENT);
     // With their synced entries, in the same write, so nothing is sent as taken off.
     expect(hoursKeys()).toEqual(['denied:dn_lee', 'leave:lv_lee', 'shift:sh_lee', 'shift:sh_lee_open']);
@@ -627,7 +646,7 @@ describe('other people’s hours, when the phone’s sign-in may no longer read 
     const boShift = shift('sh_bo', 'emp_bo');
     const changes = [
       // Made crew, off the roster, and deleted.
-      () => s().applyStanding(ctx(), { role: 'employee', name: { firstName: 'Lee', lastName: 'Park' } }),
+      () => s().applyStanding(ctx(), LEE_CREW),
       () => s().applyStanding(ctx(), null),
       () => s().signInDeleted(),
     ];
@@ -661,7 +680,7 @@ describe('other people’s hours, when the phone’s sign-in may no longer read 
     // It joins the same company again, with Lee's sign-in, and the company's first answer is that the sign-in is crew.
     expect(s().connectCompany({ id: COMPANY, name: 'Test Pit A', role: 'employee' }, { id: ACCOUNT, email: 'lee@example.test' })).toEqual({ ok: true });
     s().ensureReceiving();
-    expect(s().applyStanding(ctx(), { role: 'employee', name: { firstName: 'Lee', lastName: 'Park' } })).toBe(true);
+    expect(s().applyStanding(ctx(), LEE_CREW)).toBe(true);
     expect(s().receiving).toMatchObject({ company: COMPANY, role: 'employee' });
     // An older build counted the company's refusals as sent, so its notes are no proof the company holds Ana's hours: none goes.
     expect(hours()).toEqual(EVERYONES);
@@ -669,8 +688,9 @@ describe('other people’s hours, when the phone’s sign-in may no longer read 
   });
 
   it('stay, every one, while the phone’s person is not known', () => {
-    // The first answer, made crew or off the roster, on a phone with nobody signed in.
-    for (const standing of [{ role: 'employee' as const, name: { firstName: 'Lee', lastName: 'Park' } }, null]) {
+    // The first answer, on a phone with nobody signed in: off the roster, or naming nobody on this phone's roster by its link or its name.
+    const nobodyHere = { role: 'employee' as const, name: { firstName: 'Bo', lastName: 'Lark' }, person: 'emp_bo', personFrom: CLAIMED };
+    for (const standing of [null, nobodyHere]) {
       s().resetDemo();
       connect(null);
       withHours();
@@ -683,11 +703,67 @@ describe('other people’s hours, when the phone’s sign-in may no longer read 
     }
   });
 
-  it('stay while the sign-in’s role stays, the lists the same objects, so a standing read starts no send', () => {
+  it('go by the answer’s own person: its link when that is someone on this phone’s roster, else its name', () => {
+    // The first answer, on a phone that has not heard whose its sign-in is, with nobody signed in: by the name it gives.
+    connect(null);
+    withHours();
+    expect(s().applyStanding(ctx(), LEE_CREW)).toBe(true);
+    expect(hours()).toEqual(LEES_AND_UNSENT);
+    const answers: [Standing, typeof LEES_AND_UNSENT][] = [
+      // Linked to someone on this phone's roster: the link decides, whatever the name.
+      [{ role: 'employee', name: { firstName: 'Ana', lastName: 'Diaz' }, person: 'emp_lee', personFrom: CLAIMED }, LEES_AND_UNSENT],
+      // Linked to someone this phone does not have: the name decides.
+      [{ role: 'employee', name: { firstName: 'Ana', lastName: 'Diaz' }, person: 'emp_bo', personFrom: CLAIMED }, ANAS_AND_UNSENT],
+    ];
+    for (const [standing, left] of answers) {
+      s().resetDemo();
+      connect(null);
+      withHours();
+      s().applyStanding(ctx(), standing);
+      expect(hours()).toEqual(left);
+    }
+    // Not by what the phone knew before the answer: a sign-in it took for Lee's that the company now says is Ana's goes by Ana.
+    s().resetDemo();
     connect('employee');
     withHours();
+    s().applyStanding(ctx(), { role: 'employee', name: { firstName: 'Ana', lastName: 'Diaz' }, person: 'emp_ana', personFrom: CLAIMED });
+    expect(hours()).toEqual(ANAS_AND_UNSENT);
+  });
+
+  it('come off at every answer that is not a supervisor’s: those kept for someone signed in here go at the next answer once they sign out', () => {
+    // Lee's sign-in, crew, with Ana signed in (an account left from before one person per phone): Ana's stay beside Lee's.
+    for (const standing of [LEE_CREW, null]) {
+      s().resetDemo();
+      connect('employee');
+      withHours();
+      useStore.setState({ session: { accountId: 'acc_ana', employeeId: 'emp_ana' } });
+      s().applyStanding(ctx(), standing);
+      expect(hours()).toEqual(EVERYONES);
+      // Ana signs out: the next answer, the same as the last, lets Ana's that are in step go.
+      useStore.setState({ session: null });
+      s().applyStanding(ctx(), standing);
+      expect(hours()).toEqual(LEES_AND_UNSENT);
+      expect(hoursKeys()).toEqual(['denied:dn_lee', 'leave:lv_lee', 'shift:sh_lee', 'shift:sh_lee_open']);
+    }
+  });
+
+  it('take nothing more at the next crew answer, the lists the same objects, so a standing read starts no send', () => {
+    connect('employee');
+    withHours();
+    s().applyStanding(ctx(), LEE_CREW);
+    expect(hours()).toEqual(LEES_AND_UNSENT);
+    // A crew read brings no other person's hours.
     const before = s();
-    s().applyStanding(ctx(), { role: 'employee', name: { firstName: 'Lee', lastName: 'Park' } });
+    s().applyStanding(ctx(), LEE_CREW);
+    expect(hours()).toEqual(LEES_AND_UNSENT);
+    for (const part of ['shifts', 'denied', 'leave', 'synced', 'employees'] as const) expect(s()[part]).toBe(before[part]);
+  });
+
+  it('stay at a supervisor’s answer, the lists the same objects', () => {
+    connect('supervisor');
+    withHours();
+    const before = s();
+    s().applyStanding(ctx(), { ...LEE_CREW, role: 'supervisor' });
     expect(hours()).toEqual(EVERYONES);
     for (const part of ['shifts', 'denied', 'leave', 'synced', 'employees'] as const) expect(s()[part]).toBe(before[part]);
   });
