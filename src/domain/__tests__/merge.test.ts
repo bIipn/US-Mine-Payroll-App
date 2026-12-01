@@ -810,15 +810,18 @@ describe('readReceived', () => {
 });
 
 it('passes over a row of the seven kinds that is not the strict shape, holds a private field or names another id', () => {
-  const shift = clockedOut(clockedIn('sh_sam', SAM, at(3, 6)), at(3, 16));
+  // Sam’s phone. His open shift has a lunch taken here that the company does not have yet; the request and the leave are in step.
+  const open = clockedIn('sh_sam', SAM, at(3, 6));
+  const shift = lunched(open, at(3, 11));
   const request = requested('mrf_1042', 1042, SAM, at(3, 8));
   const leave = paidLeave('lv_sam', SAM, 3);
-  let before = phone({}, { cursor: 100 });
-  before = holding(before, 'shift', shift, shift);
+  let before = phone({}, { cursor: 100, role: 'employee' });
+  before = holding(before, 'shift', shift, open);
   before = holding(before, 'mrf', request, request);
   before = holding(before, 'leave', leave, leave);
+  expect(revOf(shift)).not.toBe(before.synced['shift:sh_sam']);
 
-  const { lunches: _, ...noLunches } = endSetBy(shift, ANA, at(3, 17), at(4, 7));
+  const { lunches: _, ...noLunches } = endSetBy(open, ANA, at(3, 17), at(4, 7));
   const page = [
     // Not the strict shape: a shift with no list of lunches.
     { ...row('shift', 'sh_sam', noLunches), seq: 201 },
@@ -829,18 +832,20 @@ it('passes over a row of the seven kinds that is not the strict shape, holds a p
     // A kind this version does not have.
     { ...row('timesheet' as SyncKind, 'ts_1', { id: 'ts_1' }), seq: 204 },
   ];
-  const after = mergePage(before, page, reader(ANA, true));
-  // The phone's copy and version stay as they were, and nothing goes to the company.
+  const after = mergePage(before, page, reader(SAM));
+  // The phone’s copy and version stay as they were: the shift is still the one with the lunch, on the version it was taken from.
   for (const name of Object.values(LIST)) expect(after[name]).toBe(before[name]);
+  expect(after.shifts).toEqual([shift]);
   expect(after.synced).toEqual(before.synced);
-  expect(waiting(after)).toEqual([]);
+  expect(after.synced['shift:sh_sam']).toBe(revOf(open));
   expect(words(after)).toEqual([]);
+  // The merge lists each key, and that is all it does about them.
   expect(after.receiving.unreadable).toEqual(['shift:sh_sam', 'mrf:mrf_1042', 'leave:lv_sam', 'timesheet:ts_1']);
   // The cursor still moves past them.
   expect(after.receiving.cursor).toBe(204);
 
   // Once a row of it reads, or it is deleted, it is off the list.
-  const read = mergePage({ ...before, ...after }, [rowOf('shift', endSetBy(shift, ANA, at(3, 17), at(4, 7))), row('leave', 'lv_sam', null)], reader(ANA, true));
+  const read = mergePage({ ...before, ...after }, [rowOf('shift', endSetBy(shift, ANA, at(3, 17), at(4, 7))), row('leave', 'lv_sam', null)], reader(SAM));
   expect(read.receiving.unreadable).toEqual(['mrf:mrf_1042', 'timesheet:ts_1']);
 });
 
