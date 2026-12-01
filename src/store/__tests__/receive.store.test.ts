@@ -6,6 +6,7 @@
 import { freshReceiving } from '../../domain/receive';
 import { DELETED, revOf, sharedSettings, SYNC_KINDS, type ReceivedRow } from '../../domain/sync';
 import type { DeniedPunch, Employee, Equipment, LeaveEntry, Shift } from '../../domain/types';
+import { migratePersisted } from '../migrate';
 import { useStore } from '../useStore';
 
 const s = () => useStore.getState();
@@ -208,6 +209,53 @@ describe('other people’s hours, when the phone’s sign-in may no longer read 
     useStore.setState({ session: { accountId: 'acc_ana', employeeId: 'emp_ana' } });
     s().applyStanding(ctx(), null);
     expect(hours()).toEqual(ANAS_AND_UNSENT);
+  });
+
+  it('stay for the person signed in on a phone whose sign-in is someone else’s, their open shift among them', () => {
+    // Lee's sign-in, with Ana signed in to the app (an account left from before one person per phone) and on the clock here.
+    const anaOpen: Shift = { id: 'sh_ana_open', employeeId: 'emp_ana', clockIn: { at: at(6) }, lunches: [], breaks: [] };
+    const boShift = shift('sh_bo', 'emp_bo');
+    const changes = [
+      // Made crew, off the roster, and deleted.
+      () => s().applyStanding(ctx(), { role: 'employee', name: { firstName: 'Lee', lastName: 'Park' } }),
+      () => s().applyStanding(ctx(), null),
+      () => s().signInDeleted(),
+    ];
+    for (const change of changes) {
+      s().resetDemo();
+      connect('supervisor');
+      withHours();
+      useStore.setState({
+        session: { accountId: 'acc_ana', employeeId: 'emp_ana' },
+        shifts: [...s().shifts, anaOpen, boShift],
+        synced: { ...s().synced, 'shift:sh_ana_open': revOf(anaOpen), 'shift:sh_bo': revOf(boShift) },
+        receiving: { ...s().receiving!, caughtUpAt: at(6) },
+      });
+      // The app's own answer on such a phone: Lee's account is not opened over Ana's.
+      expect(s().openOwnAccount()).toEqual({ ok: false, error: 'Someone else is signed in on this phone.' });
+      change();
+      // Ana is still on the clock on this phone: the open shift the company already has stays, with the rest of Ana's and all of Lee's.
+      expect(hours()).toEqual({ shifts: ['sh_lee', 'sh_lee_open', 'sh_ana', 'sh_ana_new', 'sh_ana_open'], denied: ['dn_lee', 'dn_ana'], leave: ['lv_lee', 'lv_ana'] });
+      expect(s().shifts).toContain(anaOpen);
+      expect(hoursKeys()).toEqual(['denied:dn_ana', 'denied:dn_lee', 'leave:lv_ana', 'leave:lv_lee', 'shift:sh_ana', 'shift:sh_ana_open', 'shift:sh_lee', 'shift:sh_lee_open']);
+    }
+  });
+
+  it('stay on a phone that left its company before it kept anything about receiving, once it has joined again and is made crew', () => {
+    // As an older build saved it: the hours noted as sent to Test Pit A, the phone no longer joined, and nothing kept about receiving.
+    useStore.setState({ connectedCompany: null, syncedWith: COMPANY, synced: {}, receiving: null, session: { accountId: 'acc_lee', employeeId: 'emp_lee' } });
+    withHours();
+    const { session, employees, shifts, denied, leave, synced, syncedWith, connectedCompany, receiving, settings } = s();
+    const saved = { session, employees, shifts, denied, leave, synced, syncedWith, connectedCompany, receiving, settings };
+    useStore.setState(migratePersisted(saved, 10, false, settings.company) as Partial<ReturnType<typeof s>>);
+    // It joins the same company again, with Lee's sign-in, and the company's first answer is that the sign-in is crew.
+    expect(s().connectCompany({ id: COMPANY, name: 'Test Pit A', role: 'employee' }, { id: ACCOUNT, email: 'lee@example.test' })).toEqual({ ok: true });
+    s().ensureReceiving();
+    expect(s().applyStanding(ctx(), { role: 'employee', name: { firstName: 'Lee', lastName: 'Park' } })).toBe(true);
+    expect(s().receiving).toMatchObject({ company: COMPANY, role: 'employee' });
+    // An older build counted the company's refusals as sent, so its notes are no proof the company holds Ana's hours: none goes.
+    expect(hours()).toEqual(EVERYONES);
+    expect(hoursKeys()).toEqual(Object.keys(IN_STEP).sort());
   });
 
   it('stay, every one, while the phone’s person is not known', () => {

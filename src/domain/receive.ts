@@ -573,22 +573,26 @@ export interface StandingState {
 
 /**
  * The hours a phone may no longer read, taken off it: the shifts, turned-down
- * punches and paid leave of anyone but the phone's person (`me`), each only
- * when it is in step with the company. In step: the version here is the one the
- * company confirmed, the change is not held, and its key is not unconfirmed.
- * Anything else stays, because it waits to be sent, is held, or the phone cannot
- * tell yet whether the company has it. A record goes with its synced entry and
- * its sent mark, so no deletion is worked out for it: the company keeps it. The
- * person's own stay, an open shift among them, and with the phone's person not
- * known nothing goes. Checklists, uses, exams and requests are not touched here.
+ * punches and paid leave of anyone but the phone's own people (`whose`), each
+ * only when it is in step with the company. The phone's own people are the
+ * person its sign-in is for and the person signed in on it, whichever are
+ * known: someone else signed in, with an account left from before one person
+ * per phone, may be on the clock here, and clocks out and starts lunch on the
+ * shift this phone holds. In step: the version here is the one the company
+ * confirmed, the change is not held, and its key is not unconfirmed. Anything
+ * else stays, because it waits to be sent, is held, or the phone cannot tell
+ * yet whether the company has it. A record goes with its synced entry and its
+ * sent mark, so no deletion is worked out for it: the company keeps it. Their
+ * own stay, an open shift among them, and with neither person known nothing
+ * goes. Checklists, uses, exams and requests are not touched here.
  */
-function withoutOthersHours(state: StandingState, me: string | null): Pick<StandingState, 'shifts' | 'denied' | 'leave' | 'synced' | 'receiving'> {
+function withoutOthersHours(state: StandingState, whose: readonly string[]): Pick<StandingState, 'shifts' | 'denied' | 'leave' | 'synced' | 'receiving'> {
   const { shifts, denied, leave, synced, receiving } = state;
-  if (me === null) return { shifts, denied, leave, synced, receiving };
+  if (!whose.length) return { shifts, denied, leave, synced, receiving };
   const gone = new Set<string>();
   const left = <T extends { id: string; employeeId: string }>(kind: 'shift' | 'denied' | 'leave', list: readonly T[]): readonly T[] => {
     const kept = list.filter((record) => {
-      if (record.employeeId === me) return true;
+      if (whose.includes(record.employeeId)) return true;
       const key = `${kind}:${record.id}`;
       const inStep = revOf(record) === synced[key] && receiving.held[key] === undefined && receiving.unconfirmed[key] === undefined;
       if (inStep) gone.add(key);
@@ -612,22 +616,23 @@ function withoutOthersHours(state: StandingState, me: string | null): Pick<Stand
  * roster (null: not on the roster). The only writer of receiving.role and
  * receiving.name. Made crew or taken off the roster, every payroll ID comes
  * off, and so do other people's hours that are in step with the company
- * (withoutOthersHours; `me` is the phone's person, null when not known). A
+ * (withoutOthersHours; `whose` are the phone's own people, the person its
+ * sign-in is for and the person signed in on it, none when neither is known). A
  * change of role reads everything again under a new epoch, so the crew-phone
  * rule puts the company's version back over a supervisor's edit not yet sent,
  * and a new supervisor's phone gets the people whole; the phone has then not
  * read every kind to the end (wholeAt). A new supervisor's held changes go again.
  */
-export function standingChange(state: StandingState, standing: Standing | null, me: string | null): StandingState {
+export function standingChange(state: StandingState, standing: Standing | null, whose: readonly string[]): StandingState {
   const r = state.receiving;
   if (standing === null) {
-    const left = withoutOthersHours(state, me);
+    const left = withoutOthersHours(state, whose);
     return { ...left, employees: withoutPayrollIds(state.employees), receiving: { ...left.receiving, role: 'none' } };
   }
   const { employees, shifts, denied, leave, synced } = state;
   if (standing.role === r.role) return { employees, shifts, denied, leave, synced, receiving: { ...r, name: standing.name } };
   const again: Receiving = { ...r, role: standing.role, name: standing.name, epoch: r.epoch + 1, cursor: 0, wholeAt: null };
-  if (standing.role === 'employee') return { ...withoutOthersHours({ ...state, receiving: again }, me), employees: withoutPayrollIds(employees) };
+  if (standing.role === 'employee') return { ...withoutOthersHours({ ...state, receiving: again }, whose), employees: withoutPayrollIds(employees) };
   return { employees, shifts, denied, leave, synced, receiving: { ...again, held: {} } };
 }
 
@@ -635,11 +640,11 @@ export function standingChange(state: StandingState, standing: Standing | null, 
  * The phone's own company sign-in was deleted: who it was to the company is forgotten, as for a sign-in
  * taken off the roster, and its name with it, so nothing on the phone goes by the name of a sign-in that
  * is gone (the next account made here among it). Payroll IDs go too: no sign-in here is a supervisor's.
- * So do other people's hours that are in step with the company, as for a sign-in off the roster; `me` is
- * who the phone's person was.
+ * So do other people's hours that are in step with the company, as for a sign-in off the roster; `whose`
+ * are who the sign-in was for and the person signed in on the phone, whichever are known.
  */
-export function signInGone(state: StandingState, me: string | null): StandingState {
-  const left = withoutOthersHours(state, me);
+export function signInGone(state: StandingState, whose: readonly string[]): StandingState {
+  const left = withoutOthersHours(state, whose);
   return { ...left, employees: withoutPayrollIds(state.employees), receiving: { ...left.receiving, role: 'none', name: null } };
 }
 

@@ -58,7 +58,11 @@ type SavedMrf = { status?: string; completedAt?: number; completedBy?: string; r
  * the last 200, is no longer sent as taken off: the note of what the company
  * has of it goes, with its sent mark and its hold. Paid leave a supervisor took
  * off still goes as taken off. A phone never connected keeps nothing about
- * receiving, as before.
+ * receiving, as before. One that left its company before it kept anything
+ * about receiving still holds an older build's notes of what that company has.
+ * When any is of those seven kinds, it starts receiving for that company as a
+ * new phone does, with those notes unconfirmed, so that joined to the same
+ * company again they are not read as proof.
  *
  * A build keeps every record that people entered. A preview that holds the
  * sample crew (`samples`) clears its "sample data loaded" marker instead, so
@@ -145,12 +149,12 @@ export function migratePersisted(
     };
     const confirmed = cut.length ? without(synced) : synced;
     if (cut.length) state.synced = confirmed;
+    const unconfirmed: Record<string, true> = {};
+    for (const key of Object.keys(confirmed)) {
+      if (MADE_KINDS.includes(key.slice(0, key.indexOf(':')))) unconfirmed[key] = true;
+    }
     const r = state.receiving;
     if (isSaved(r)) {
-      const unconfirmed: Record<string, true> = {};
-      for (const key of Object.keys(confirmed)) {
-        if (MADE_KINDS.includes(key.slice(0, key.indexOf(':')))) unconfirmed[key] = true;
-      }
       state.receiving = {
         ...r,
         epoch: (typeof r.epoch === 'number' ? r.epoch : 0) + 1,
@@ -163,6 +167,12 @@ export function migratePersisted(
         sent: without(r.sent),
         held: without(r.held),
       };
+    } else if (typeof state.syncedWith === 'string' && state.syncedWith && Object.keys(unconfirmed).length) {
+      // Notes of what that company has, and nothing kept about receiving: the phone left the company before version 10
+      // (or joined it again and was closed before its first round). A receiving made when it next joins would start
+      // with nothing unconfirmed, and every older note would read as proof. It starts here instead, as on a new phone,
+      // with no role carried over.
+      state.receiving = { ...freshReceiving(state.syncedWith), unconfirmed };
     }
   }
   if (fromVersion < STATE_VERSION && samples && 'seededAt' in state) {

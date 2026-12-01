@@ -382,7 +382,8 @@ interface Actions {
   applyReceived: (ctx: ReceiveContext, rows: readonly ReceivedRow[]) => boolean;
   /**
    * Who this phone's company sign-in is to the company: its role and name, or null for not on the roster.
-   * Made crew or off the roster, other people's hours that are in step with the company come off the phone (`standingChange`).
+   * Made crew or off the roster, other people's hours that are in step with the company come off the phone (`standingChange`);
+   * the hours of the person signed in stay beside those of the sign-in's person.
    */
   applyStanding: (ctx: ReceiveContext, standing: Standing | null) => boolean;
   /** A company that never sent its settings: fill a blank company from the company's own row. */
@@ -413,7 +414,7 @@ interface Actions {
   disconnectCompany: () => void;
   /**
    * The phone's own company sign-in was deleted: who it was to the company is forgotten, and other people's
-   * hours that are in step with the company come off the phone (`signInGone`).
+   * hours that are in step with the company come off the phone (`signInGone`), never those of the person signed in.
    */
   signInDeleted: () => void;
   /** Remember a request to join a company, or forget it. */
@@ -634,6 +635,17 @@ export const useStore = create<Store>()(
       const phonesPerson = (r: Receiving): string | null => {
         const own = signInPerson(get().employees, r);
         return own.ok ? own.person.id : (get().session?.employeeId ?? null);
+      };
+      /**
+       * Whose hours stay when the phone's sign-in may no longer read other people's: its person's, and those of
+       * the person signed in when that is someone else (an account left from before one person per phone), who
+       * may be on the clock here. Nobody while neither is known, and then nothing comes off.
+       */
+      const hoursStay = (r: Receiving): string[] => {
+        const me = phonesPerson(r);
+        const signedIn = get().session?.employeeId;
+        if (me === null) return [];
+        return signedIn && signedIn !== me ? [me, signedIn] : [me];
       };
       /** What a change of the sign-in's standing reads, as the store has it now. */
       const standingState = (receiving: Receiving) => {
@@ -1640,7 +1652,7 @@ export const useStore = create<Store>()(
         applyStanding: (ctx, standing) => {
           const r = receivingFor(ctx);
           if (!r) return false;
-          putStanding(standingChange(standingState(r), standing, phonesPerson(r)));
+          putStanding(standingChange(standingState(r), standing, hoursStay(r)));
           openWhenReady();
           return true;
         },
@@ -1753,7 +1765,7 @@ export const useStore = create<Store>()(
           const { receiving } = get();
           if (!receiving) return;
           // Whose the sign-in was is worked out before its name is forgotten.
-          putStanding(signInGone(standingState(receiving), phonesPerson(receiving)));
+          putStanding(signInGone(standingState(receiving), hoursStay(receiving)));
         },
 
         setJoinAsked: (joinAsked) => set({ joinAsked }),

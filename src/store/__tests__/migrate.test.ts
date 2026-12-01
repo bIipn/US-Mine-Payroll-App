@@ -186,7 +186,10 @@ describe('migratePersisted', () => {
     // A crew role is never carried over: the first answer from the company decides, and takes payroll IDs off.
     const crew = migratePersisted({ ...v9, connectedCompany: { ...v9.connectedCompany, role: 'employee' } }, 9, false, COMPANY);
     expect(crew.receiving).toEqual({ ...freshReceiving('c-a', null), ...from9 });
-    expect(migratePersisted({ ...v9, connectedCompany: null }, 9, false, COMPANY).receiving).toBeNull();
+    // A phone that had left its company carries no role over either, and what it noted as sent to that company is no proof.
+    expect(migratePersisted({ ...v9, connectedCompany: null }, 9, false, COMPANY).receiving).toEqual({ ...freshReceiving('c-a', null), unconfirmed: { 'shift:s1': true } });
+    // One that names no company keeps nothing about receiving: joining a company starts what it notes as sent from nothing.
+    expect(migratePersisted({ ...v9, connectedCompany: null, syncedWith: null }, 9, false, COMPANY).receiving).toBeNull();
   });
 
   describe('from before a phone received every kind', () => {
@@ -282,11 +285,44 @@ describe('migratePersisted', () => {
       expect(migratePersisted(never, 10, false, COMPANY)).toEqual(never);
     });
 
-    it('cancels a cut punch’s deletion on a phone that left its company before it kept anything about receiving', () => {
+    it('marks the seven kinds unconfirmed, and cancels a cut punch’s deletion, on a phone that left its company before it kept anything about receiving', () => {
       const left = { ...v10, connectedCompany: null, receiving: null };
       const next = migratePersisted(left, 10, false, COMPANY);
-      expect(next.receiving).toBeNull();
+      // It starts keeping what a phone that leaves its company now keeps: joined to the same company again, its older notes
+      // of what was sent do not read as proof. Nothing is carried over of who its sign-in was, and it reads the four kinds first.
+      const started = {
+        ...freshReceiving('c-a', null),
+        unconfirmed: {
+          'shift:s1': true,
+          'denied:d-kept': true,
+          'leave:lv1': true,
+          'leave:lv-off': true,
+          'inspection:i1': true,
+          'opLog:o1': true,
+          'exam:x1': true,
+          'mrf:m1': true,
+        },
+      };
+      expect(next.receiving).toEqual(started);
       expect(next.synced).toEqual(syncedLeft);
+      // It is still joined to no company, and every record stays as it was.
+      const { receiving: _r, synced: _s, ...rest } = left;
+      expect(next).toMatchObject(rest);
+      expect(next.connectedCompany).toBeNull();
+      // Joined again under version 10 and closed before its first round, which starts receiving: the same, a supervisor's role not carried over.
+      const joined = { ...v10, receiving: null, connectedCompany: { ...v10.connectedCompany, role: 'supervisor' } };
+      expect(migratePersisted(joined, 10, false, COMPANY).receiving).toEqual(started);
+    });
+
+    it('keeps nothing about receiving on a phone that left its company with none of the seven kinds noted as sent, or that names no company', () => {
+      const four = { 'settings:company': 'r-set', 'employee:e1': 'r-e1', 'equipment:q1': 'r-q1', 'areaSheet:a1': 'r-a1' };
+      const left = { ...v10, connectedCompany: null, receiving: null, synced: four };
+      expect(migratePersisted(left, 10, false, COMPANY)).toEqual(left);
+      // A cut punch's note alone goes, and leaves nothing to mark.
+      expect(migratePersisted({ ...left, synced: { ...four, 'denied:d-cut': 'r-d2' } }, 10, false, COMPANY)).toEqual(left);
+      // Notes about no company: joining one empties them (connectCompany), so there is nothing to keep unconfirmed.
+      const unnamed = { ...v10, connectedCompany: null, syncedWith: null, receiving: null };
+      expect(migratePersisted(unnamed, 10, false, COMPANY)).toEqual({ ...unnamed, synced: syncedLeft });
     });
 
     it('copes with a preview’s sample store, and with one that never kept turned-down punches or what was sent', () => {
