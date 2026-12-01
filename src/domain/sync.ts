@@ -331,6 +331,15 @@ export function behindUnread(sorted: Pick<SortedChanges, 'afterRequests' | 'unre
   return sorted.afterRequests.filter((c) => sentOn.has(c.key));
 }
 
+/**
+ * What waits for a row of the company's this version could not read: a change on that row (`unread`), and a change
+ * behind a request change that is one (`behindUnread`). No round sends either until the row reads, which updating the
+ * app usually brings. Both count as waiting all the same, and apart, so nothing says they are about to go.
+ */
+export function waitingToRead(sorted: Pick<SortedChanges, 'afterRequests' | 'unread'>): Change[] {
+  return [...sorted.unread, ...behindUnread(sorted)];
+}
+
 /** A company payroll can go by: the server would refuse settings with a blank one, and a phone must never send one. */
 function wholeCompany(company: Settings['company'] | undefined): boolean {
   try {
@@ -637,6 +646,11 @@ export interface SyncStatus {
   problem: string | null;
   /** Records the server will not take as they are. They stay on the phone. */
   stuck: number;
+  /**
+   * Of `waiting`, what waits for what this phone could not read from the company (waitingToRead), and is not stuck: no
+   * round sends it until the app can read that, so it holds no deletion of the company sign-in up. 0 when left out.
+   */
+  unread?: number;
   /** Changes the company would not take from this phone's sign-in (held, or passed over for its role). Counted apart from what waits. */
   notTaken: number;
   /**
@@ -653,7 +667,7 @@ const records = (n: number) => `${n} ${n === 1 ? 'record' : 'records'}`;
  * clock time ("2:14 PM"). `warn` marks something only a person can put right.
  */
 export function syncWords(status: SyncStatus, time: (ms: number) => string): { title: string; sub: string; done: boolean; warn: boolean } {
-  const { online, server, waiting, sending, lastSentAt, failed, trouble, problem, stuck, checking } = status;
+  const { online, server, waiting, sending, lastSentAt, failed, trouble, problem, stuck, checking, unread = 0 } = status;
   const say = (title: string, sub: string, done = false, warn = false) => ({ title, sub, done, warn });
   if (!server) {
     // Two short lines: the More screen shows no more than that.
@@ -680,6 +694,8 @@ export function syncWords(status: SyncStatus, time: (ms: number) => string): { t
   if (stuck && stuck >= waiting) {
     return say(`${records(stuck)} cannot be sent`, 'The server will not take them as they are. They stay saved on this phone. Tell your supervisor.', false, true);
   }
+  // What waits for what the phone could not read from the company goes only once the app can read it.
+  if (unread && unread + stuck >= waiting) return say(count!, 'They wait for what this phone could not read from the company. Update the app.', false, true);
   if (failed) {
     return say(count!, trouble === 'server' && problem ? `${problem} The phone tries again by itself.` : 'The server could not be reached. The phone tries again by itself.');
   }

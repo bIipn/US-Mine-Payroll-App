@@ -100,7 +100,7 @@ export function DeleteAccountScreen({ navigation, route }: ScreenProps<'DeleteAc
     otherAccounts: session ? accounts.filter((a) => a.id !== session.accountId).length : accounts.length,
     othersOnClock,
     caughtUp: receiving?.caughtUpAt != null,
-    sync: { online: sync.online, waiting: sync.waiting, notTaken: sync.notTaken, stuck: sync.stuck, trouble: sync.trouble, checking: !!sync.checking },
+    sync: { online: sync.online, waiting: sync.waiting, unread: sync.unread, notTaken: sync.notTaken, stuck: sync.stuck, trouble: sync.trouble, checking: !!sync.checking },
     check,
     fmtTime,
     fmtDay: fmtDate,

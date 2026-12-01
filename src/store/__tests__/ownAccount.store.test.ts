@@ -255,6 +255,9 @@ describe('forgetting the phone', () => {
   const refused = (title: string, body: string) => ({ ok: false, error: `${title}. ${body}`, blockers: [expect.objectContaining({ title, body })], warnings: [] });
   const NOT_SENT = (n: number) =>
     refused(`${n === 1 ? '1 record has' : `${n} records have`} not reached Test Pit A yet`, 'They are sent before this phone is signed out, so the company has them.');
+  /** What waits for what this phone could not read from the company: no round sends it until the app is updated. */
+  const TO_READ = (n: number) =>
+    refused(`${n === 1 ? '1 record waits' : `${n} records wait`} for what this phone could not read from Test Pit A`, `Update the app. Once ${n === 1 ? 'it is' : 'they are'} sent, sign out.`);
 
   it('forgetting the phone waits until everything has reached the company, then empties it', () => {
     const { useStore, g } = leesPhone();
@@ -380,12 +383,52 @@ describe('forgetting the phone', () => {
       // Lee changes one of them here: the truck's reading, or a break on the shift.
       if (changedHere === 'equipment:eq-t1') useStore.setState({ equipment: g().equipment.map((e) => ({ ...e, meter: 1210 })) });
       else useStore.setState({ shifts: g().shifts.map((s) => ({ ...s, breaks: [{ start: at(8), end: at(8, 10) }] })) });
-      // It waits behind its row, and never as not taken: signing out and clearing the phone wait for it.
+      // It waits behind its row, and never as not taken: signing out and clearing the phone wait for it. No round sends
+      // it before the app is updated, and signing out says so.
       expect(waiting(useStore).map((c) => c.key)).toEqual([changedHere]);
-      expect(g().forgetPhone()).toEqual(NOT_SENT(1));
+      expect(g().forgetPhone()).toEqual(TO_READ(1));
       expect(g().deleteMyAccount({ clearPhone: true })).toEqual({ ok: true, cleared: false });
       expect({ units: g().equipment.length, shifts: g().shifts.length }).toEqual({ units: 1, shifts: 1 });
     }
+  });
+
+  it('signing out waits, saying to update the app, for a date fixed behind a request whose row this phone could not read', () => {
+    // Bo Lark found a loose guard rail; the request sent on that line is assigned to Lee.
+    const bosExam = {
+      id: 'ex-bo',
+      sheetId: 'test-bench',
+      area: 'Test bench',
+      employeeId: 'emp-bo',
+      shift: 'day',
+      startedAt: at(6),
+      submittedAt: at(6, 10),
+      rows: [{ id: 'r1', label: 'Walkways', guarding: 'bo', electrical: 'ok', access: 'ok', note: 'Guard rail loose', mrfId: 'mrf-2' }],
+      conditions: [],
+    };
+    const request = {
+      id: 'mrf-2',
+      number: 102,
+      requestedBy: 'emp-bo',
+      createdAt: at(6, 15),
+      description: 'Guard rail loose',
+      priority: 'routine',
+      items: [],
+      taggedOut: false,
+      examId: 'ex-bo',
+      findingKey: 'row:r1',
+      assignedTo: 'emp-lee',
+      status: 'open',
+      history: [{ at: at(6, 15), by: 'emp-bo', status: 'open' }],
+    };
+    const { g, round } = leesPhone();
+    round(LEE, [row('exam', 'ex-bo', bosExam), row('mrf', 'mrf-2', request)]);
+    // A newer build at the company gives the request a priority this version does not have.
+    round(LEE, [row('mrf', 'mrf-2', { ...request, priority: 'urgent' })]);
+    expect(g().receiving!.unreadable).toEqual(['mrf:mrf-2']);
+    // Lee completes it here: the completion waits for its row, and the date fixed on Bo's line for the completion.
+    expect(g().completeMrf('mrf-2', { remarks: 'Rail welded back on' })).toEqual({ ok: true });
+    expect(g().forgetPhone()).toEqual(TO_READ(2));
+    expect(g().exams.map((x) => x.id)).toEqual(['ex-bo']);
   });
 
   it('is only for the person whose own sign-in the phone has, once it has read the company’s records', () => {

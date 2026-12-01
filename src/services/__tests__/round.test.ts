@@ -1448,10 +1448,10 @@ describe('sending, in an order the server can take', () => {
     await app.sync.syncNow();
     await run();
     // The completion waits for its row, and the date fixed waits for the completion: neither goes, nothing is held,
-    // and both are counted as waiting.
+    // and both are counted as waiting, for what the phone could not read.
     expect(sent.asked).toEqual([]);
     expect(g().receiving?.held).toEqual({});
-    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 2, notTaken: 0 });
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 2, unread: 2, notTaken: 0 });
     expect(keysOf(app.sync.waitingChanges()).sort()).toEqual(['exam:ex-bo', 'mrf:mrf-2']);
 
     // The app is updated, and its start reads the passed-over row again. The completion goes on top of the company's
@@ -1468,7 +1468,7 @@ describe('sending, in an order the server can take', () => {
     // In step: nothing passed over, nothing held, nothing waiting.
     expect(g().receiving?.unreadable).toEqual([]);
     expect(g().receiving?.held).toEqual({});
-    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 0, notTaken: 0 });
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 0, unread: 0, notTaken: 0 });
     // The company holds the completion on the newer build's version, and the date fixed it backs.
     expect(server.rows.find((r) => r.kind === 'mrf')?.data).toMatchObject({ priority: 'urgent', status: 'completed', completedBy: 'emp-lee', remarks: 'Rail welded back on' });
     expect((server.rows.find((r) => r.kind === 'exam')?.data as AreaExam).rows[0].fixed).toMatchObject({ by: 'emp-lee', note: 'Rail welded back on' });
@@ -1677,7 +1677,7 @@ describe('sending, in an order the server can take', () => {
     // Neither goes while its row cannot be read. Both wait, and the records row counts them; neither is on More's list
     // of what the company did not take.
     expect(server.calls.filter((call) => call.startsWith('push'))).toEqual([]);
-    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 2, notTaken: 0 });
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 2, unread: 2, notTaken: 0 });
     expect(keysOf(app.sync.waitingChanges())).toEqual(['areaSheet:test-bench', 'inspection:in-av']);
     expect(app.sync.notTakenChanges()).toEqual([]);
 
@@ -1691,7 +1691,7 @@ describe('sending, in an order the server can take', () => {
     expect(server.calls.filter((call) => call.startsWith('push'))).toEqual(['push inspection']);
     expect(server.rows.find((r) => r.kind === 'inspection')?.data).toMatchObject({ result: 'held_for_parts', decision: 'operate' });
     expect(g().receiving?.unreadable).toEqual(['areaSheet:test-bench']);
-    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 1, notTaken: 0 });
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 1, unread: 1, notTaken: 0 });
     expect(keysOf(app.sync.waitingChanges())).toEqual(['areaSheet:test-bench']);
     stop();
   });

@@ -15,7 +15,7 @@ import { newUnit, newUnitId, unitsCheckedOut, withoutUnit, type UnitInput } from
 import { gallonsProblem, isReading, leaveHoursProblem, rateProblem, readingProblem, timeSpentProblem } from '../domain/reading';
 import { clockInTurnDown, type ClockInTurnDown } from '../domain/geofence';
 import { connectProblem, type ConnectedCompany } from '../domain/server';
-import { DELETED, markSent, REFERENCE_KINDS, revOf, sharedSettings, sortedChanges, type Change, type CompanyRow, type PushAnswer, type ReceivedRow, type Standing, type Synced, type SyncStatus } from '../domain/sync';
+import { DELETED, markSent, REFERENCE_KINDS, revOf, sharedSettings, sortedChanges, waitingToRead, type Change, type CompanyRow, type PushAnswer, type ReceivedRow, type Standing, type Synced, type SyncStatus } from '../domain/sync';
 import { addedPerson, cleanText, findOnRoster, parsePersonName, payrollIdProblem, sameName, withBuildRoster, type PersonName, type RosterEntry } from '../domain/roster';
 import { DEFAULT_RADIUS_M, MAX_RADIUS_M, MIN_RADIUS_M } from '../domain/site';
 import { checklistFor, findItem, inspectionResult, isHazard, signedAnswers } from '../domain/templates';
@@ -1072,6 +1072,8 @@ export const useStore = create<Store>()(
             sync: {
               online: round.online,
               waiting: waitingHere(sorted),
+              // Of it, what waits for what the phone could not read from the company: signing out says to update the app.
+              unread: waitingToRead(sorted).length,
               notTaken: sorted.notTaken.length,
               stuck: round.stuck,
               trouble: r.role === 'none' ? 'not_member' : round.trouble,

@@ -269,6 +269,15 @@ describe('what a person is told about their records', () => {
   it('says when records cannot be sent as they are', () => {
     expect(syncWords({ ...base, waiting: 1, stuck: 1 }, at)).toMatchObject({ title: '1 record cannot be sent', warn: true });
   });
+
+  it('says to update the app when what waits waits for what the phone could not read from the company', () => {
+    const toRead = 'They wait for what this phone could not read from the company. Update the app.';
+    expect(syncWords({ ...base, waiting: 2, unread: 2 }, at)).toEqual({ title: '2 records waiting', sub: toRead, done: false, warn: true });
+    // With a record the server will not take as it is beside them, the same.
+    expect(syncWords({ ...base, waiting: 3, unread: 2, stuck: 1 }, at).sub).toBe(toRead);
+    // With more waiting that a round sends, that goes first.
+    expect(syncWords({ ...base, waiting: 3, unread: 2 }, at).sub).toBe('They send in a few seconds.');
+  });
 });
 
 describe('what the review of sending found', () => {

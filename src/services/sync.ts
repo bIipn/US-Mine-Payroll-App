@@ -19,6 +19,7 @@ import {
   SYNC_KINDS,
   timedOut,
   troubleOf,
+  waitingToRead,
   warmRevs,
   type Change,
   type SendResult,
@@ -94,6 +95,7 @@ export const useSyncStatus = create<SyncStatus>(() => ({
   trouble: null,
   problem: null,
   stuck: 0,
+  unread: 0,
   notTaken: 0,
 }));
 
@@ -133,7 +135,7 @@ export function setSyncTransport(next: SyncTransport | null, why: SendTrouble | 
     problem: null,
     failed: false,
     sending: false,
-    ...(connected ? waitingCounts() : { waiting: 0, stuck: 0 }),
+    ...(connected ? waitingCounts() : { waiting: 0, stuck: 0, unread: 0 }),
   });
   if (transport) void syncNow();
 }
@@ -161,10 +163,8 @@ const sortedNow = (): SortedChanges => {
   return sortedChanges(state, state.synced, SAMPLE_CREW_IDS, here);
 };
 /** Everything that waits: what a round sends, and what waits behind a row of the company's this version could not read. */
-const waitingNow = (): Change[] => {
-  const sorted = sortedNow();
-  return [...sorted.now, ...sorted.afterReceive, ...sorted.afterRequests, ...sorted.unread];
-};
+const waitingIn = (sorted: SortedChanges): Change[] => [...sorted.now, ...sorted.afterReceive, ...sorted.afterRequests, ...sorted.unread];
+const waitingNow = (): Change[] => waitingIn(sortedNow());
 /**
  * Once per start of the app, before anything counts what waits (a round, setSyncTransport, or a record
  * changing): the version of every record the phone sends, worked out a chunk at a time with the screen given
@@ -191,18 +191,21 @@ function warmedUp(): Promise<void> {
 
 /**
  * What waits, and how much of it the server will not take as it is: only changes stuck at their present
- * version, never one changed since the server turned it down, which a round sends again. Until every
- * record's version has been worked out once since the app started, the counts the status last had, said
- * as being checked.
+ * version, never one changed since the server turned it down, which a round sends again. Of the rest, how
+ * much waits for what the phone could not read from the company (waitingToRead), which no round sends until
+ * the app can read it. Until every record's version has been worked out once since the app started, the
+ * counts the status last had, said as being checked.
  */
-const waitingCounts = (): Pick<SyncStatus, 'waiting' | 'stuck' | 'checking'> => {
+const waitingCounts = (): Pick<SyncStatus, 'waiting' | 'stuck' | 'unread' | 'checking'> => {
   if (!warm) {
     void warmedUp();
     const last = useSyncStatus.getState();
-    return { waiting: last.waiting, stuck: last.stuck, checking: true };
+    return { waiting: last.waiting, stuck: last.stuck, unread: last.unread, checking: true };
   }
-  const waiting = waitingNow();
-  return { waiting: waiting.length, stuck: waiting.filter((c) => stuck.get(c.key) === c.rev).length, checking: false };
+  const sorted = sortedNow();
+  const waiting = waitingIn(sorted);
+  const isStuck = (c: Change) => stuck.get(c.key) === c.rev;
+  return { waiting: waiting.length, stuck: waiting.filter(isStuck).length, unread: waitingToRead(sorted).filter((c) => !isStuck(c)).length, checking: false };
 };
 /** What the company would not take from this sign-in: held at the version refused, or passed over for its role. */
 export const notTakenChanges = (): Change[] => sortedNow().notTaken;

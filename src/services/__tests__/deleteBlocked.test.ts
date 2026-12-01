@@ -189,3 +189,78 @@ it('does not keep it blocked for good once the sign-in is off the roster and not
     mockOnRoster = true;
   }
 });
+
+it('does not keep it blocked by a change whose row this version could not read, and says to update the app first', async () => {
+  mockGetSession.mockResolvedValue({ data: { session: { access_token: 'a', refresh_token: 'r', user: AVERY } }, error: null });
+  const app = build();
+  const { useStore } = app.store;
+  useStore.getState().ensureSeeded();
+  // A shift of Avery's this morning.
+  const avery = useStore.getState().employees.find((e) => e.lastName === 'Quill')!;
+  const worked = { id: 'sh-1', employeeId: avery.id, clockIn: { at: Date.now() - 3 * 3_600_000 }, clockOut: { at: Date.now() - 3_600_000 }, lunches: [], breaks: [] };
+  // The company has the shift as a newer build wrote it, with a meal note this version does not have.
+  const newer = { ...worked, mealNote: 'on_duty_meal' };
+  mockRpc.mockImplementation((fn: string, args: { after?: number; changes?: { key: string; rev: string }[] }) => {
+    let answer: unknown = { data: null, error: null };
+    if (fn === 'my_companies') answer = { data: [PIT_A], error: null };
+    else if (fn === 'read_shared_records') answer = { data: [], error: null };
+    else if (fn === 'read_company_records') answer = { data: (args.after ?? 0) < 1 ? [{ kind: 'shift', id: 'sh-1', rev: 'r-newer', seq: 1, deleted: false, data: newer }] : [], error: null };
+    else if (fn === 'push_records') answer = { data: { accepted: args.changes!.map((c) => ({ key: c.key, rev: c.rev })), ignored: [] }, error: null };
+    const done = Promise.resolve(answer);
+    const call = { then: done.then.bind(done), abortSignal: () => call };
+    return call;
+  });
+  useStore.setState({ shifts: [worked] });
+  useStore.getState().connectCompany(PIT_A, AVERY);
+  const stopSync = app.sync.startSync();
+  const stopLink = app.connection.watchConnection();
+  try {
+    await settle();
+    await app.sync.syncNow();
+    await settle();
+    // The shift went; the company's row of it came back as one this version cannot read, and was passed over.
+    expect(useStore.getState().receiving?.unreadable).toEqual(['shift:sh-1']);
+    // Avery notes a break on it here: no round sends that before the app can read the company's row.
+    useStore.setState({ shifts: useStore.getState().shifts.map((s) => ({ ...s, breaks: [{ start: s.clockIn.at + 60_000, end: s.clockIn.at + 120_000 }] })) });
+    await app.sync.syncNow();
+    await settle();
+    const status = app.sync.useSyncStatus.getState();
+
+    // What the Delete my account screen shows for it (DeleteAccountScreen passes useSyncStatus straight in).
+    const r = useStore.getState().receiving!;
+    const plan = deletionPlan({
+      now: Date.now(),
+      me: { id: 'emp-avery', firstName: 'Avery', lastName: 'Quill', role: 'supervisor', active: true },
+      account: { email: 'avery@example.com', passwordHash: 'h' },
+      sample: false,
+      keepsTime: true,
+      company: 'Test Pit A',
+      hasRate: false,
+      canConnect: true,
+      linked: useStore.getState().connectedCompany,
+      standing: { role: r.role, name: r.name },
+      serverAccount: AVERY,
+      otherAccounts: 0,
+      othersOnClock: 0,
+      caughtUp: r.caughtUpAt != null,
+      sync: { online: status.online, waiting: status.waiting, unread: status.unread, notTaken: status.notTaken, stuck: status.stuck, trouble: status.trouble },
+      check: [{ id: 'c-a', name: 'Test Pit A', role: 'supervisor', lastSupervisor: false, successors: [], canClose: false, closeFrom: null, running: 0 }],
+      fmtTime: () => '',
+      fmtDay: () => '',
+    });
+    mockSignInWithPassword.mockResolvedValue({ data: { session: { access_token: 'a2', refresh_token: 'r2', user: AVERY }, user: AVERY }, error: null });
+    mockInvoke.mockResolvedValue({ data: { deleted: true, closed: [] }, error: null });
+    const result = await app.connection.deleteMyServerAccount({ password: 'haulroad88' });
+
+    // Before: the blocker said the record "is sent before your company sign-in is deleted", and the service answered
+    // 'waiting' until the app was updated. Now it stays on the phone, the screen says to update the app first to send
+    // it, and the deletion goes ahead.
+    expect({ blockers: plan.blockers.map((b) => b.kind), result: result.ok ? 'deleted' : result.reason }).toEqual({ blockers: [], result: 'deleted' });
+    expect(plan.warnings).toEqual(['1 record waits for what this phone could not read from Test Pit A, so it stays on this phone. Update the app first to send it.']);
+    // It is counted as waiting, and apart, as waiting for what the phone could not read.
+    expect({ waiting: status.waiting, unread: status.unread, stuck: status.stuck }).toEqual({ waiting: 1, unread: 1, stuck: 0 });
+  } finally {
+    stopLink();
+    stopSync();
+  }
+});

@@ -141,9 +141,10 @@ export interface DeletionInput {
   caughtUp: boolean;
   /**
    * What waits, from the records row's status. `checking` once after a start, while the phone works out what it has
-   * sent (warmRevs): the counts are then the last it had, and nothing is decided on them.
+   * sent (warmRevs): the counts are then the last it had, and nothing is decided on them. `unread`: of `waiting`, what
+   * waits for what this phone could not read from the company (SyncStatus.unread); 0 when left out.
    */
-  sync: { online: boolean; waiting: number; notTaken: number; stuck: number; trouble: SendTrouble | null; checking: boolean };
+  sync: { online: boolean; waiting: number; notTaken: number; stuck: number; trouble: SendTrouble | null; checking: boolean; unread?: number };
   /** account_deletion_check's answer: being asked for, not asked yet, or asked and not answered. */
   check: DeletionCheckCompany[] | 'checking' | 'unknown' | 'failed';
   fmtTime: (ms: number) => string;
@@ -163,6 +164,7 @@ export type BlockerKind =
   | 'unit_out'
   | 'other_accounts'
   | 'not_read'
+  | 'unread'
   | 'not_taken'
   | 'not_member'
   | 'signed_out';
@@ -265,13 +267,27 @@ export const CHECK_FAILED_BLOCKER: Blocker = {
 };
 
 /**
- * Of what waits on this phone, what a round could still send: nothing while its sign-in is off the
- * company's roster or MineMuster has stopped for the company, and never what the server will not take
- * as it is (`stuck`). Only that holds a deletion up; the rest stays on the phone.
+ * Of what waits on this phone, what waits for what it could not read from the company (`unread`): no round
+ * sends it until the app can read that, which updating the app usually brings. While nothing can go at all
+ * (the sign-in off the company's roster, MineMuster stopped for the company) it is counted with the rest.
  */
-export function sendable(sync: { waiting: number; stuck: number; trouble: SendTrouble | null }): number {
+function waitsToRead(sync: { waiting: number; stuck: number; trouble: SendTrouble | null; unread?: number }): number {
   if (sync.trouble === 'not_member' || sync.trouble === 'closed') return 0;
-  return Math.max(0, sync.waiting - sync.stuck);
+  return Math.min(sync.unread ?? 0, Math.max(0, sync.waiting - sync.stuck));
+}
+
+/** What waits for what this phone could not read from the company, and how much: the same words wherever they are said. */
+const toReadWords = (n: number, company: string) => `${n === 1 ? '1 record waits' : `${n} records wait`} for what this phone could not read from ${company}`;
+
+/**
+ * Of what waits on this phone, what a round could still send: nothing while its sign-in is off the
+ * company's roster or MineMuster has stopped for the company, never what the server will not take
+ * as it is (`stuck`), and not what waits for what the phone could not read from the company (`unread`)
+ * before the app can read it. Only that holds a deletion up; the rest stays on the phone.
+ */
+export function sendable(sync: { waiting: number; stuck: number; trouble: SendTrouble | null; unread?: number }): number {
+  if (sync.trouble === 'not_member' || sync.trouble === 'closed') return 0;
+  return Math.max(0, sync.waiting - sync.stuck - waitsToRead(sync));
 }
 
 /**
@@ -493,8 +509,13 @@ export function deletionPlan(input: DeletionInput): DeletionPlan {
   if (me && keepsTime && input.staleShift) {
     warnings.push(staleShiftWords(input.staleShift, input.fmtDay));
   }
-  // What no round will send stays on the phone, and holds nothing up.
-  const unsendable = sendsWithIt ? sync.waiting - canSend : 0;
+  // What no round will send stays on the phone, and holds nothing up: what waits for what the phone could not read
+  // from the company, until the app is updated, and what cannot be sent at all.
+  const toRead = sendsWithIt ? waitsToRead(sync) : 0;
+  if (toRead > 0) {
+    warnings.push(`${toReadWords(toRead, company)}, so ${toRead === 1 ? 'it stays' : 'they stay'} on this phone. Update the app first to send ${toRead === 1 ? 'it' : 'them'}.`);
+  }
+  const unsendable = sendsWithIt ? sync.waiting - canSend - toRead : 0;
   if (unsendable > 0) {
     warnings.push(
       unsendable === 1
@@ -579,8 +600,10 @@ export function signOutBlockers(input: SignOutInput): { blockers: Blocker[]; war
       action: 'send',
     });
   }
-  // What a round would still send, and what it never will: what the company turned down.
-  const toSend = Math.max(0, sync.waiting - sync.stuck);
+  // What a round would still send; what it sends only once the app can read what it waits for; and what it never
+  // will: what the company turned down.
+  const toRead = waitsToRead(sync);
+  const toSend = Math.max(0, sync.waiting - sync.stuck - toRead);
   const turnedDown = sync.notTaken + sync.stuck;
   if (sync.trouble === 'not_member') {
     const n = heldOffRoster(sync);
@@ -610,6 +633,8 @@ export function signOutBlockers(input: SignOutInput): { blockers: Blocker[]; war
           : waiting,
       );
     }
+    // No round sends it before the app is updated, so there is nothing to send now: it says to update the app.
+    if (toRead > 0) blockers.push({ kind: 'unread', title: toReadWords(toRead, company), body: `Update the app. Once ${toRead === 1 ? 'it is' : 'they are'} sent, sign out.` });
     if (turnedDown > 0) {
       const one = turnedDown === 1;
       blockers.push({

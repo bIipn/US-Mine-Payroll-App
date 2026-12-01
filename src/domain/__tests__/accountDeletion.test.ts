@@ -492,6 +492,26 @@ describe('records that cannot be sent', () => {
     expect(some.warnings).toContain('1 record cannot be sent to Test Pit A, so it stays on this phone.');
   });
 
+  it('does not hold the deletion up for what waits for what the phone could not read from the company, and says to update the app first', () => {
+    // No round sends it until the app can read what it waits for, so it is not what a round could still send.
+    expect(sendable({ waiting: 2, stuck: 0, unread: 2, trouble: null })).toBe(0);
+    expect(sendable({ waiting: 5, stuck: 1, unread: 2, trouble: null })).toBe(2);
+    const toRead = deletionPlan(ownPhone({ sync: { online: true, waiting: 2, unread: 2, notTaken: 0, stuck: 0, trouble: null } }));
+    expect(toRead.blockers).toEqual([]);
+    expect(toRead.warnings).toEqual(['2 records wait for what this phone could not read from Test Pit A, so they stay on this phone. Update the app first to send them.']);
+    expect(toRead.clearsPhone).toBe(false);
+    // What can still go is sent first, and only that is counted; one waits to be read, and one cannot be sent at all.
+    const some = deletionPlan(ownPhone({ sync: { online: true, waiting: 4, unread: 1, notTaken: 0, stuck: 1, trouble: null } }));
+    expect(some.blockers.map((b) => [b.kind, b.title])).toEqual([['waiting', '2 records have not reached Test Pit A yet']]);
+    expect(some.warnings).toEqual([
+      '1 record waits for what this phone could not read from Test Pit A, so it stays on this phone. Update the app first to send it.',
+      '1 record cannot be sent to Test Pit A, so it stays on this phone.',
+    ]);
+    // Off the roster nothing goes at all: it is counted with the rest of what cannot be sent.
+    const off = deletionPlan(ownPhone({ sync: { online: true, waiting: 2, unread: 1, notTaken: 0, stuck: 0, trouble: 'not_member' } }));
+    expect(off.warnings).toEqual(['2 records cannot be sent to Test Pit A, so they stay on this phone.']);
+  });
+
   it('clears no phone that has not read its company’s records to the end', () => {
     expect(deletionPlan(ownPhone()).clearsPhone).toBe(true);
     expect(deletionPlan(ownPhone({ caughtUp: false })).clearsPhone).toBe(false);
@@ -602,6 +622,21 @@ describe('signing out of a phone', () => {
         body: 'MineMuster has stopped for this company, so they wait on this phone. A supervisor can start it again on the dashboard’s Billing page.',
       },
     ]);
+  });
+
+  it('waits for what waits for what the phone could not read from the company, and says to update the app, not to send', () => {
+    expect(signOutBlockers(out({ sync: { ...quiet, waiting: 2, unread: 2 } })).blockers).toEqual([
+      { kind: 'unread', title: '2 records wait for what this phone could not read from Test Pit A', body: 'Update the app. Once they are sent, sign out.' },
+    ]);
+    // What a round can send is counted apart, with its own button.
+    expect(signOutBlockers(out({ sync: { ...quiet, waiting: 3, unread: 1 } })).blockers).toEqual([
+      { kind: 'waiting', title: '2 records have not reached Test Pit A yet', body: 'They are sent before this phone is signed out, so the company has them.', action: 'send' },
+      { kind: 'unread', title: '1 record waits for what this phone could not read from Test Pit A', body: 'Update the app. Once it is sent, sign out.' },
+    ]);
+    // Signing in again would not send it, so it is not named as what signing in sends.
+    expect(signOutBlockers(out({ sync: { ...quiet, waiting: 1, unread: 1, trouble: 'signed_out' } })).blockers.map((b) => b.kind)).toEqual(['unread']);
+    // MineMuster has stopped for the company: nothing goes, and it waits with the rest.
+    expect(signOutBlockers(out({ sync: { ...quiet, waiting: 1, unread: 1, trouble: 'closed' } })).blockers.map((b) => b.kind)).toEqual(['waiting']);
   });
 
   it('says what waits can never reach the company from a sign-in off its roster, and to delete the account instead', () => {
