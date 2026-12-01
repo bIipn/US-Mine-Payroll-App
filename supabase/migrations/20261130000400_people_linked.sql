@@ -250,7 +250,11 @@ begin
   -- Null with no window.
   since_at := pg_catalog.to_timestamp(read_company_records.since / 1000.0);
   for candidate in
-    select r.kind, r.id, r.rev, r.seq, r.deleted,
+    select r.kind, r.id,
+           -- A live person, for anyone but a supervisor: its count of writes, not the hash of what it holds
+           -- (20261130000200, 5).
+           case when r.kind = 'employee' and not supervisor and not r.deleted then 'v' || r.version else r.rev end as rev,
+           r.seq, r.deleted,
            case when r.kind = 'employee' and not supervisor then r.data - 'payrollId' else r.data end as data,
            case
              -- Who reads what, the one rule of both reads: a supervisor, every kind; anyone else, the kinds named

@@ -48,6 +48,20 @@ after(async () => {
 /** A record's version, as a phone makes it: 20 hex characters of a hash. */
 const revOf = (record) => createHash('sha256').update(JSON.stringify(record)).digest('hex').slice(0, 20);
 
+/** JSON with every object's keys in order, as stableJson in src/domain/sync.ts writes it. */
+function stableJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map((v) => (v === undefined ? 'null' : stableJson(v))).join(',')}]`;
+  const fields = Object.keys(value)
+    .filter((key) => value[key] !== undefined)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`);
+  return `{${fields.join(',')}}`;
+}
+
+/** A record's version exactly as the app makes it (revOf in src/domain/sync.ts): the hash of its stable JSON. */
+const appRevOf = (record) => createHash('sha256').update(stableJson(record)).digest('hex').slice(0, 20);
+
 /** A change as changesToSend makes it: a null record is a deletion; base is the version the change was made from. */
 function change(kind, id, record, base) {
   return { key: `${kind}:${id}`, kind, id, rev: record === null ? DELETED : revOf(record), ...(base ? { base } : null), record };
@@ -85,6 +99,18 @@ async function readAll(account, companyId, { since = null, max = 500, after = 0 
       cursor = Number(row.seq);
       rows.push(row);
     }
+  }
+}
+
+/** Every page of read_shared_records, the read of the four kinds that older builds make (20261120000100), as a phone pages it. */
+async function readAllShared(account, companyId) {
+  const rows = [];
+  let cursor = 0;
+  for (;;) {
+    const page = await db.as(account).callRows('read_shared_records', { company_id: companyId, after: cursor, max: 500 });
+    if (page.length === 0) return rows;
+    cursor = Number(page.at(-1).seq);
+    rows.push(...page);
   }
 }
 
@@ -304,6 +330,51 @@ describe('who reads what', () => {
       assert.ok(got.has('shift:sh_avery_crew') && got.has('denied:dn_avery_crew'), `since ${since}: sent as crew`);
       assert.ok(!got.has('shift:sh_avery_sup') && !got.has('denied:dn_avery_sup'), `since ${since}: not what was sent as a supervisor`);
       assert.ok(!got.has('shift:sh_riley'), `since ${since}: not another person's`);
+    }
+  });
+
+  it("gives crew a version of a person that tells nothing of its payroll ID and is new at every write, through both reads, and a supervisor the server's", async () => {
+    // The office sends a person with a payroll ID, under the version the app gives it: a hash of the whole record,
+    // the payroll ID in it.
+    const key = 'employee:emp_ana';
+    const ana = { id: 'emp_ana', firstName: 'Ana', lastName: 'Diaz', role: 'employee', active: true, payrollId: '004418' };
+    const seen = { ...ana };
+    delete seen.payrollId;
+    await taken(boss, a.id, { key, kind: 'employee', id: 'emp_ana', rev: appRevOf(ana), record: ana });
+    /** The person as `account` gets it: from read_company_records with no window and within one, and from read_shared_records. */
+    const reads = async (account) => {
+      const found = [];
+      for (const since of [null, CREW_WINDOW]) found.push((await readAll(account, a.id, { since })).find((r) => keyOf(r) === key));
+      found.push((await readAllShared(account, a.id)).find((r) => keyOf(r) === key));
+      return found;
+    };
+    // Payroll IDs a crew member might try: one of them is Ana's.
+    const tried = Array.from({ length: 100 }, (_, i) => String(4400 + i).padStart(6, '0'));
+    assert.ok(tried.includes(ana.payrollId));
+    const crewReads = async (when) => {
+      const { version } = await stored(a.id, 'employee', 'emp_ana');
+      const got = await reads(riley);
+      assert.equal(got.length, 3);
+      for (const row of got) {
+        assert.deepEqual(row.data, seen, `${when}: the person, without the payroll ID`);
+        assert.ok(!tried.some((payrollId) => appRevOf({ ...row.data, payrollId }) === row.rev), `${when}: no payroll ID tried gives the version crew read`);
+        assert.equal(row.rev, `v${version}`, `${when}: the record's count of writes, whatever it holds`);
+      }
+      return got[0].rev;
+    };
+    const first = await crewReads('as sent');
+    for (const row of await reads(boss)) assert.deepEqual({ rev: row.rev, data: row.data }, { rev: appRevOf(ana), data: ana }, "a supervisor: the server's version and the payroll ID");
+
+    // The office changes the payroll ID alone: crew read the same person under a new version, which still tells nothing.
+    const next = { ...ana, payrollId: '004419' };
+    await taken(boss, a.id, { key, kind: 'employee', id: 'emp_ana', rev: appRevOf(next), base: appRevOf(ana), record: next });
+    assert.notEqual(await crewReads('after a write'), first, 'a new version at the write');
+    for (const row of await reads(boss)) assert.deepEqual({ rev: row.rev, data: row.data }, { rev: appRevOf(next), data: next }, 'a supervisor, after the write');
+
+    // A deletion comes to both as the table holds it.
+    await taken(boss, a.id, { key, kind: 'employee', id: 'emp_ana', rev: DELETED, base: appRevOf(next), record: null });
+    for (const account of [riley, boss]) {
+      for (const row of await reads(account)) assert.deepEqual({ rev: row.rev, deleted: row.deleted, data: row.data }, { rev: DELETED, deleted: true, data: {} });
     }
   });
 

@@ -41,6 +41,19 @@
 --  4. Three indexes for the links read backwards: the uses made under a
 --     checklist, the checklists sent on a request, and the exams with a line
 --     sent on a request.
+--  5. A person's version, for anyone but a supervisor. A record's rev is the
+--     phone's version of the whole record (revOf in src/domain/sync.ts), a
+--     hash of its content, the payroll ID included: handed to crew beside the
+--     data without the payroll ID, it would let them find the payroll ID by
+--     trying each one against it. So anyone but a supervisor gets, for a live
+--     person, 'v' and the record's count of writes (version), which says
+--     nothing of what it holds and changes with every write. A phone takes the
+--     company's version of a person whatever its rev, and a connected phone
+--     never sends one (mergeRows in src/domain/merge.ts, sortedChanges in
+--     src/domain/sync.ts). A supervisor still gets the rev, and so does a
+--     deletion. read_shared_records (20261120000100), live and read by the
+--     builds before this one, is made again here with the same change and
+--     nothing else.
 --
 -- Its refusals are read_shared_records', each a 4xx.
 
@@ -133,7 +146,10 @@ begin
   -- Null with no window.
   since_at := pg_catalog.to_timestamp(read_company_records.since / 1000.0);
   for candidate in
-    select r.kind, r.id, r.rev, r.seq, r.deleted,
+    select r.kind, r.id,
+           -- A live person, for anyone but a supervisor: its count of writes, not the hash of what it holds (5 above).
+           case when r.kind = 'employee' and not supervisor and not r.deleted then 'v' || r.version else r.rev end as rev,
+           r.seq, r.deleted,
            case when r.kind = 'employee' and not supervisor then r.data - 'payrollId' else r.data end as data,
            case
              -- Who reads what, the one rule of both reads: a supervisor, every kind; anyone else, the kinds named
@@ -290,3 +306,49 @@ $$;
 
 revoke all on function public.read_company_records(uuid, bigint, integer, bigint) from public, anon, authenticated, service_role;
 grant execute on function public.read_company_records(uuid, bigint, integer, bigint) to authenticated;
+
+-- ---- 3. The read of the four kinds, a person's version kept back ----------------------------------------
+
+-- As in 20261120000100_office_changes_reach_phones.sql, with one change: a
+-- live person's version, for anyone but a supervisor, is its count of writes
+-- (5 above), as read_company_records gives it.
+create or replace function public.read_shared_records(company_id uuid, after bigint, max integer)
+returns table (kind text, id text, rev text, seq bigint, deleted boolean, data jsonb)
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+#variable_conflict use_column
+declare
+  supervisor boolean;
+begin
+  if (select auth.uid()) is null then
+    raise exception using errcode = '42501', message = 'Sign in first.';
+  end if;
+  if read_shared_records.company_id is null or not public.is_member(read_shared_records.company_id) then
+    raise exception using errcode = 'PT404', message = 'No such company.';
+  end if;
+  supervisor := public.is_supervisor(read_shared_records.company_id);
+  if not (read_shared_records.company_id = any ((select public.records_open_company_ids())::uuid[])) then
+    if supervisor then
+      raise exception using errcode = 'PT402', message = 'MineMuster is not active for this company.';
+    end if;
+    return;
+  end if;
+  return query
+    select r.kind, r.id,
+           case when r.kind = 'employee' and not supervisor and not r.deleted then 'v' || r.version else r.rev end,
+           r.seq, r.deleted,
+           case when r.kind = 'employee' and not supervisor then r.data - 'payrollId' else r.data end
+    from public.records r
+    where r.company_id = read_shared_records.company_id
+      and r.kind in ('settings', 'employee', 'equipment', 'areaSheet')
+      and r.seq > coalesce(read_shared_records.after, 0)
+    order by r.seq
+    limit least(greatest(coalesce(read_shared_records.max, 200), 1), 500);
+end;
+$$;
+
+revoke all on function public.read_shared_records(uuid, bigint, integer) from public, anon, authenticated, service_role;
+grant execute on function public.read_shared_records(uuid, bigint, integer) to authenticated;

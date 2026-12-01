@@ -170,9 +170,16 @@ describe('the phones read the four kinds through read_shared_records', () => {
       const removed = rows.find((r) => r.id === gone);
       assert.deepEqual({ deleted: removed.deleted, rev: removed.rev, data: removed.data }, { deleted: true, rev: DELETED, data: {} });
       const person = rows.find((r) => r.kind === 'employee' && r.id === lee);
-      assert.equal(person.rev, (await stored('employee', lee)).rev, "the server's version of the whole record");
-      if (account === riley) assert.deepEqual(person.data, personOf(lee), 'no payroll ID for a crew member');
-      else assert.deepEqual(person.data, personOf(lee, { payrollId: '004417' }), 'the payroll ID for a supervisor');
+      const kept = await stored('employee', lee);
+      if (account === riley) {
+        assert.deepEqual(person.data, personOf(lee), 'no payroll ID for a crew member');
+        // Nor the server's version, a hash of the whole record that a payroll ID tried against it would match: the
+        // record's count of writes instead.
+        assert.equal(person.rev, `v${kept.version}`, 'a version that tells nothing of the record');
+      } else {
+        assert.deepEqual(person.data, personOf(lee, { payrollId: '004417' }), 'the payroll ID for a supervisor');
+        assert.equal(person.rev, kept.rev, "the server's version of the whole record");
+      }
     }
 
     // After a cursor, only what came later.
