@@ -635,7 +635,7 @@ export const useStore = create<Store>()(
         const open = openShiftOf(get().shifts, employeeId, now);
         if (!open) return null;
         if (path === 'off_roster') {
-          return { ok: false, error: 'You are still on the clock on this phone. Ask a supervisor to set the end of your shift, then delete this account.' };
+          return { ok: false, error: 'You are still on the clock on this phone. Once the shift shows a missing clock-out, a supervisor can set its end. Then delete this account.' };
         }
         // The deletion plan's own check and words (clockBlocker).
         const clock = clockBlocker(open, now, 'delete your account', fmtTime);

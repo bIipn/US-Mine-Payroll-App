@@ -5,6 +5,7 @@
 // and no made-up sample person, is deleted. A person taken off the roster deletes their account from the
 // sign-in screen with its password. Everyone here is made up.
 import { changesToSend } from '../../domain/sync';
+import { CA_RULES, shiftFlags } from '../../domain/time';
 import { SAMPLE_CREW_IDS } from '../seed';
 import { useStore } from '../useStore';
 
@@ -139,8 +140,47 @@ describe('an account taken off the roster, deleted from the sign-in screen', () 
     s().signOut();
     expect(s().deleteAccountWithPassword(NOT_SAMPLE.email, NOT_SAMPLE.password)).toEqual({
       ok: false,
-      error: 'You are still on the clock on this phone. Ask a supervisor to set the end of your shift, then delete this account.',
+      error: 'You are still on the clock on this phone. Once the shift shows a missing clock-out, a supervisor can set its end. Then delete this account.',
     });
+  });
+
+  it('says what can be done: once the shift shows a missing clock-out a supervisor sets its end, and the account is then deleted', () => {
+    const { dana } = twoAccounts();
+    const geo = { lat: 1, lng: 1, accuracyM: 6, distanceM: 10, inside: true, source: 'gps' as const };
+    expect(s().clockIn(geo).ok).toBe(true);
+    const shift = s().shifts.find((x) => x.employeeId === dana.id && !x.clockOut)!;
+    s().signOut();
+    s().signInDemo('supervisor');
+    expect(s().setEmployeeActive(dana.id, false)).toEqual({ ok: true });
+    s().signOut();
+    const sixteenHours = shift.clockIn.at + CA_RULES.missingOutAfterMs;
+
+    // Under 16 hours old, and at 16 hours to the millisecond: no missing clock-out yet, a supervisor's
+    // correction is not taken, and the account stays.
+    for (const now of [sixteenHours - 1, sixteenHours]) {
+      jest.setSystemTime(now);
+      expect(shiftFlags(shift, now)).not.toContain('missing_out');
+      s().signInDemo('supervisor');
+      expect(s().editShiftTimes(shift.id, { clockOut: shift.clockIn.at + 8 * 3_600_000 }, 'Left at the end of the shift')).toMatchObject({ ok: false });
+      s().signOut();
+      expect(s().deleteAccountWithPassword(NOT_SAMPLE.email, NOT_SAMPLE.password)).toEqual({
+        ok: false,
+        error: 'You are still on the clock on this phone. Once the shift shows a missing clock-out, a supervisor can set its end. Then delete this account.',
+      });
+      expect(s().accounts.some((a) => a.employeeId === dana.id)).toBe(true);
+    }
+
+    // One millisecond past 16 hours the shift shows a missing clock-out, and a supervisor sets its end.
+    jest.setSystemTime(sixteenHours + 1);
+    expect(shiftFlags(shift, sixteenHours + 1)).toContain('missing_out');
+    s().signInDemo('supervisor');
+    expect(s().editShiftTimes(shift.id, { clockOut: shift.clockIn.at + 8 * 3_600_000 }, 'Left at the end of the shift')).toEqual({ ok: true });
+    s().signOut();
+    expect(s().shifts.find((x) => x.id === shift.id)!.clockOut).toEqual({ at: shift.clockIn.at + 8 * 3_600_000 });
+    // Then the account is deleted, and the shift stays as the supervisor left it.
+    expect(s().deleteAccountWithPassword(NOT_SAMPLE.email, NOT_SAMPLE.password)).toEqual({ ok: true });
+    expect(s().accounts.some((a) => a.employeeId === dana.id)).toBe(false);
+    expect(s().shifts.find((x) => x.id === shift.id)!.clockOut).toEqual({ at: shift.clockIn.at + 8 * 3_600_000 });
   });
 });
 
