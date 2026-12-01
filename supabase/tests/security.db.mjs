@@ -38,6 +38,8 @@ const CALLABLE_BY = {
   push_records: ['authenticated'],
   // The phones read the company's settings, roster, fleet and area sheets (migration 20261120000100).
   read_shared_records: ['authenticated'],
+  // From 20261130000200 they read every kind the sign-in may, within their window.
+  read_company_records: ['authenticated'],
   // The shape of the seven kinds a person makes, as phones read them (migration 20261130000100): push_records
   // asks it from 20261130000300 on, and no API role calls it.
   record_problem: [],
@@ -131,6 +133,7 @@ const SECURITY_DEFINER = [
   'my_join_requests',
   'my_supervisor_invitations',
   'push_records',
+  'read_company_records',
   'read_shared_records',
   'records_open_company_ids',
   'release_roster_claim',
@@ -322,6 +325,7 @@ const NOT_FOUND_OR_WRONG_STATE = {
   invite_supervisor: [[NOT_FOUND, 'No such roster row.'], ROW_TAKEN],
   lift_join_bar: [NO_SUCH_REQUEST],
   push_records: [[NOT_FOUND, 'No such company.']],
+  read_company_records: [[NOT_FOUND, 'No such company.']],
   read_shared_records: [[NOT_FOUND, 'No such company.']],
   release_roster_claim: [[NOT_FOUND, 'No such roster row.']],
   resend_supervisor_invitation: [NO_SUCH_INVITATION, NO_SUCH_INVITATION, INVITATION_CLOSED, ROW_TAKEN],
