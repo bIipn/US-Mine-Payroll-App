@@ -720,11 +720,12 @@ export const useStore = create<Store>()(
        * phone knew before it: the person its sign-in is for and the person signed in when that is someone else. The
        * sign-in's person is the one its row is linked to when that is someone on this phone's roster, else the one its
        * name is (signInPerson). An answer that the sign-in is off the roster names nobody, so the phone goes by the
-       * sign-in as it last knew it. Nobody known, nothing comes off.
+       * sign-in as it last knew it, while it still knows it: once its own sign-in was deleted (signInGone forgets the
+       * name), a link kept from it names nobody. Nobody known, nothing comes off.
        */
       const hoursStayAt = (r: Receiving, standing: Standing | null): string[] => {
         const { employees, session } = get();
-        const told = standing ?? r;
+        const told = standing ?? (r.name ? r : { ...r, person: null });
         const named = signInPerson(employees, told);
         const own = employees.some((e) => e.id === told.person) ? told.person : named.ok ? named.person.id : null;
         const me = own ?? session?.employeeId ?? null;

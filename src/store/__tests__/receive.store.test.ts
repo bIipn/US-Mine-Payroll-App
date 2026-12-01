@@ -776,6 +776,39 @@ describe('other people’s hours, when the phone’s sign-in may no longer read 
     expect(hours()).toEqual(LEES_AND_UNSENT);
     expect(hoursKeys()).toEqual(['denied:dn_lee', 'leave:lv_lee', 'shift:sh_lee', 'shift:sh_lee_open']);
   });
+
+  it('come off at the next sign-in’s answer that it is off the roster, going by the person signed in, not by the link of a sign-in deleted here', () => {
+    // Lee's sign-in, linked to Lee, with Ana signed in (an account left from before one person per phone): everyone's stay.
+    connect('employee');
+    withHours();
+    useStore.setState({ session: { accountId: 'acc_ana', employeeId: 'emp_ana' } });
+    s().applyStanding(ctx(), { ...LEE_CREW, person: 'emp_lee', personFrom: CLAIMED });
+    expect(hours()).toEqual(EVERYONES);
+    // Lee's sign-in is deleted: the phone forgets who that sign-in was, and lets go of the company.
+    s().signInDeleted();
+    s().disconnectCompany();
+    expect(hours()).toEqual(EVERYONES);
+    // Another sign-in joins the same company here, and the company's first answer is that it is not on its roster.
+    expect(s().connectCompany({ id: COMPANY, name: 'Test Pit A', role: 'employee' }, { id: 'u-bo', email: 'bo@example.test' })).toEqual({ ok: true });
+    const r = s().ensureReceiving()!;
+    expect(s().applyStanding({ company: COMPANY, account: 'u-bo', epoch: r.epoch }, null)).toBe(true);
+    // Of the phone's own people only Ana is known now, signed in: Lee's that are in step go, as anyone else's would.
+    expect(hours()).toEqual(ANAS_AND_UNSENT);
+    expect(hoursKeys()).toEqual(['denied:dn_ana', 'leave:lv_ana', 'shift:sh_ana']);
+  });
+
+  it('go by the link the phone keeps, not by the name, at an answer that its sign-in is off the roster', () => {
+    // A supervisor's sign-in written as Ana's and linked to Lee, with nobody signed in: a supervisor's answer takes nothing off.
+    connect('supervisor');
+    withHours();
+    s().applyStanding(ctx(), { role: 'supervisor', name: { firstName: 'Ana', lastName: 'Diaz' }, person: 'emp_lee', personFrom: CLAIMED });
+    expect(hours()).toEqual(EVERYONES);
+    // Taken off the roster: the answer names nobody, so the sign-in as the phone last knew it decides, by its link.
+    s().applyStanding(ctx(), null);
+    expect(s().receiving).toMatchObject({ role: 'none', name: { firstName: 'Ana', lastName: 'Diaz' }, person: 'emp_lee' });
+    expect(hours()).toEqual(LEES_AND_UNSENT);
+    expect(hoursKeys()).toEqual(['denied:dn_lee', 'leave:lv_lee', 'shift:sh_lee', 'shift:sh_lee_open']);
+  });
 });
 
 describe('takeCompanyRow', () => {
