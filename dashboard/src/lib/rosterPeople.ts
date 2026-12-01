@@ -166,6 +166,10 @@ export const offAppQuestion = (name: string) => `${name} comes off every phoneâ€
 /** The button that links a sign-in row to the one person in the app it fits. */
 export const linkLabel = (name: string) => `Link to ${name}`;
 
+/** Said in place of Link to beside each of two active rows written exactly alike (`writtenAlike`): the gate links neither. */
+export const WRITTEN_ALIKE =
+  'Another row has exactly this name, so this row cannot be linked. Take off the one that is a mistake, or add both people again under fuller names.';
+
 /** Said after a change that was made, when the row's link was not written: `why` as a failed write is worded, without its last full stop. */
 const notLinkedAfter = (name: string, why: string) => `The sign-in was not linked to them: ${why}. Use ${linkLabel(name)} beside their name.`;
 
@@ -992,6 +996,17 @@ export function linkOffer(rows: readonly RosterRow[], row: RosterRow, match: Row
   if (!row.active || row.employee_id !== null) return null;
   if (match?.kind !== 'person' || match.shared) return null;
   return linkedTo(rows, match.person.id, row.id) ? null : match.person;
+}
+
+/**
+ * Whether a row says why it cannot be linked (`WRITTEN_ALIKE`), where Link to would be: an active row that names
+ * nobody yet, which the page's own matching (`match`, from `matchRows`) gives one person but marks `shared`, since
+ * another active row is written exactly like it. The gate links neither of two such rows, so each says which to take
+ * off. A row nobody fits or two people do, a linked row, a row taken off and a row from a server without the column
+ * say nothing.
+ */
+export function writtenAlike(row: RosterRow, match: RowMatch | undefined): boolean {
+  return row.active && row.employee_id === null && match?.kind === 'person' && match.shared;
 }
 
 /**

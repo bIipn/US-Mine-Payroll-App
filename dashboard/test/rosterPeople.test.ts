@@ -73,6 +73,8 @@ import {
   UNLINK_ANSWERS,
   UNLINKED_UNJOINED,
   unlinkQuestion,
+  WRITTEN_ALIKE,
+  writtenAlike,
   type Ids,
   type PeopleWrites,
   type PersonSaved,
@@ -1312,6 +1314,42 @@ describe('linking a sign-in row to its person', () => {
     // A row taken off offers nothing.
     const off = { ...joined, active: false };
     expect(offer([off], [ortiz], off)).toBeNull();
+  });
+
+  it('says why each of two active rows written exactly alike cannot be linked, in place of Link to, and on no other row', () => {
+    expect(WRITTEN_ALIKE).toBe(
+      'Another row has exactly this name, so this row cannot be linked. Take off the one that is a mistake, or add both people again under fuller names.',
+    );
+    const says = (rows: RosterRow[], people: Employee[], row: RosterRow) => writtenAlike(row, matchRows(rows, people).get(row.id));
+    const offer = (rows: RosterRow[], people: Employee[], row: RosterRow) => linkOffer(rows, row, matchRows(rows, people).get(row.id));
+    const a = unlinked({ id: 'row-a', first_name: 'Sam', last_name: 'Ortiz', user_id: 'user-a', claimed_at: JOINED, person_from: JOINED });
+    const b = unlinked({ id: 'row-b', first_name: 'Sam', last_name: 'Ortiz' });
+    // Each of the two, with an account on it or not: the gate links neither, so neither offers Link to.
+    for (const row of [a, b]) {
+      expect(says([a, b], [ortiz], row)).toBe(true);
+      expect(offer([a, b], [ortiz], row)).toBeNull();
+    }
+    // Written alike as the page's own matching reads a name: capitals do not tell two rows apart.
+    const shouted = { ...b, first_name: 'SAM', last_name: 'ORTIZ' };
+    expect(says([a, shouted], [ortiz], shouted)).toBe(true);
+    // Once one is taken off, the other is the person's alone: it offers Link to, and neither says it.
+    const off = { ...b, active: false };
+    expect(says([a, off], [ortiz], a)).toBe(false);
+    expect(says([a, off], [ortiz], off)).toBe(false);
+    expect(offer([a, off], [ortiz], a)).toEqual(ortiz);
+    // Not on a row the matcher gives nobody, or two people.
+    expect(says([a, b], [park], a)).toBe(false);
+    expect(says([a, b], [ortiz, person('emp_twin', 'Sam', 'Ortiz')], a)).toBe(false);
+    // Two rows that only fit the person, written alike, are nobody's by the page's own matching: not said either.
+    const loose = [unlinked({ id: 'row-c', first_name: 'Riley', last_name: 'Quinn' }), unlinked({ id: 'row-d', first_name: 'Riley', last_name: 'Quinn' })];
+    expect(says(loose, [quinn], loose[0])).toBe(false);
+    // Not on a linked row; the other of the two, which names nobody, still says it.
+    const named = { ...a, employee_id: 'emp_ortiz' };
+    expect(says([named, b], [ortiz], named)).toBe(false);
+    expect(says([named, b], [ortiz], b)).toBe(true);
+    // Nor on rows from a server without the column: the page says nothing of linking there.
+    const before = [rosterRow({ id: 'row-a', first_name: 'Sam', last_name: 'Ortiz' }), rosterRow({ id: 'row-b', first_name: 'Sam', last_name: 'Ortiz' })];
+    expect(says(before, [ortiz], before[0])).toBe(false);
   });
 
   it('writes only the link from Link to, and says so in the page’s own words', async () => {

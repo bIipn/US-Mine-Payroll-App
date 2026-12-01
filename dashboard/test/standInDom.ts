@@ -90,6 +90,8 @@ class StandInElement extends StandInNode {
   readonly clientWidth = 0;
   /** What a field holds: React writes it, and `fill` does as someone typing would. */
   declare value?: string;
+  /** Whether a box is ticked: React writes it, and `check` turns it over as a press of it would. */
+  declare checked?: boolean;
 
   constructor(
     readonly tagName: string,
@@ -257,6 +259,11 @@ export interface Drawn {
   fill: (label: string, text: string) => Promise<void>;
   /** What the field with this label holds. */
   field: (label: string) => string;
+  /**
+   * Press the box with this label, as someone ticking it does: it is ticked, or unticked when it was, and the page
+   * hears the click. It fails when no box is labelled this, when more than one is, or when the box cannot be pressed.
+   */
+  check: (label: string) => Promise<void>;
   /** Take the page off the stand-in document, and the document out of the way. */
   close: () => Promise<void>;
 }
@@ -340,6 +347,19 @@ export async function drawIn(page: () => ReactElement): Promise<Drawn> {
       });
     },
     field: (label) => fieldOf(label).value ?? '',
+    check: async (label) => {
+      // A box is labelled by the label it sits in.
+      const boxes = container.all.filter((el) => el.tagName === 'LABEL' && named(el) === label).flatMap((el) => el.all.filter((inner) => inner.tagName === 'INPUT'));
+      if (boxes.length !== 1) throw new Error(`${boxes.length} boxes are labelled “${label}”.`);
+      const [box] = boxes;
+      if (box.hasAttribute('disabled')) throw new Error(`“${label}” cannot be pressed: it is disabled.`);
+      await act(async () => {
+        // A browser turns the box over first, then tells the page of the click.
+        box.checked = !box.checked;
+        tell('click', box, CLICK);
+        await settled();
+      });
+    },
     close: async () => {
       await act(async () => {
         root.unmount();

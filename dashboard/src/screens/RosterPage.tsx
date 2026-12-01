@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
 import { keepsTime } from '@app/domain/company';
 import { cleanText, titleCase, type PersonName } from '@app/domain/roster';
@@ -70,6 +70,8 @@ import {
   UNLINK,
   UNLINK_ANSWERS,
   unlinkQuestion,
+  WRITTEN_ALIKE,
+  writtenAlike,
   type AddPlan,
   type Answer,
   type Answered,
@@ -511,6 +513,8 @@ function RosterTable() {
               const differs = roleMismatch(row, person);
               // The one person the row can be linked to, while it names nobody.
               const link = linkOffer(ctx.roster, row, match);
+              // Of two active rows written exactly alike the gate links neither: each says why, where Link to would be.
+              const alike = writtenAlike(row, match);
               const out = [
                 <tr key={row.id} style={row.active ? undefined : { color: 'var(--silica)' }}>
                   <th scope="row" className="nowrap">
@@ -557,6 +561,7 @@ function RosterTable() {
                         </Button>
                       </span>
                     ) : null}
+                    {alike ? <span className="under">{WRITTEN_ALIKE}</span> : null}
                   </AccountCell>
                   <td className="r">
                     {row.active ? (
@@ -564,9 +569,16 @@ function RosterTable() {
                         {isOpen ? 'Done' : 'Change'}<span className="sr-only"> {rowName(row)}</span>
                       </Button>
                     ) : (
-                      <Button kind="line" small busy={busy} onClick={() => void once(() => tell(() => changeRow(app.io, app.rosters, row, { active: true }, `${firstLast(row)} is back on the roster.`)))}>
-                        Put back on<span className="sr-only"> {rowName(row)}</span>
-                      </Button>
+                      // A link left on a row taken off still counts: the server keeps one row to a person, rows taken
+                      // off included, so it stops the person's active row from being linked. It is shown, and can be
+                      // undone, beside Put back on. The words keep to the left, as a row's changes do, and a long name
+                      // in them breaks where it must rather than widen the table past its frame.
+                      <div className="row-end" style={{ flexWrap: 'wrap', textAlign: 'left', overflowWrap: 'anywhere' }}>
+                        <LinkedTo row={row} people={app.known ? app.people : null} onUnlink={() => tell(() => unlink(app.io, row))} />
+                        <Button kind="line" small busy={busy} onClick={() => void once(() => tell(() => changeRow(app.io, app.rosters, row, { active: true }, `${firstLast(row)} is back on the roster.`)))}>
+                          Put back on<span className="sr-only"> {rowName(row)}</span>
+                        </Button>
+                      </div>
                     )}
                   </td>
                 </tr>,
@@ -930,8 +942,16 @@ function AddPeople() {
     if (problem.first) firstRef.current?.focus();
     else if (problem.last) lastRef.current?.focus();
   }, [problem]);
-  const pasted = readPastedRoster(text, ctx.roster);
-  const planned = app.rosters ? pasted.add.map((p) => ({ ...p, plan: planAdd(app.rosters!, p) })) : [];
+  // The pasted list and each name's plan, made once for each pasted text and the rosters it is planned over, and kept
+  // while neither changes: a plan matches its name against both rosters, which takes seconds for a long list, and the
+  // form is drawn again at every answer and press. The rosters are the sign-in rows and the records the app's roster
+  // is read from, since `app.rosters` is made anew at every draw.
+  const { employees } = ctx.shaped.data;
+  const { placeholders } = ctx.shaped;
+  const { pasted, planned } = useMemo(() => {
+    const read = readPastedRoster(text, ctx.roster);
+    return { pasted: read, planned: app.rosters ? read.add.map((p) => ({ ...p, plan: planAdd(app.rosters!, p) })) : [] };
+  }, [text, ctx.roster, employees, placeholders, app.known]);
   const refused = planned.filter((p) => p.plan.kind === 'refused');
   const toAdd = planned.filter((p) => p.plan.kind !== 'refused');
   const asks = toAdd.flatMap((p) => (p.plan.kind === 'ask' ? [{ ...p, person: p.plan.person }] : []));
