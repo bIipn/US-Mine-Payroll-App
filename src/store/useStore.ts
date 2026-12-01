@@ -7,12 +7,14 @@ import { accountHere, offTheRosterHere, ownPersonHere, signInPerson, supervisorH
 import { clockBlocker, signOutBlockers, type Blocker } from '../domain/accountDeletion';
 import { checkCompany, savedCompany, type Company } from '../domain/company';
 import { checkPaySchedule, type PaySchedule } from '../domain/payPeriod';
-import { floorWords, freshReceiving, isReferenceRow, mergeRows, signInGone, standingChange, withNotices, worseStatus, type Receiving } from '../domain/receive';
+import { floorWords, freshReceiving, signInGone, standingChange, withNotices, worseStatus, type Receiving } from '../domain/receive';
+// Types only: the merge and the trim are folded code, which the round hands over (src/services/receiver.ts).
+import type { MergePage, trimReceived } from '../domain/merge';
 import { newUnit, newUnitId, unitsCheckedOut, withoutUnit, type UnitInput } from '../domain/fleet';
 import { gallonsProblem, isReading, leaveHoursProblem, rateProblem, readingProblem, timeSpentProblem } from '../domain/reading';
 import { clockInTurnDown, type ClockInTurnDown } from '../domain/geofence';
 import { connectProblem, type ConnectedCompany } from '../domain/server';
-import { DELETED, markSent, REFERENCE_KINDS, revOf, sortedChanges, type Change, type CompanyRow, type PushAnswer, type ReceivedRow, type Standing, type Synced, type SyncStatus } from '../domain/sync';
+import { DELETED, markSent, REFERENCE_KINDS, revOf, sharedSettings, sortedChanges, type Change, type CompanyRow, type PushAnswer, type ReceivedRow, type Standing, type Synced, type SyncStatus } from '../domain/sync';
 import { addedPerson, cleanText, findOnRoster, parsePersonName, payrollIdProblem, sameName, withBuildRoster, type PersonName, type RosterEntry } from '../domain/roster';
 import { DEFAULT_RADIUS_M, MAX_RADIUS_M, MIN_RADIUS_M } from '../domain/site';
 import { checklistFor, findItem, inspectionResult, isHazard, signedAnswers } from '../domain/templates';
@@ -388,8 +390,21 @@ interface Actions {
   markSynced: (accepted: readonly Pick<Change, 'key' | 'rev'>[], companyId?: string | null, sent?: readonly Change[]) => void;
   /** On a connected phone with none (or another company's), start receiving the company's records from the beginning. */
   ensureReceiving: () => Receiving | null;
-  /** Merge a page of the company's records, and move past it. False when it was read for another company, account or reading. */
-  applyReceived: (ctx: ReceiveContext, rows: readonly ReceivedRow[]) => boolean;
+  /**
+   * Merge a page of the company's records, every row of it, with the merge the round hands over (receiver.ts), and
+   * move past it, all in one write. Null when it was read for another company, account or reading: nothing is
+   * written. Whether the open shift of the phone's person changed is for the round, which hands the reminders
+   * over again; it is never saved.
+   */
+  applyReceived: (ctx: ReceiveContext, rows: readonly ReceivedRow[], merge: MergePage) => { ownShiftChanged: boolean } | null;
+  /**
+   * Take off the phone, in one write, other people's records that the keep window and the byte budget let go,
+   * with the trim the round hands over (receiver.ts), and note where the phone's records now start. Nothing is
+   * sent for what goes. False when it was for another company, account or reading.
+   */
+  trimKept: (ctx: ReceiveContext, trim: typeof trimReceived, budgetBytes: number) => boolean;
+  /** Read the company's records again from the start under a new epoch, with this read (`Receiving.reads`): not whole yet. */
+  readsChanged: (ctx: ReceiveContext, reads: number) => void;
   /**
    * Who this phone's company sign-in is to the company: its role and name, or null for not on the roster.
    * Made crew or off the roster, other people's hours that are in step with the company come off the phone (`standingChange`);
@@ -406,7 +421,7 @@ interface Actions {
   markSending: (changes: readonly Change[], companyId: string) => void;
   /** Changes the server would not take from this phone's sign-in: kept, not sent again at that version, and not counted as sent. */
   holdRefused: (held: PushAnswer['held'], companyId: string) => void;
-  /** Units the server keeps at the floor of the company's open requests on them. */
+  /** Units the server keeps at the floor of what is open on them at the company, said as a raise not taken when it was one. */
   keepFloor: (floored: PushAnswer['floored'], companyId: string) => void;
   /** Done, on the list of what the company did not take: kept as it is and not sent again, off the list. */
   dismissHeld: (changes: readonly Pick<Change, 'key' | 'rev'>[]) => void;
@@ -685,6 +700,16 @@ export const useStore = create<Store>()(
         const signedIn = get().session?.employeeId;
         if (me === null) return [];
         return signedIn && signedIn !== me ? [me, signedIn] : [me];
+      };
+      /**
+       * Whose records a trim keeps as the phone's own: its person's, or nobody's while someone else is signed in
+       * (an account left from before one person per phone), who may be on the clock here. The trim knows one
+       * person only, and with nobody it takes nothing off.
+       */
+      const trimmedFor = (r: Receiving): string | null => {
+        const me = phonesPerson(r);
+        const signedIn = get().session?.employeeId;
+        return signedIn && signedIn !== me ? null : me;
       };
       /** What a change of the sign-in's standing reads, as the store has it now. */
       const standingState = (receiving: Receiving) => {
@@ -1729,17 +1754,88 @@ export const useStore = create<Store>()(
           return fresh;
         },
 
-        applyReceived: (ctx, rows) => {
+        applyReceived: (ctx, rows, merge) => {
+          const r = receivingFor(ctx);
+          if (!r) return null;
+          const state = get();
+          const { employees, equipment } = state;
+          // Every row of the page goes to the merge, which moves the cursor past them all.
+          const merged = merge(
+            {
+              employees,
+              equipment,
+              areaSheets: state.areaSheets,
+              settings: state.settings,
+              shifts: state.shifts,
+              denied: state.denied,
+              leave: state.leave,
+              inspections: state.inspections,
+              opLogs: state.opLogs,
+              exams: state.exams,
+              mrfs: state.mrfs,
+              mrfSeq: state.mrfSeq,
+              synced: state.synced,
+              receiving: r,
+            },
+            rows,
+            {
+              me: phonesPerson(r),
+              supervisor: isSupervisor(),
+              nameOf: (id) => employeeName(employees, id),
+              // A unit taken out of the fleet while it was checked out here is still in gone.
+              unitOf: (id) => (id === undefined ? undefined : (equipment.find((e) => e.id === id) ?? r.gone[id])?.unit) ?? 'this unit',
+              now: Date.now(),
+            },
+          );
+          // One write, of what is picked here by name: the records, the company's four shared settings, synced, receiving
+          // and the next request number. Never the accounts, an hourly rate, the session or this phone's own settings.
+          set({
+            employees: merged.employees,
+            equipment: merged.equipment,
+            areaSheets: merged.areaSheets,
+            settings: { ...get().settings, ...sharedSettings(merged.settings) },
+            shifts: merged.shifts,
+            denied: merged.denied,
+            leave: merged.leave,
+            inspections: merged.inspections,
+            opLogs: merged.opLogs,
+            exams: merged.exams,
+            mrfs: merged.mrfs,
+            mrfSeq: merged.mrfSeq,
+            synced: merged.synced,
+            receiving: merged.receiving,
+          });
+          openWhenReady();
+          return { ownShiftChanged: merged.ownShiftChanged };
+        },
+
+        trimKept: (ctx, trim, budgetBytes) => {
           const r = receivingFor(ctx);
           if (!r) return false;
-          // Only the four kinds are merged yet. A row of another kind is left out: it is not merged, and it does not move the cursor.
-          const four = rows.filter(isReferenceRow);
-          // A page of such rows alone is not an empty page, which marks the phone caught up: it changes nothing.
-          if (rows.length && !four.length) return true;
-          const merged = mergeRows({ ...get(), receiving: r }, four, Date.now());
-          set(merged);
-          openWhenReady();
+          const { shifts, denied, leave, inspections, opLogs, exams, mrfs, synced } = get();
+          const kept = trim(
+            { shifts, denied, leave, inspections, opLogs, exams, mrfs, synced, sent: r.sent, held: r.held, unconfirmed: r.unconfirmed },
+            { now: Date.now(), me: trimmedFor(r), role: r.role, budgetBytes },
+          );
+          // One write: a record goes with its synced entry and its sent mark, so nothing is sent for it. Where the records
+          // now start is noted every time, as the time screens wait for it (src/domain/window.ts).
+          set({
+            shifts: kept.shifts,
+            denied: kept.denied,
+            leave: kept.leave,
+            inspections: kept.inspections,
+            opLogs: kept.opLogs,
+            exams: kept.exams,
+            mrfs: kept.mrfs,
+            synced: kept.synced,
+            receiving: { ...r, sent: kept.sent, keptFrom: kept.keptFrom },
+          });
           return true;
+        },
+
+        readsChanged: (ctx, reads) => {
+          const r = receivingFor(ctx);
+          if (r) set({ receiving: { ...r, epoch: r.epoch + 1, cursor: 0, reads, wholeAt: null } });
         },
 
         applyStanding: (ctx, standing) => {
@@ -1822,10 +1918,12 @@ export const useStore = create<Store>()(
             const id = key.slice('equipment:'.length);
             const unit = equipment.find((e) => e.id === id);
             if (!unit) continue;
+            // What was sent, when the phone still holds that version: a raise the company did not take is said as such.
+            const sent = revOf(unit) === rev ? unit.status : undefined;
             // The server's status, raised to the floor: either the server's version again, or a raise sent next round.
             const status = worseStatus(r.units[id]?.status ?? floor, floor);
             equipment = equipment.map((e) => (e.id === id ? { ...e, status } : e));
-            said.push({ id: `${key}@floor@${rev}`, at: now, words: floorWords(unit.unit, floor) });
+            said.push({ id: `${key}@floor@${rev}`, at: now, words: floorWords(unit.unit, floor, sent) });
           }
           set({ equipment, receiving: { ...r, sent: marks, notices: withNotices(r.notices, said, now) } });
         },

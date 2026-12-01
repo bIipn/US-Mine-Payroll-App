@@ -102,6 +102,7 @@ const alone = (screen: React.ReactElement) =>
   React.createElement(nav.NavigationContext.Provider, { value: { isFocused: () => true, addListener: () => () => undefined } as never }, screen);
 const { RootNavigator } = require('../../navigation/RootNavigator') as typeof import('../../navigation/RootNavigator');
 const { useStore } = require('../../store/useStore') as typeof import('../../store/useStore');
+const { mergePage } = require('../../domain/merge') as typeof import('../../domain/merge');
 const { revOf } = require('../../domain/sync') as typeof import('../../domain/sync');
 const { fmtDateTime, fmtTime } = require('../../util/format') as typeof import('../../util/format');
 const { useSyncStatus } = require('../../services/sync') as typeof import('../../services/sync');
@@ -271,7 +272,7 @@ async function round(standing: { firstName: string; lastName: string }, ...pages
   await act(async () => {
     g().ensureReceiving();
     expect(g().applyStanding(ctx(), { role: linked.role, name: standing })).toBe(true);
-    for (const page of [...pages, []]) expect(g().applyReceived(ctx(), page)).toBe(true);
+    for (const page of [...pages, []]) expect(g().applyReceived(ctx(), page, mergePage)).not.toBeNull();
   });
 }
 

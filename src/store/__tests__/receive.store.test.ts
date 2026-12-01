@@ -1,12 +1,17 @@
-// The store's side of receiving the company's roster, fleet, sheets and settings: the receiving
-// state a connected phone keeps, the guards that stop a late or stray answer from being applied,
-// who the phone's company sign-in is, the company's own row for a company that never sent its
-// settings, and the sent, held and floored marks of a send. The rules themselves are
-// src/domain/receive.ts; these hold the store to applying them. Made-up company and people.
-import { freshReceiving } from '../../domain/receive';
-import { DELETED, revOf, sharedSettings, SYNC_KINDS, type ReceivedRow } from '../../domain/sync';
-import type { DeniedPunch, Employee, Equipment, LeaveEntry, Shift } from '../../domain/types';
+// The store's side of receiving the company's records: the receiving state a connected phone keeps,
+// the guards that stop a late or stray answer from being applied, a page merged and the records it
+// keeps trimmed with the functions the round hands over, who the phone's company sign-in is, the
+// company's own row for a company that never sent its settings, and the sent, held and floored marks
+// of a send. The rules themselves are src/domain/receive.ts, merge.ts and keep.ts; these hold the store
+// to applying them. Made-up company and people.
+import { keepFrom, trimReceived } from '../../domain/keep';
+import { mergePage, type MergePage, type Merged } from '../../domain/merge';
+import { freshReceiving, RECEIVE_READS } from '../../domain/receive';
+import { changesToSend, DELETED, revOf, sharedSettings, SYNC_KINDS, type ReceivedRow } from '../../domain/sync';
+import type { Account, DeniedPunch, Employee, Equipment, Inspection, LeaveEntry, OperatingLog, Shift } from '../../domain/types';
+import { fmtDate } from '../../util/format';
 import { migratePersisted } from '../migrate';
+import { SAMPLE_CREW_IDS } from '../seed';
 import { useStore } from '../useStore';
 
 const s = () => useStore.getState();
@@ -58,61 +63,343 @@ describe('ensureReceiving', () => {
   });
 });
 
+/** Every write to the store while `run` runs. */
+function writesDuring(run: () => void): number {
+  let writes = 0;
+  const stop = useStore.subscribe(() => (writes += 1));
+  try {
+    run();
+  } finally {
+    stop();
+  }
+  return writes;
+}
+
+const lee: Employee = { id: 'emp_lee', firstName: 'Lee', lastName: 'Park', role: 'employee', active: true };
+const ana: Employee = { id: 'emp_ana', firstName: 'Ana', lastName: 'Diaz', role: 'supervisor', active: true };
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+/** A shift as the store makes it: closed when `out` is given. */
+const shiftOf = (id: string, employeeId: string, clockIn: number, out?: number): Shift => ({
+  id,
+  employeeId,
+  clockIn: { at: clockIn },
+  ...(out === undefined ? null : { clockOut: { at: out } }),
+  lunches: [],
+  breaks: [],
+});
+
 describe('applyReceived', () => {
   const sheet = { id: 'test-sheet', title: 'Test bench', rows: [{ id: 'r1', label: 'Walkways' }], active: true };
-
-  it('applies nothing for another company, another account or an older epoch', () => {
+  /** Lee's phone: Lee's sign-in, Lee and Ana on its roster. */
+  const leesPhone = () => {
     connect();
-    const before = s().areaSheets;
-    expect(s().applyReceived({ ...ctx(), company: 'c-other' }, [row('areaSheet', sheet.id, sheet)])).toBe(false);
-    expect(s().applyReceived({ ...ctx(), account: 'u-other' }, [row('areaSheet', sheet.id, sheet)])).toBe(false);
-    expect(s().applyReceived({ ...ctx(), epoch: ctx().epoch - 1 }, [row('areaSheet', sheet.id, sheet)])).toBe(false);
+    useStore.setState({ employees: [...s().employees, lee, ana] });
+  };
+
+  it('merges with the merge it is given, answers whether the person’s open shift changed, and applies nothing for another company, account or epoch', () => {
+    leesPhone();
+    const open = shiftOf('sh_lee', 'emp_lee', at(5));
+    useStore.setState({ shifts: [...s().shifts, open], synced: { 'shift:sh_lee': revOf(open) } });
+    const calls: Parameters<MergePage>[] = [];
+    const merge: MergePage = (...args) => {
+      calls.push(args);
+      return mergePage(...args);
+    };
+
+    // For another company, another account or an older epoch, the merge is not run and nothing is written.
+    const page = [row('areaSheet', sheet.id, sheet)];
+    const stray = [{ ...ctx(), company: 'c-other' }, { ...ctx(), account: 'u-other' }, { ...ctx(), epoch: ctx().epoch - 1 }];
+    expect(writesDuring(() => stray.forEach((c) => expect(s().applyReceived(c, page, merge)).toBeNull()))).toBe(0);
     useStore.setState({ connectedCompany: null });
-    expect(s().applyReceived(ctx(), [row('areaSheet', sheet.id, sheet)])).toBe(false);
-    expect(s().areaSheets).toBe(before);
+    expect(writesDuring(() => expect(s().applyReceived(ctx(), page, merge)).toBeNull())).toBe(0);
+    expect(calls).toEqual([]);
+    // Joined again: Lee and the shift are still on the phone, and the company has the shift as it is.
+    connect();
+    useStore.setState({ synced: { 'shift:sh_lee': revOf(open) } });
+
+    // Ana set the end of Lee's open shift on her phone: the page closes it here, and the round is told.
+    const closed: Shift = { ...open, clockOut: { at: at(6) }, edits: [{ at: at(6, 10), byEmployeeId: 'emp_ana', field: 'clockOut', to: at(6), reason: 'Left early.' }] };
+    const closing = [row('shift', open.id, closed)];
+    expect(s().applyReceived(ctx(), closing, merge)).toEqual({ ownShiftChanged: true });
+    expect(s().shifts.find((x) => x.id === open.id)).toEqual(closed);
+    expect(s().synced['shift:sh_lee']).toBe(closing[0].rev);
+    // It ran with the store's records, the page, and whose phone this is.
+    expect(calls).toHaveLength(1);
+    const [state, rows, context] = calls[0];
+    expect(rows).toBe(closing);
+    expect(state.shifts).toContain(open);
+    expect(context).toMatchObject({ me: 'emp_lee', supervisor: false, now: at(6, 15) });
+    expect([context.nameOf('emp_ana'), context.unitOf(s().equipment[0].id)]).toEqual(['Ana Diaz', s().equipment[0].unit]);
+    // A page about something else.
+    expect(s().applyReceived(ctx(), page, merge)).toEqual({ ownShiftChanged: false });
+    expect(s().areaSheets.find((a) => a.id === sheet.id)).toEqual(sheet);
   });
 
-  it('merges a page with the store as it is at that moment, and moves the cursor in the same write', () => {
-    connect();
-    const page = [row('areaSheet', sheet.id, sheet)];
+  it('gives the merge the phone’s person: the one its sign-in is for, else the one signed in, else nobody', () => {
+    const meOf = () => {
+      let me: string | null | undefined;
+      s().applyReceived(ctx(), [], (state, rows, context) => {
+        me = context.me;
+        return mergePage(state, rows, context);
+      });
+      return me;
+    };
+    leesPhone();
+    expect(meOf()).toBe('emp_lee');
+    // With Ana signed in, an account left from before one person per phone: still the sign-in's.
+    useStore.setState({ session: { accountId: 'acct_ana', employeeId: 'emp_ana' } });
+    expect(meOf()).toBe('emp_lee');
+    // The company has not said whose sign-in it is: the person signed in.
+    connect(null);
+    useStore.setState({ employees: [...s().employees, lee, ana], session: { accountId: 'acct_ana', employeeId: 'emp_ana' } });
+    expect(meOf()).toBe('emp_ana');
+    useStore.setState({ session: null });
+    expect(meOf()).toBeNull();
+  });
+
+  it('merges every row of a page: a page of only the seven kinds is taken in and moves the cursor past its rows', () => {
+    leesPhone();
+    const anas = shiftOf('sh_ana', 'emp_ana', at(5));
+    const page = [row('shift', anas.id, anas), row('shift', 'sh_gone', null)];
+    expect(s().applyReceived(ctx(), page, mergePage)).toEqual({ ownShiftChanged: false });
+    expect(s().shifts).toContainEqual(anas);
+    expect(s().synced['shift:sh_ana']).toBe(page[0].rev);
+    expect(s().receiving!.cursor).toBe(page[1].seq);
+    // Not an empty page: the phone is not caught up by it.
+    expect(s().receiving!.caughtUpAt).toBeNull();
+  });
+
+  it('merges a page with the store as it is at that moment, and writes what it changes in one write', () => {
+    leesPhone();
+    const anas = shiftOf('sh_ana', 'emp_ana', at(5));
+    const page = [row('areaSheet', sheet.id, sheet), row('shift', anas.id, anas)];
     const context = ctx();
     // Something done on the phone while the page was on its way.
     const added = { ...s().equipment[0], id: 'eq_added_here' };
     useStore.setState({ equipment: [...s().equipment, added] });
-    const writes: number[] = [];
-    const stop = useStore.subscribe(() => writes.push(s().receiving!.cursor));
-    expect(s().applyReceived(context, page)).toBe(true);
+    const writes: (number | undefined)[] = [];
+    const stop = useStore.subscribe(() => writes.push(s().receiving?.cursor));
+    const answer = s().applyReceived(context, page, mergePage);
     stop();
-    expect(writes).toEqual([page[0].seq]);
+    expect(answer).toEqual({ ownShiftChanged: false });
+    // The records, their synced entries and the cursor, together.
+    expect(writes).toEqual([page[1].seq]);
     expect(s().areaSheets.find((a) => a.id === sheet.id)).toEqual(sheet);
+    expect(s().shifts).toContainEqual(anas);
     expect(s().equipment.some((e) => e.id === 'eq_added_here')).toBe(true);
     expect(s().synced[`areaSheet:${sheet.id}`]).toBe(page[0].rev);
+    expect(s().synced['shift:sh_ana']).toBe(page[1].rev);
   });
 
   it('marks the phone caught up on an empty page', () => {
     connect();
-    s().applyReceived(ctx(), []);
+    s().applyReceived(ctx(), [], mergePage);
     expect(s().receiving!.caughtUpAt).toBe(at(6, 15));
   });
 
-  it('leaves a row of the seven kinds out: it is not merged, does not move the cursor, and is not an empty page', () => {
-    connect();
-    const shift = { id: 'sh_from_company', employeeId: 'emp_ana', clockIn: { at: at(5) }, lunches: [], breaks: [] };
-    const page = [row('areaSheet', sheet.id, sheet), row('shift', shift.id, shift)];
-    const shifts = s().shifts;
-    expect(s().applyReceived(ctx(), page)).toBe(true);
-    // The sheet is merged as on any page, and the cursor is where the sheet put it.
-    expect(s().areaSheets.find((a) => a.id === sheet.id)).toEqual(sheet);
-    expect(s().receiving!.cursor).toBe(page[0].seq);
+  it('says what the company did not take among the notices, naming people and units as the phone has them', () => {
+    leesPhone();
+    const unit = s().equipment[0];
+    const anas = shiftOf('sh_ana', 'emp_ana', at(5));
+    const use: OperatingLog = { id: 'use_ana', equipmentId: unit.id, employeeId: 'emp_ana', inspectionId: 'in_ana', startAt: at(5, 30), startMeter: unit.meter };
+    // Both changed here since the company last had them, then taken off by a supervisor.
+    useStore.setState({
+      shifts: [...s().shifts, { ...anas, clockOut: { at: at(6) } }],
+      opLogs: [...s().opLogs, { ...use, endAt: at(6), endMeter: unit.meter + 1 }],
+      synced: { 'shift:sh_ana': revOf(anas), 'opLog:use_ana': revOf(use) },
+    });
+    s().applyReceived(ctx(), [row('shift', anas.id, null), row('opLog', use.id, null)], mergePage);
+    expect(s().receiving!.notices.map((n) => n.words)).toEqual([
+      `The use of ${unit.unit} on ${fmtDate(at(5, 30))} was taken off by a supervisor. Your change to it was not sent.`,
+      `Ana Diaz’s shift on ${fmtDate(at(5))} was taken off by a supervisor. Your change to it was not sent.`,
+    ]);
+  });
+
+  it('never writes accounts, payRates, session, lunchReminders or demoLocation, whatever a page holds', () => {
+    leesPhone();
+    const account: Account = { id: 'acct_lee', employeeId: 'emp_lee', email: '', provider: 'company', createdAt: at(6) };
+    useStore.setState({
+      accounts: [account],
+      session: { accountId: account.id, employeeId: 'emp_lee' },
+      payRates: { emp_lee: 3150 },
+      settings: { ...s().settings, lunchReminders: false, demoLocation: 'at_mine' },
+    });
+    const own = () => {
+      const { accounts, payRates, session, settings } = s();
+      return { accounts, payRates, session, lunchReminders: settings.lunchReminders, demoLocation: settings.demoLocation };
+    };
+    const mine = own();
+
+    // A page that holds them: the settings with this phone's own fields in them, an hourly rate on a person and deep in a
+    // shift, and records of kinds the app does not send.
+    let n = 0;
+    const odd = (kind: string, data: object): ReceivedRow => ({ kind: kind as ReceivedRow['kind'], id: `x${(n += 1)}`, rev: 'r1', seq: 900 + n, deleted: false, data });
+    const page = [
+      row('settings', 'company', { ...sharedSettings(s().settings), lunchReminders: true, demoLocation: 'gps' }),
+      row('employee', 'emp_lee', { ...lee, payRates: { emp_lee: 9999 } }),
+      row('shift', 'sh_rate', { ...shiftOf('sh_rate', 'emp_lee', at(5)), clockIn: { at: at(5), hourlyRate: 9999 } }),
+      odd('accounts', { id: 'acct_planted', employeeId: 'emp_ana', email: '', provider: 'company', createdAt: at(6) }),
+      odd('session', { accountId: 'acct_planted', employeeId: 'emp_ana' }),
+      odd('payRates', { emp_ana: 1 }),
+    ];
+    expect(s().applyReceived(ctx(), page, mergePage)).toEqual({ ownShiftChanged: false });
+    expect(own()).toEqual(mine);
+    expect(s().accounts).toBe(mine.accounts);
+    expect(s().payRates).toBe(mine.payRates);
+
+    // Whatever the merge it is given hands back: of the settings only the four shared fields are written.
+    const sly = ((state, rows, context) =>
+      ({
+        ...mergePage(state, rows, context),
+        accounts: [{ ...account, id: 'acct_planted' }],
+        payRates: { emp_lee: 1 },
+        session: { accountId: 'acct_planted', employeeId: 'emp_ana' },
+        settings: { ...state.settings, workweekStartsOn: 3, lunchReminders: true, demoLocation: 'gps' },
+      }) as Merged) as MergePage;
+    expect(s().applyReceived(ctx(), [], sly)).toEqual({ ownShiftChanged: false });
+    expect(own()).toEqual(mine);
+    expect(s().accounts).toBe(mine.accounts);
+    expect(s().settings.workweekStartsOn).toBe(3);
+  });
+});
+
+describe('trimKept', () => {
+  // Nov 13, 6:15 AM. A crew phone keeps other people's closed records from the start of Nov 6.
+  const longAgo = at(5) - 24 * DAY;
+  const anaOld = shiftOf('sh_ana_old', 'emp_ana', longAgo, longAgo + 8 * HOUR);
+  const anaRecent = shiftOf('sh_ana_recent', 'emp_ana', at(5) - DAY, at(5) - DAY + 8 * HOUR);
+  const anaOpen = shiftOf('sh_ana_open', 'emp_ana', longAgo);
+  const anaChanged = shiftOf('sh_ana_changed', 'emp_ana', longAgo, longAgo + 9 * HOUR);
+  const leeOld = shiftOf('sh_lee_old', 'emp_lee', longAgo, longAgo + 8 * HOUR);
+  const anaLeave: LeaveEntry = { id: 'lv_ana_old', employeeId: 'emp_ana', day: longAgo, type: 'pto', hours: 800, enteredBy: 'emp_ana', at: longAgo };
+  const anaChecklist: Inspection = {
+    id: 'in_ana_old',
+    equipmentId: 'eq_trim',
+    employeeId: 'emp_ana',
+    templateId: 'operator_equipment_checklist',
+    templateVersion: 1,
+    startedAt: longAgo - 600_000,
+    submittedAt: longAgo,
+    meter: 1200,
+    answers: [{ itemId: 'tires', answer: 'ok' }],
+    result: 'pass',
+  };
+  const GOES = ['shift:sh_ana_old', 'leave:lv_ana_old', 'inspection:in_ana_old'];
+
+  /** Lee's crew phone with these records, each as the company has it, but the one changed since. */
+  function withRecords() {
+    s().resetDemo();
+    connect('employee');
+    useStore.setState({
+      employees: [...s().employees, lee, ana],
+      shifts: [...s().shifts, anaOld, anaRecent, anaOpen, { ...anaChanged, clockOut: { at: longAgo + 10 * HOUR } }, leeOld],
+      leave: [...s().leave, anaLeave],
+      inspections: [...s().inspections, anaChecklist],
+      synced: Object.fromEntries([anaOld, anaRecent, anaOpen, anaChanged, leeOld].map((x) => [`shift:${x.id}`, revOf(x)]).concat([
+        ['leave:lv_ana_old', revOf(anaLeave)],
+        ['inspection:in_ana_old', revOf(anaChecklist)],
+      ])),
+      receiving: { ...s().receiving!, sent: { 'shift:sh_ana_old': revOf(anaOld) } },
+    });
+  }
+  const keys = () => [...s().shifts.map((x) => `shift:${x.id}`), ...s().leave.map((x) => `leave:${x.id}`), ...s().inspections.map((x) => `inspection:${x.id}`)];
+
+  it('takes off what the window lets go and leaves nothing to send for it', () => {
+    withRecords();
+    expect(keys()).toEqual(expect.arrayContaining(GOES));
+    let trimmed = false;
+    expect(writesDuring(() => (trimmed = s().trimKept(ctx(), trimReceived, 8_388_608)))).toBe(1);
+    expect(trimmed).toBe(true);
+    // Ana's closed records from before the window go; her recent, open and changed ones stay, and Lee's own.
+    expect(keys().filter((key) => GOES.includes(key))).toEqual([]);
+    expect(keys()).toEqual(expect.arrayContaining(['shift:sh_ana_recent', 'shift:sh_ana_open', 'shift:sh_ana_changed', 'shift:sh_lee_old']));
+    // With their synced entries and sent marks, in the same write: nothing is worked out to send for them.
+    for (const key of GOES) expect([s().synced[key], s().receiving!.sent[key]]).toEqual([undefined, undefined]);
+    expect(changesToSend(s(), s().synced, SAMPLE_CREW_IDS).filter((c) => GOES.includes(c.key))).toEqual([]);
+    expect(s().receiving!.keptFrom).toBe(keepFrom(at(6, 15), 'employee'));
+  });
+
+  it('notes where the records start every time it runs, also when it takes nothing off and when it knows nobody', () => {
+    withRecords();
+    s().trimKept(ctx(), trimReceived, 8_388_608);
+    const { shifts, synced } = s();
+    useStore.setState({ receiving: { ...s().receiving!, keptFrom: null } });
+    expect(s().trimKept(ctx(), trimReceived, 8_388_608)).toBe(true);
+    expect(s().receiving!.keptFrom).toBe(keepFrom(at(6, 15), 'employee'));
+    expect([s().shifts, s().synced]).toEqual([shifts, synced]);
     expect(s().shifts).toBe(shifts);
-    expect(s().synced['shift:sh_from_company']).toBeUndefined();
-    expect(s().receiving!.unreadable).toEqual([]);
-    // A page of such rows alone is not the end of the company's records: nothing changes, and the phone is not caught up.
+
+    // Nobody known on the phone: nothing goes, and where the records start is noted all the same.
+    withRecords();
+    useStore.setState({ receiving: { ...s().receiving!, name: null } });
+    const before = keys();
+    expect(s().trimKept(ctx(), trimReceived, 8_388_608)).toBe(true);
+    expect(keys()).toEqual(before);
+    expect(s().receiving!.keptFrom).toBe(keepFrom(at(6, 15), 'employee'));
+  });
+
+  it('takes nothing off while someone else is signed in on the phone, and keeps what the person signed in may need', () => {
+    // Lee's sign-in, with Ana signed in, an account left from before one person per phone: she may be on the clock here.
+    withRecords();
+    useStore.setState({ session: { accountId: 'acct_ana', employeeId: 'emp_ana' } });
+    const before = keys();
+    expect(s().trimKept(ctx(), trimReceived, 8_388_608)).toBe(true);
+    expect(keys()).toEqual(before);
+    expect(s().receiving!.keptFrom).toBe(keepFrom(at(6, 15), 'employee'));
+    // Lee himself signed in: the trim goes by him.
+    useStore.setState({ session: { accountId: 'acct_lee', employeeId: 'emp_lee' } });
+    s().trimKept(ctx(), trimReceived, 8_388_608);
+    expect(keys().filter((key) => GOES.includes(key))).toEqual([]);
+  });
+
+  it('never writes accounts, payRates, session, lunchReminders or demoLocation, whatever the trim it is given returns', () => {
+    withRecords();
+    const account: Account = { id: 'acct_lee', employeeId: 'emp_lee', email: '', provider: 'company', createdAt: at(6) };
+    useStore.setState({ accounts: [account], session: { accountId: account.id, employeeId: 'emp_lee' }, payRates: { emp_lee: 3150 } });
+    const { accounts, payRates, session, settings, receiving } = s();
+    const sly = ((state, context) =>
+      ({
+        ...trimReceived(state, context),
+        accounts: [{ ...account, id: 'acct_planted' }],
+        payRates: { emp_lee: 1 },
+        session: { accountId: 'acct_planted', employeeId: 'emp_ana' },
+        settings: { ...settings, lunchReminders: !settings.lunchReminders, demoLocation: 'in_town' },
+        receiving: { ...receiving!, role: 'supervisor' },
+      }) as ReturnType<typeof trimReceived>) as typeof trimReceived;
+    expect(s().trimKept(ctx(), sly, 8_388_608)).toBe(true);
+    expect(s().accounts).toBe(accounts);
+    expect(s().payRates).toBe(payRates);
+    expect(s().session).toBe(session);
+    expect(s().settings).toBe(settings);
+    // Of receiving, only the sent marks and where the records start.
+    expect(s().receiving).toEqual({ ...receiving!, sent: {}, keptFrom: keepFrom(at(6, 15), 'employee') });
+  });
+
+  it('trims nothing for another company, another account or an older epoch', () => {
+    withRecords();
+    const before = keys();
+    const stray = [{ ...ctx(), company: 'c-other' }, { ...ctx(), account: 'u-other' }, { ...ctx(), epoch: ctx().epoch - 1 }];
+    expect(writesDuring(() => stray.forEach((c) => expect(s().trimKept(c, trimReceived, 8_388_608)).toBe(false)))).toBe(0);
+    expect(keys()).toEqual(before);
+    expect(s().receiving!.keptFrom).toBeNull();
+  });
+});
+
+describe('readsChanged', () => {
+  it('starts reading again from 0 under a new epoch', () => {
+    connect('employee');
+    useStore.setState({ receiving: { ...s().receiving!, epoch: 3, cursor: 80, reads: 1, caughtUpAt: at(6), wholeAt: null } });
+    s().readsChanged(ctx(), RECEIVE_READS);
+    expect(s().receiving).toMatchObject({ epoch: 4, cursor: 0, reads: RECEIVE_READS, wholeAt: null, caughtUpAt: at(6) });
+    // Back to the four kinds' read, as when the new read is missing: whole no more.
+    useStore.setState({ receiving: { ...s().receiving!, cursor: 120, wholeAt: at(6) } });
+    s().readsChanged(ctx(), 1);
+    expect(s().receiving).toMatchObject({ epoch: 5, cursor: 0, reads: 1, wholeAt: null, caughtUpAt: at(6) });
+    // For another company, another account or an older epoch, nothing.
     const before = s().receiving;
-    expect(s().applyReceived(ctx(), [row('shift', shift.id, shift)])).toBe(true);
+    for (const c of [{ ...ctx(), company: 'c-other' }, { ...ctx(), account: 'u-other' }, { ...ctx(), epoch: 4 }]) s().readsChanged(c, RECEIVE_READS);
     expect(s().receiving).toBe(before);
-    expect(s().receiving!.caughtUpAt).toBeNull();
-    expect(s().shifts).toBe(shifts);
   });
 });
 
@@ -404,6 +691,42 @@ describe('the marks of a send', () => {
     expect(s().receiving!.notices[0].words).toBe(`Unit ${unit.unit} stays red tagged: a maintenance request on it is still open with the company.`);
     s().keepFloor([{ key: `equipment:${unit.id}`, rev: 'r2', floor: 'defect' }], COMPANY);
     expect(s().receiving!.notices[0].words).toBe(`Unit ${unit.unit} stays marked for a defect: a maintenance request on it is still open with the company.`);
+  });
+
+  it('keepFloor says a refused raise in its own words', () => {
+    connect('employee');
+    const unit = s().equipment[0];
+    const key = `equipment:${unit.id}`;
+    /** The unit as this phone sent it, the company's status ready, and the floor the company answered. */
+    const refused = (status: Equipment['status'], floor: Equipment['status']) => {
+      const sent = { ...unit, status };
+      useStore.setState({
+        equipment: s().equipment.map((e) => (e.id === unit.id ? sent : e)),
+        receiving: { ...s().receiving!, units: { [unit.id]: { status: 'ready', meter: unit.meter } }, sent: { [key]: revOf(sent) } },
+      });
+      s().keepFloor([{ key, rev: revOf(sent), floor }], COMPANY);
+      return { status: s().equipment.find((e) => e.id === unit.id)!.status, words: s().receiving!.notices[0].words };
+    };
+    // Raised here, with nothing open at the company to back it: the phone shows the company's status, and says so.
+    expect(refused('out_of_service', 'ready')).toEqual({
+      status: 'ready',
+      words: `Unit ${unit.unit} was not marked red tagged at the company: nothing open there backs it. This phone shows the company’s status.`,
+    });
+    expect(refused('defect', 'ready')).toEqual({
+      status: 'ready',
+      words: `Unit ${unit.unit} was not marked for a defect at the company: nothing open there backs it. This phone shows the company’s status.`,
+    });
+    // A red tag where only a defect is backed.
+    expect(refused('out_of_service', 'defect')).toEqual({
+      status: 'defect',
+      words: `Unit ${unit.unit} was not marked red tagged at the company: nothing open there backs it. This phone shows the company’s status.`,
+    });
+    // Lowered here, and kept at the floor of a request still open: the words of a floor, as before.
+    expect(refused('ready', 'defect')).toEqual({
+      status: 'defect',
+      words: `Unit ${unit.unit} stays marked for a defect: a maintenance request on it is still open with the company.`,
+    });
+    expect(s().receiving!.sent).toEqual({});
   });
 });
 

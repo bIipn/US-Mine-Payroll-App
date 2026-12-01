@@ -64,6 +64,7 @@ afterAll(() => {
 type Loaded = {
   config: typeof import('../../config');
   connection: typeof import('../connection');
+  receiver: typeof import('../receiver');
   sync: typeof import('../sync');
   store: typeof import('../../store/useStore');
 };
@@ -94,6 +95,7 @@ function build(env: Record<string, string>): Loaded {
     loaded = {
       config: require('../../config'),
       connection: require('../connection'),
+      receiver: require('../receiver'),
       sync: require('../sync'),
       store: require('../../store/useStore'),
     };
@@ -232,6 +234,26 @@ describe('which builds connect', () => {
     expect(build({ EXPO_PUBLIC_SUPABASE_URL: SERVER_ENV.EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_DEMO: '0', EXPO_PUBLIC_ROSTER: ROSTER }).connection.CAN_CONNECT).toBe(false);
     expect(build({ EXPO_PUBLIC_SUPABASE_KEY: SERVER_ENV.EXPO_PUBLIC_SUPABASE_KEY, EXPO_PUBLIC_DEMO: '0', EXPO_PUBLIC_ROSTER: ROSTER }).connection.CAN_CONNECT).toBe(false);
     expect(build(CONNECTS).connection.CAN_CONNECT).toBe(true);
+  });
+
+  it('has no receiver in a build that names no server, in a preview, or with the sample crew', () => {
+    // No server named, or only half of one.
+    expect(build({ EXPO_PUBLIC_DEMO: '0', EXPO_PUBLIC_ROSTER: ROSTER }).receiver.receiver).toBeNull();
+    expect(build({ EXPO_PUBLIC_SUPABASE_URL: SERVER_ENV.EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_DEMO: '0', EXPO_PUBLIC_ROSTER: ROSTER }).receiver.receiver).toBeNull();
+    // A preview, with a server and a roster named.
+    expect(build({ ...SERVER_ENV, EXPO_PUBLIC_ROSTER: ROSTER }).receiver.receiver).toBeNull();
+    // The sample crew: with no roster of its own, or kept beside one.
+    expect(build({ ...SERVER_ENV, EXPO_PUBLIC_DEMO: '0' }).receiver.receiver).toBeNull();
+    expect(build({ ...CONNECTS, EXPO_PUBLIC_SAMPLE_CREW: '1' }).receiver.receiver).toBeNull();
+
+    // A build that connects has the merge and the trim, and the keep window's numbers with them.
+    const { receiver } = build(CONNECTS).receiver;
+    expect(receiver).not.toBeNull();
+    expect(Object.keys(receiver!).sort()).toEqual(['KEEP_BYTES', 'keepFrom', 'mergePage', 'trimReceived']);
+    expect(receiver!.KEEP_BYTES).toEqual({ phone: 8_388_608, web: 1_572_864 });
+    const now = new Date(2026, 10, 20, 9).getTime();
+    expect(receiver!.keepFrom(now, 'supervisor')).toBe(new Date(2026, 8, 11).getTime());
+    expect(receiver!.keepFrom(now, 'employee')).toBe(new Date(2026, 10, 13).getTime());
   });
 });
 

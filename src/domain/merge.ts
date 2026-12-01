@@ -1,10 +1,29 @@
+import { checkCompany } from './company';
 import type { TimedKind } from './keep';
 import { onTop, type OnTopContext } from './onTop';
-import { isReferenceRow, mergeRows, readRecord, RECEIVE_READS, withNotices, type Received, type ReceiveNotice, type ReceiveState } from './receive';
-import { holdsPrivate, isObj, problemWith } from './recordShape';
-import { REFERENCE_KINDS, revOf, type ReceivedRow, type ReferenceKind, type SyncKind, type Synced } from './sync';
-import type { AreaExam, DeniedPunch, Inspection, LeaveEntry, Mrf, OperatingLog, Shift } from './types';
+import { isReading } from './reading';
+import {
+  changedFields,
+  EQUIPMENT_CATEGORIES,
+  isReferenceRow,
+  listed,
+  RECEIVE_READS,
+  statusFromRequests,
+  withNotices,
+  withoutPayrollId,
+  worseStatus,
+  type ReceiveNotice,
+  type Receiving,
+  type ReferenceRow,
+  type UnitBase,
+} from './receive';
+import { holdsPrivate, isNum, isObj, isStr, problemWith } from './recordShape';
+import { REFERENCE_KINDS, revOf, sharedSettings, type ReceivedRow, type ReferenceKind, type SharedSettings, type SyncKind, type Synced } from './sync';
+import type { AreaExam, AreaSheet, DeniedPunch, Employee, Equipment, EquipmentStatus, Inspection, LeaveEntry, Mrf, OperatingLog, Settings, Shift } from './types';
 import { fmtDate, fmtTime } from '../util/format';
+
+// The keep window and the trim, which the round hands to the store with the merge (src/services/receiver.ts).
+export { KEEP_BYTES, keepFrom, trimReceived } from './keep';
 
 /**
  * Merging a page of every kind of record a phone receives from its company
@@ -323,3 +342,337 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
 
 /** The merge as the round hands it to the store, which never imports this module. */
 export type MergePage = typeof mergePage;
+
+// ---- The four kinds every phone works from ---------------------------------------------------------------
+
+type Obj = Record<string, unknown>;
+const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
+/** Text with something in it besides spaces, tabs and line breaks: the server's test too. */
+const filled = (v: unknown): v is string => isStr(v) && /[^ \t\n\r\f\v]/.test(v);
+const has = (o: Obj, key: string) => Object.prototype.hasOwnProperty.call(o, key);
+/** Left out, or there and of the right kind. A field that is null is there. */
+const optional = (o: Obj, key: string, ok: (v: unknown) => boolean) => !has(o, key) || ok(o[key]);
+
+const isPoint = (v: unknown) => isObj(v) && isNum(v.lat) && isNum(v.lng) && Math.abs(v.lat) <= 90 && Math.abs(v.lng) <= 180;
+
+function isSite(v: unknown): boolean {
+  if (v === null) return true;
+  if (!isObj(v) || !isStr(v.name) || !isPoint(v.center) || !isNum(v.radiusM) || v.radiusM <= 0) return false;
+  if (!optional(v, 'polygon', (p) => Array.isArray(p) && p.every(isPoint))) return false;
+  return optional(v, 'town', (t) => isObj(t) && isStr(t.name) && isPoint(t.center));
+}
+
+function isCompany(v: unknown): boolean {
+  if (!isObj(v) || !isStr(v.name) || !isStr(v.state)) return false;
+  const shaped =
+    optional(v, 'place', isStr) &&
+    optional(v, 'mineId', isStr) &&
+    optional(v, 'logo', (l) => isObj(l) && (l.art === 'us-mine' || isStr(l.uri))) &&
+    (!has(v, 'pay') || v.pay === null || isObj(v.pay)) &&
+    optional(v, 'timeClock', (t) => t === false) &&
+    optional(v, 'payCodes', (codes) => isObj(codes) && Object.values(codes).every(isStr));
+  if (!shaped) return false;
+  try {
+    return checkCompany(v as never) === undefined;
+  } catch {
+    return false;
+  }
+}
+
+const SETTINGS_FIELDS = ['company', 'site', 'workweekStartsOn', 'allowSectionAllOk'];
+
+function readSettings(d: Obj): SharedSettings | null {
+  if (!SETTINGS_FIELDS.every((f) => has(d, f)) || Object.keys(d).length !== SETTINGS_FIELDS.length) return null;
+  const week = d.workweekStartsOn;
+  if (!isCompany(d.company) || !isSite(d.site) || !isNum(week) || !Number.isInteger(week) || week < 0 || week > 6 || !isBool(d.allowSectionAllOk)) return null;
+  return d as unknown as SharedSettings;
+}
+
+function readEmployee(d: Obj): Employee | null {
+  const ok =
+    filled(d.firstName) &&
+    filled(d.lastName) &&
+    (d.role === 'employee' || d.role === 'supervisor') &&
+    isBool(d.active) &&
+    optional(d, 'title', isStr) &&
+    optional(d, 'payrollId', isStr);
+  return ok ? (d as unknown as Employee) : null;
+}
+
+const STATUSES: readonly unknown[] = ['ready', 'defect', 'out_of_service'];
+
+function readEquipment(d: Obj): Equipment | null {
+  const ok =
+    isStr(d.unit) &&
+    isStr(d.make) &&
+    isStr(d.model) &&
+    (EQUIPMENT_CATEGORIES as readonly unknown[]).includes(d.category) &&
+    STATUSES.includes(d.status) &&
+    isNum(d.meter) &&
+    // From 0 to 10,000,000, as the server checks it: the same rule as a reading typed on the phone.
+    isReading(d.meter) &&
+    (d.meterUnit === 'hrs' || d.meterUnit === 'mi');
+  return ok ? (d as unknown as Equipment) : null;
+}
+
+function readSheet(d: Obj): AreaSheet | null {
+  const rows = d.rows;
+  if (!filled(d.title) || !Array.isArray(rows) || rows.length === 0) return null;
+  if (!rows.every((r) => isObj(r) && isStr(r.id) && isStr(r.label))) return null;
+  if (new Set(rows.map((r) => (r as Obj).id)).size !== rows.length) return null;
+  return isBool(d.active) && optional(d, 'single', isBool) ? (d as unknown as AreaSheet) : null;
+}
+
+/**
+ * A row's data as the record the phone keeps, or null when this version of the
+ * app cannot read it. The checks are the shapes the app's own rules make, and
+ * the server holds every writer to the same ones (shared_record_problem), but
+ * for the company's pay schedule, mine ID and earning codes, which only the
+ * phones and the dashboard's save check. What is kept is the data as it came,
+ * so its version stays the server's.
+ */
+export function readRecord(kind: 'employee', id: string, data: unknown): Employee | null;
+export function readRecord(kind: 'equipment', id: string, data: unknown): Equipment | null;
+export function readRecord(kind: 'areaSheet', id: string, data: unknown): AreaSheet | null;
+export function readRecord(kind: 'settings', id: string, data: unknown): SharedSettings | null;
+export function readRecord(kind: ReferenceKind, id: string, data: unknown): Employee | Equipment | AreaSheet | SharedSettings | null;
+export function readRecord(kind: ReferenceKind, id: string, data: unknown): Employee | Equipment | AreaSheet | SharedSettings | null {
+  if (!isObj(data) || holdsPrivate(data)) return null;
+  if (kind === 'settings') return readSettings(data);
+  if (data.id !== id) return null;
+  if (kind === 'employee') return readEmployee(data);
+  if (kind === 'equipment') return readEquipment(data);
+  return readSheet(data);
+}
+
+/** Three-way: what moved since the base wins; when both moved, the worse of the two. With no base, the worse of the two. */
+export function mergeStatus(base: EquipmentStatus | undefined, mine: EquipmentStatus, theirs: EquipmentStatus): EquipmentStatus {
+  if (base === undefined) return worseStatus(mine, theirs);
+  if (mine === base) return theirs;
+  if (theirs === base) return mine;
+  return worseStatus(mine, theirs);
+}
+
+/** What of the store a page is merged with. */
+export interface ReceiveState {
+  employees: readonly Employee[];
+  equipment: readonly Equipment[];
+  areaSheets: readonly AreaSheet[];
+  settings: Settings;
+  /** The requests the phone holds, as the page left them: a unit is never better than the open ones on it. */
+  mrfs: readonly Mrf[];
+  opLogs: readonly OperatingLog[];
+  synced: Synced;
+  receiving: Receiving;
+}
+
+/** What a page changes. The store writes all of it in one set. */
+export interface Received {
+  employees: Employee[];
+  equipment: Equipment[];
+  areaSheets: AreaSheet[];
+  settings: Settings;
+  synced: Synced;
+  receiving: Receiving;
+}
+
+const BOTH_MOVED = (what: string, fields: string) =>
+  `Your change to ${what} was not sent: it was changed in the office or on another phone first (${fields}). This phone now shows the newer version. Make your change again if it is still wanted.`;
+const BOTH_MOVED_AFTER_A_SEND = (what: string, fields: string) =>
+  `Your change to ${what} may have reached the company before it was changed in the office or on another phone (${fields}). This phone now shows the company’s version: check it, and make your change again if it is missing.`;
+const NO_LONGER_A_SUPERVISOR = (what: string) =>
+  `Your change to ${what} was not sent: this phone’s company sign-in is no longer a supervisor’s. This phone shows the company’s version.`;
+const SHEET_ALREADY_THERE = (area: string) =>
+  `The ${area} sheet was already on the company’s list, so this phone now shows the company’s. Your version was not sent; change it again if it is still wanted.`;
+const UNIT_TAKEN_OUT = (unit: string) => `Unit ${unit} was taken out of the fleet. Your change to it was not sent.`;
+const UNIT_REMOVAL_OVERTAKEN = (unit: string) =>
+  `Taking unit ${unit} out was not sent: the unit changed after this phone last had it (a checklist, a request or the office). It is back; take it out again if it should go.`;
+const REMOVAL_NOT_A_SUPERVISOR = (unit: string) => `Taking unit ${unit} out was not sent: this phone’s company sign-in is not a supervisor’s. It is back.`;
+
+/**
+ * Merges one page of rows of the four kinds into the phone's records, on the
+ * state as it is at that moment, and moves the cursor past the page. An empty
+ * page marks the phone caught up. A row this version cannot read is passed
+ * over: its key goes on the unreadable list, and the phone's copy and version
+ * stay as they were. Applying the same page twice changes nothing the second time.
+ *
+ * The rule in one sentence: a person is always the company's version; what the
+ * phone has not changed takes the server's version; what it has changed is
+ * kept while the server has not moved; when both moved, the server's version
+ * stands for a sheet and the settings (the phone says so), and a unit takes
+ * the server's version with the phone's status merged three ways and the
+ * higher reading. A unit is never better than this phone's own open requests
+ * on it.
+ */
+export function mergeRows(state: ReceiveState, rows: readonly ReferenceRow[], now: number): Received {
+  const r = state.receiving;
+  const supervisor = r.role === 'supervisor';
+  const people = new Map(state.employees.map((e) => [e.id, e]));
+  const fleet = new Map(state.equipment.map((e) => [e.id, e]));
+  const sheets = new Map(state.areaSheets.map((s) => [s.id, s]));
+  let settings = state.settings;
+  const synced: Synced = { ...state.synced };
+  const sent: Record<string, string> = { ...r.sent };
+  const units: Record<string, UnitBase> = { ...r.units };
+  const held = { ...r.held };
+  const gone = { ...r.gone };
+  const unreadable = new Set(r.unreadable);
+  const fresh: ReceiveNotice[] = [];
+  let cursor = r.cursor;
+
+  for (const row of rows) {
+    cursor = Math.max(cursor, row.seq);
+    const key = `${row.kind}:${row.id}`;
+    const theirs = row.deleted ? null : readRecord(row.kind, row.id, row.data);
+    if (!row.deleted && theirs === null) {
+      unreadable.add(key);
+      continue;
+    }
+    unreadable.delete(key);
+    const S = synced[key];
+    const took = () => {
+      synced[key] = row.rev;
+      delete sent[key];
+      delete held[key];
+    };
+    const dropped = () => {
+      delete synced[key];
+      delete sent[key];
+      delete held[key];
+    };
+    const say = (words: string) => fresh.push({ id: `${key}@${row.rev}`, at: now, words });
+
+    if (row.kind === 'employee') {
+      if (theirs === null) {
+        people.delete(row.id);
+        dropped();
+      } else {
+        people.set(row.id, supervisor ? (theirs as Employee) : withoutPayrollId(theirs as Employee));
+        took();
+      }
+      continue;
+    }
+
+    if (row.kind === 'areaSheet' || row.kind === 'settings') {
+      const mine: object | undefined = row.kind === 'areaSheet' ? sheets.get(row.id) : sharedSettings(settings);
+      const what = row.kind === 'settings' ? 'the company settings' : `the ${(mine as AreaSheet | undefined)?.title ?? (theirs as AreaSheet | null)?.title ?? ''} sheet`;
+      const take = (record: object) => {
+        if (row.kind === 'areaSheet') {
+          sheets.set(row.id, record as AreaSheet);
+        } else {
+          const company = record as SharedSettings;
+          // A company with no site never takes a pin off a supervisor's phone: the pin goes to the company.
+          const site = company.site === null && supervisor && settings.site ? settings.site : company.site;
+          settings = { ...settings, ...company, site };
+        }
+        took();
+      };
+      if (theirs === null) {
+        // The app never takes a sheet or the settings off; the company can.
+        if (row.kind === 'areaSheet') sheets.delete(row.id);
+        dropped();
+        continue;
+      }
+      if (!mine || (row.kind === 'settings' && S === undefined)) {
+        // Nothing here, or settings the server never had from this phone: the company's, quietly.
+        take(theirs);
+        continue;
+      }
+      const mineRev = revOf(mine);
+      if (S === undefined) {
+        // A sheet typed under a name the company already has.
+        if (supervisor && mineRev !== row.rev) say(SHEET_ALREADY_THERE((mine as AreaSheet).title));
+        take(theirs);
+        continue;
+      }
+      if (mineRev === S) {
+        take(theirs);
+        continue;
+      }
+      // Changed here.
+      if (!supervisor) {
+        if (mineRev !== row.rev) say(NO_LONGER_A_SUPERVISOR(what));
+        take(theirs);
+        continue;
+      }
+      if (row.rev === S) continue; // The server has not moved: it goes in the send.
+      if (row.rev === mineRev || row.rev === sent[key]) {
+        // Its own write coming back, whose answer was lost.
+        synced[key] = row.rev;
+        delete sent[key];
+        delete held[key];
+        continue;
+      }
+      const fields = listed(changedFields(row.kind, mine, theirs));
+      say(sent[key] ? BOTH_MOVED_AFTER_A_SEND(what, fields) : BOTH_MOVED(what, fields));
+      take(theirs);
+      continue;
+    }
+
+    // A unit.
+    const mine = fleet.get(row.id);
+    if (theirs === null) {
+      if (mine) {
+        fleet.delete(row.id);
+        if (state.opLogs.some((l) => l.equipmentId === row.id && l.endAt === undefined)) gone[row.id] = mine;
+        if (S === undefined || revOf(mine) !== S) say(UNIT_TAKEN_OUT(mine.unit));
+      }
+      delete units[row.id];
+      dropped();
+      continue;
+    }
+    const server = theirs as Equipment;
+    const base = (): UnitBase => ({ status: server.status, meter: server.meter });
+    let next: Equipment | undefined;
+    if (!mine) {
+      if (S !== undefined && supervisor && row.rev === S) continue; // Taken out here, and the server has not moved: the removal goes.
+      if (S !== undefined) say(supervisor ? UNIT_REMOVAL_OVERTAKEN(server.unit) : REMOVAL_NOT_A_SUPERVISOR(server.unit));
+      next = server;
+      took();
+      units[row.id] = base();
+    } else if (S === undefined) {
+      next = { ...server, status: mergeStatus(undefined, mine.status, server.status), meter: Math.max(mine.meter, server.meter) };
+      took();
+      units[row.id] = base();
+    } else if (revOf(mine) === S) {
+      next = server;
+      took();
+      units[row.id] = base();
+    } else if (row.rev === S) {
+      next = mine; // The server has not moved: it goes in the send.
+    } else if (row.rev === revOf(mine) || row.rev === sent[key]) {
+      next = mine;
+      synced[key] = row.rev;
+      delete sent[key];
+      delete held[key];
+      units[row.id] = base();
+    } else {
+      next = { ...server, status: mergeStatus(units[row.id]?.status, mine.status, server.status), meter: Math.max(mine.meter, server.meter) };
+      took();
+      units[row.id] = base();
+    }
+    // Never better than this phone's own open requests on it: a raise goes to the company in the send.
+    const floor = statusFromRequests(row.id, state.mrfs);
+    if (worseStatus(next.status, floor) !== next.status) next = { ...next, status: floor };
+    fleet.set(row.id, next);
+  }
+
+  return {
+    employees: [...people.values()],
+    equipment: [...fleet.values()],
+    areaSheets: [...sheets.values()],
+    settings,
+    synced,
+    receiving: {
+      ...r,
+      cursor,
+      caughtUpAt: rows.length === 0 ? now : r.caughtUpAt,
+      sent,
+      units,
+      held,
+      gone,
+      unreadable: [...unreadable],
+      notices: withNotices(r.notices, fresh, now),
+    },
+  };
+}

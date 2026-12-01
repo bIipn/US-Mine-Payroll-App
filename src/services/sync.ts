@@ -21,6 +21,7 @@ import {
 } from '../domain/sync';
 import { SAMPLE_CREW_IDS } from '../store/seed';
 import { useStore, type ReceiveContext, type Store } from '../store/useStore';
+import { receiver } from './receiver';
 
 /**
  * Keeps the company's server up to date from this phone.
@@ -332,6 +333,9 @@ async function round(): Promise<void> {
  * seconds later.
  */
 async function receive(target: SyncTransport, company: string, account: string, current: () => boolean, signal?: AbortSignal): Promise<boolean> {
+  // The merge comes with the server code (receiver.ts): a build without it has no transport that reads.
+  if (!receiver) return false;
+  const { mergePage } = receiver;
   const store = useStore.getState;
   const started = Date.now();
   while (Date.now() - started < RECEIVE_BUDGET_MS) {
@@ -348,7 +352,7 @@ async function receive(target: SyncTransport, company: string, account: string, 
     }
     if (!current()) return false;
     const neverCaughtUp = store().receiving?.caughtUpAt == null;
-    if (!store().applyReceived(ctx, rows)) continue;
+    if (!store().applyReceived(ctx, rows, mergePage)) continue;
     if (Date.now() - asked < QUICK_PAGE_MS && rows.length >= r.pageSize) store().setReceivePageSize(ctx, Math.min(500, r.pageSize * 2));
     if (rows.length) continue;
     // Caught up. A company that never sent its settings: the phone starts from the company's own row.

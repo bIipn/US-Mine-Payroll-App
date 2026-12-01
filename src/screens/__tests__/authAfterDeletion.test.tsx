@@ -46,6 +46,7 @@ const { CompanySignInScreen } = require('../auth/CompanySignInScreen') as typeof
 const nav = require('@react-navigation/native') as typeof import('@react-navigation/native');
 const { createNativeStackNavigator } = require('@react-navigation/native-stack') as typeof import('@react-navigation/native-stack');
 const { useStore } = require('../../store/useStore') as typeof import('../../store/useStore');
+const { mergePage } = require('../../domain/merge') as typeof import('../../domain/merge');
 const connection = require('../../services/connection') as { server: Record<string, jest.Mock>; useServerAccount: typeof import('../../services/connection').useServerAccount };
 const act = (React as unknown as { act: (fn: () => Promise<void> | void) => Promise<void> }).act;
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -64,7 +65,7 @@ it('does not hand the deleted person’s name to the next person who signs in on
   g().ensureReceiving();
   const ctx = (account: string) => ({ company: PIT.id, account, epoch: g().receiving!.epoch });
   g().applyStanding(ctx('u-dana'), { role: 'employee', name: { firstName: 'Dana', lastName: 'Fry' } });
-  g().applyReceived(ctx('u-dana'), []);
+  g().applyReceived(ctx('u-dana'), [], mergePage);
   const dana = g().session!.employeeId;
   expect(g().employees.find((e) => e.id === dana)).toMatchObject({ firstName: 'Dana', lastName: 'Fry' });
 
@@ -122,7 +123,7 @@ it('does not hand the deleted person’s name to the next person who signs in on
   // The round reads Pat's own row of the roster and the company's records: the account that opens is Pat's.
   await act(async () => {
     g().applyStanding(ctx('u-pat'), { role: 'employee', name: { firstName: 'Pat', lastName: 'Ortiz' } });
-    g().applyReceived(ctx('u-pat'), []);
+    g().applyReceived(ctx('u-pat'), [], mergePage);
   });
   const openedFor = g().employees.find((e) => e.id === g().session?.employeeId);
   await act(async () => root.unmount());

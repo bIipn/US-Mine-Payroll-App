@@ -105,6 +105,7 @@ const { createRoot } = require('test-renderer') as { createRoot: () => Root };
 const nav = require('@react-navigation/native') as typeof import('@react-navigation/native');
 const { RootNavigator } = require('../../navigation/RootNavigator') as typeof import('../../navigation/RootNavigator');
 const { useStore } = require('../../store/useStore') as typeof import('../../store/useStore');
+const { mergePage } = require('../../domain/merge') as typeof import('../../domain/merge');
 const { changesToSend, revOf } = require('../../domain/sync') as typeof import('../../domain/sync');
 const { SAMPLE_CREW_IDS } = require('../../store/seed') as typeof import('../../store/seed');
 const syncModule = require('../../services/sync') as typeof import('../../services/sync');
@@ -222,8 +223,8 @@ async function joinedPhone({
   g().ensureReceiving();
   const ctx = () => ({ company: PIT_A.id, account: signIn.id, epoch: g().receiving!.epoch });
   g().applyStanding(ctx(), { role: role === 'none' ? 'employee' : role, name });
-  g().applyReceived(ctx(), [SETTINGS(), person('emp-blake', 'Blake', 'Rook'), person('emp-avery', 'Avery', 'Quill', 'supervisor'), row('equipment', T99.id, T99)]);
-  g().applyReceived(ctx(), []);
+  g().applyReceived(ctx(), [SETTINGS(), person('emp-blake', 'Blake', 'Rook'), person('emp-avery', 'Avery', 'Quill', 'supervisor'), row('equipment', T99.id, T99)], mergePage);
+  g().applyReceived(ctx(), [], mergePage);
   // Off the roster: the next round's standing read found no row, and stopped there (sync.ts).
   if (role === 'none') g().applyStanding(ctx(), null);
   const me = g().session?.employeeId ?? 'emp-blake';

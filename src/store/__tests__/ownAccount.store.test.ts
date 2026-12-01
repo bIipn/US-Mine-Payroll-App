@@ -4,6 +4,7 @@
 // phone by signing out of it, once nothing on it would be lost. Preview builds keep their local accounts
 // as they are (store.test.ts). A made-up company and made-up people.
 import { keepsTime } from '../../domain/company';
+import { mergePage } from '../../domain/merge';
 import { changesToSend, revOf, type ReceivedRow, type Standing, type SyncStatus } from '../../domain/sync';
 import { startedLunch } from '../../domain/time';
 import type { Account, OperatingLog, Shift } from '../../domain/types';
@@ -67,7 +68,7 @@ function joinedPhone(signIn = LEES_SIGN_IN) {
     expect(g().applyStanding(ctx(), standing)).toBe(true);
     // Off the company's roster: the round ends there.
     if (!standing) return;
-    for (const page of [...pages, []]) expect(g().applyReceived(ctx(), page)).toBe(true);
+    for (const page of [...pages, []]) expect(g().applyReceived(ctx(), page, mergePage)).not.toBeNull();
   };
   return { useStore, g, ctx, round };
 }
@@ -102,10 +103,10 @@ describe('the account a phone joined to its company opens', () => {
     const { g, ctx } = joinedPhone();
     g().applyStanding(ctx(), LEE);
     expect(g().session).toBeNull();
-    g().applyReceived(ctx(), [settings(), person('emp-lee', 'Lee', 'Park'), person('emp-sam', 'Sam', 'Ortiz')]);
+    g().applyReceived(ctx(), [settings(), person('emp-lee', 'Lee', 'Park'), person('emp-sam', 'Sam', 'Ortiz')], mergePage);
     // The company's rows come in the order it wrote them, so only the end of the read says they are all in.
     expect(g().session).toBeNull();
-    g().applyReceived(ctx(), []);
+    g().applyReceived(ctx(), [], mergePage);
 
     expect(g().session).toEqual({ accountId: g().accounts[0]?.id, employeeId: 'emp-lee' });
     expect(g().accounts).toEqual([{ id: expect.stringMatching(/^acct_/), employeeId: 'emp-lee', email: '', provider: 'company', createdAt: at(15) }]);
@@ -174,7 +175,7 @@ describe('the account a phone joined to its company opens', () => {
     // A page read for another account is not applied.
     const stray = joinedPhone();
     stray.g().applyStanding(stray.ctx(), LEE);
-    expect(stray.g().applyReceived({ ...stray.ctx(), account: 'u-someone-else' }, [person('emp-lee', 'Lee', 'Park')])).toBe(false);
+    expect(stray.g().applyReceived({ ...stray.ctx(), account: 'u-someone-else' }, [person('emp-lee', 'Lee', 'Park')], mergePage)).toBeNull();
     stray.round(LEE);
     expect(stray.g().session).toBeNull();
     expect(stray.g().accounts).toEqual([]);
@@ -196,11 +197,11 @@ describe('the account a phone joined to its company opens', () => {
     });
     g().applyStanding(ctx(), LEE);
     // The company added Lee, then turned the time clock off: Lee's row comes first, a page ahead of the settings.
-    g().applyReceived(ctx(), [person('emp-lee', 'Lee', 'Park')]);
+    g().applyReceived(ctx(), [person('emp-lee', 'Lee', 'Park')], mergePage);
     expect(keepsTime(g().settings.company)).toBe(true);
     expect(g().session).toBeNull();
-    g().applyReceived(ctx(), [settings({ timeClock: false })]);
-    g().applyReceived(ctx(), []);
+    g().applyReceived(ctx(), [settings({ timeClock: false })], mergePage);
+    g().applyReceived(ctx(), [], mergePage);
     stop();
     // The app opens on its first tab, which is the Clock only while the company keeps time or the person is on the
     // clock (MainTabs): Lee's account opened once the company's settings were in, so Lee lands on the checklists.
@@ -233,7 +234,7 @@ describe('the account a phone joined to its company opens', () => {
     jest.setSystemTime(at(15) + 3 * DAY);
     const ctx = { company: PIT.id, account: LEES_SIGN_IN.id, epoch: now().receiving!.epoch };
     expect(now().applyStanding(ctx, LEE)).toBe(true);
-    expect(now().applyReceived(ctx, [])).toBe(true);
+    expect(now().applyReceived(ctx, [], mergePage)).not.toBeNull();
     expect(now().session).toEqual(signedIn.session);
     expect(now().accounts).toEqual(signedIn.accounts);
   });
@@ -346,7 +347,7 @@ describe('forgetting the phone', () => {
     const early = joinedPhone();
     early.useStore.setState({ accounts: [lees], session: { accountId: lees.id, employeeId: 'emp-lee' } });
     early.g().applyStanding(early.ctx(), LEE);
-    early.g().applyReceived(early.ctx(), [person('emp-lee', 'Lee', 'Park')]);
+    early.g().applyReceived(early.ctx(), [person('emp-lee', 'Lee', 'Park')], mergePage);
     expect(early.g().forgetPhone()).toEqual(
       refused('This phone has not read Test Pit A’s records yet', 'Until it has, it cannot tell that everything on it has reached the company. Try again once it has had signal.'),
     );
@@ -363,12 +364,12 @@ describe('forgetting the phone', () => {
     const jrSignsUp = () => sams.g().signUp({ firstName: 'Sam', lastName: 'Ortiz Jr', email: 'samjr@example.test', password: 'haulroad88' });
     // During the first read only Sam Ortiz Jr's row has come: no account is made on that looser fit.
     sams.g().applyStanding(sams.ctx(), { role: 'employee', name: { firstName: 'Sam', lastName: 'Ortiz' } });
-    sams.g().applyReceived(sams.ctx(), [settings(), person('emp-sam-jr', 'Sam', 'Ortiz Jr')]);
+    sams.g().applyReceived(sams.ctx(), [settings(), person('emp-sam-jr', 'Sam', 'Ortiz Jr')], mergePage);
     expect(jrSignsUp()).toEqual({ ok: false, error: 'This phone has not heard from the company yet. Try again once it has had signal.' });
     expect(sams.g().session).toBeNull();
     // The read goes on to its end, with Sam Ortiz's row: the phone opens Sam's own account, never the looser fit's.
-    sams.g().applyReceived(sams.ctx(), [person('emp-sam', 'Sam', 'Ortiz')]);
-    sams.g().applyReceived(sams.ctx(), []);
+    sams.g().applyReceived(sams.ctx(), [person('emp-sam', 'Sam', 'Ortiz')], mergePage);
+    sams.g().applyReceived(sams.ctx(), [], mergePage);
     expect(sams.g().session?.employeeId).toBe('emp-sam');
     sams.g().signOut();
     expect(jrSignsUp()).toEqual({
