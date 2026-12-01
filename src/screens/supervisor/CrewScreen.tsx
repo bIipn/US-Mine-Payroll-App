@@ -1,4 +1,4 @@
-import { useIsFocused, useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { CalendarClock, ClipboardCheck, Factory, FileSpreadsheet, ListChecks, MapPin, Siren, Truck, Users, UserCheck, Wrench } from '../../components/icons';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
@@ -50,13 +50,21 @@ export function CrewScreen() {
   const dangers = conditions.filter((f) => f.danger);
   const others = conditions.filter((f) => !f.danger);
   const badOrders = useMemo(() => openBadOrders({ inspections, equipment, mrfs }), [inspections, equipment, mrfs]);
-  // Five of them, until the supervisor asks for the rest. Once asked for, they stay listed while the board is in
-  // front: a tab stays mounted behind another, so the list goes back to five when the Crew tab loses focus.
+  // Five of them, until the supervisor asks for the rest. Once asked for, they stay listed while the Crew tab is the
+  // tab in front, a checklist opened over the tabs or not, so working down the list each row is one tap. A tab stays
+  // mounted behind another, so the list goes back to five when the tabs move to another one: their own `state`
+  // event. `blur` and useIsFocused will not do: a tab is also sent `blur` when a screen is opened over the tabs, and
+  // is sent none when a screen over them goes back to another tab.
   const [everyBadOrder, setEveryBadOrder] = useState(false);
-  const focused = useIsFocused();
-  useEffect(() => {
-    if (!focused) setEveryBadOrder(false);
-  }, [focused]);
+  const tab = useRoute().key;
+  useEffect(
+    () =>
+      navigation.addListener('state', (e) => {
+        const tabs = e.data.state;
+        if (tabs.routes[tabs.index].key !== tab) setEveryBadOrder(false);
+      }),
+    [navigation, tab],
+  );
   const listedBadOrders = everyBadOrder ? badOrders : badOrders.slice(0, SHOWN);
   const madeToday = new Set(exams.filter((x) => x.submittedAt >= startOfDay(now)).map((x) => x.sheetId));
   const areas = sheets.filter((s) => s.active);

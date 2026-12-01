@@ -10,7 +10,7 @@ import type { Equipment, EquipmentCategory, OperatingLog } from '../../domain/ty
 import type { TabParamList } from '../../navigation/types';
 import { openLogs, useMe, useStore } from '../../store/useStore';
 import { color, space, type Tone } from '../../theme/theme';
-import { fmtMeter, fmtRelativeDay, fmtTime, shortName } from '../../util/format';
+import { fmtFoundDay, fmtMeter, fmtTime, shortName } from '../../util/format';
 import { useNow } from '../../util/hooks';
 import { AreaList } from '../exam/AreaList';
 import { CheckedOutUnits } from './CheckedOutUnits';
@@ -176,7 +176,7 @@ export function EquipmentScreen() {
                 </Txt>
                 {lastInspection ? (
                   <Txt v="small" c={color.silica}>
-                    Last checked {fmtRelativeDay(lastInspection.submittedAt, now).toLowerCase()} {fmtTime(lastInspection.submittedAt)}
+                    Last checked {fmtFoundDay(lastInspection.submittedAt, now)} {fmtTime(lastInspection.submittedAt)}
                     {lastBy ? ` by ${shortName(lastBy)}` : ''}
                   </Txt>
                 ) : (

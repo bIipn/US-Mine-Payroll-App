@@ -2,8 +2,9 @@
 // phone in the company made. A danger from any work area comes first, whoever found it: ahead of the red-tag
 // requests, the lunch alerts and the missing clock-outs. The other open conditions come after those, and
 // then the Bad Orders on equipment checklists that are not corrected yet, a hazard first: five of them,
-// and a row that lists the rest in place, each with its checklist a tap away, until the board loses focus
-// and the list is five again. A day that is not today or yesterday keeps its capitals. A boundary that is not set is
+// and a row that lists the rest in place, each with its checklist a tap away, until the Crew tab is left for
+// another tab and the list is five again; a checklist opened over the tabs leaves the list as it was. A day
+// that is not today or yesterday keeps its capitals. A boundary that is not set is
 // one of the time clock's rows, so it comes with them. A company that keeps no time has no lunch alerts and
 // no missing clock-outs, and nothing about safety is hidden by that. The request queue marks a request
 // number that two phones gave out. Everyone and everything here is made up.
@@ -14,13 +15,23 @@ jest.mock('../../../components/icons', () => new Proxy({}, { get: (_t, name) => 
 jest.mock('../../../services/haptics', () => ({ haptic: new Proxy({}, { get: () => () => undefined }) }));
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 const mockNavigate = jest.fn();
-/** Whether the Crew tab is the one in front. A tab stays mounted behind another, so a test turns this off and shows the board again. */
-let mockFocused = true;
-jest.mock('@react-navigation/native', () => ({
-  ...jest.requireActual('@react-navigation/native'),
-  useNavigation: () => ({ navigate: mockNavigate }),
-  useIsFocused: () => mockFocused,
-}));
+/** The board drawn by itself: a stand-in for its navigation, which is sent nothing. */
+const mockNavigation = { navigate: mockNavigate, addListener: () => () => undefined };
+/**
+ * Most tests draw the board by itself, over the stand-in. The ones about the long list draw it as a tab under
+ * React Navigation's own stack and tabs (boardInTabs), so that what a tab is sent, and when, is the library's
+ * own doing and not a test's idea of it; this is true for them.
+ */
+let mockRealNavigation = false;
+jest.mock('@react-navigation/native', () => {
+  const actual = jest.requireActual('@react-navigation/native');
+  return {
+    ...actual,
+    useNavigation: () => (mockRealNavigation ? actual.useNavigation() : mockNavigation),
+    useRoute: () => (mockRealNavigation ? actual.useRoute() : { key: 'Crew', name: 'Crew' }),
+    useIsFocused: () => (mockRealNavigation ? actual.useIsFocused() : true),
+  };
+});
 
 // A store build: it connects, holds nobody made up and names nobody. Set before anything below is required.
 const savedEnv = { ...process.env };
@@ -35,6 +46,10 @@ type Node = { props: Record<string, unknown>; children: (Node | string)[]; unsta
 type Root = { render(e: unknown): void; unmount(): void; container: Node };
 const React: typeof import('react') = require('react');
 const { createRoot } = require('test-renderer') as { createRoot: () => Root };
+const { Text } = require('react-native') as typeof import('react-native');
+const nav = require('@react-navigation/native') as typeof import('@react-navigation/native');
+const { createNativeStackNavigator } = require('@react-navigation/native-stack') as typeof import('@react-navigation/native-stack');
+const { createBottomTabNavigator } = require('@react-navigation/bottom-tabs') as typeof import('@react-navigation/bottom-tabs');
 const { CrewScreen } = require('../CrewScreen') as typeof import('../CrewScreen');
 const { MrfQueueScreen } = require('../MrfQueueScreen') as typeof import('../MrfQueueScreen');
 const { useStore } = require('../../../store/useStore') as typeof import('../../../store/useStore');
@@ -189,9 +204,47 @@ afterEach(async () => {
   root = null;
   if (r) await act(async () => r.unmount());
   mockNavigate.mockClear();
-  mockFocused = true;
+  mockRealNavigation = false;
   clock?.mockRestore();
 });
+
+const Stack = createNativeStackNavigator();
+const Tabs = createBottomTabNavigator();
+/** A stand-in for another screen, which shows its name. */
+const standIn = (name: string) => () => React.createElement(Text, null, name);
+const Checklists = standIn('Checklists');
+const Checklist = standIn('Equipment checklist');
+/** The tabs as RootNavigator has them: the Crew board is one of several, and each stays mounted behind the one in front. */
+const MainTabs = () =>
+  React.createElement(
+    Tabs.Navigator,
+    { initialRouteName: 'Crew', screenOptions: { headerShown: false } } as never,
+    React.createElement(Tabs.Screen, { name: 'Equipment', component: Checklists }),
+    React.createElement(Tabs.Screen, { name: 'Crew', component: CrewScreen }),
+  );
+/**
+ * The board as a tab of the app, under React Navigation's own stack and tabs: the tabs are the stack's first
+ * screen and a checklist opens as a screen of the stack over them, the shape RootNavigator gives them. `go`
+ * sends an action as a screen or the tab bar would.
+ */
+async function boardInTabs() {
+  mockRealNavigation = true;
+  const ref = nav.createNavigationContainerRef();
+  const shown = await show(
+    React.createElement(
+      nav.NavigationContainer,
+      { ref } as never,
+      React.createElement(
+        Stack.Navigator,
+        { screenOptions: { headerShown: false } } as never,
+        React.createElement(Stack.Screen, { name: 'Main', component: MainTabs }),
+        React.createElement(Stack.Screen, { name: 'InspectionDetail', component: Checklist }),
+      ),
+    ),
+  );
+  const go = (action: Parameters<typeof ref.dispatch>[0]) => act(async () => ref.dispatch(action));
+  return { shown, ref, go };
+}
 
 /** Bo's exam of the crusher this morning: a guard off, a danger, and a handrail loose. */
 const bosExam = () =>
@@ -447,29 +500,59 @@ it('six dangers and seven other conditions: every danger first, five conditions,
   expect(said).not.toContain('Idler seized');
 });
 
-it('the rest of the Bad Orders fold back to five when the board loses focus', async () => {
-  const lines = ['lights', 'gauges', 'warning_lights', 'wheel_chocks', 'engine_oil', 'transmission_oil', 'radiator_fluid'];
-  samsPhone({ inspections: [checklist('in-riley', 'emp-riley', T14, NOW - HOUR, lines.map((id) => badOrder(id, 'Needs a look')))] });
-  const shown = await show(React.createElement(CrewScreen));
-  const five = lines.slice(0, 5).map((id) => `bad-order-in-riley:${id}`);
-  expect(ids(needs(shown))).toEqual([...five, 'bad-orders-more']);
+/** Riley's checklist of an hour ago with seven lines marked Bad Order: two more than the board lists at first. */
+const SEVEN = ['lights', 'gauges', 'warning_lights', 'wheel_chocks', 'engine_oil', 'transmission_oil', 'radiator_fluid'];
+const sevenBadOrders = () => samsPhone({ inspections: [checklist('in-riley', 'emp-riley', T14, NOW - HOUR, SEVEN.map((id) => badOrder(id, 'Needs a look')))] });
+const EVERY = SEVEN.map((id) => `bad-order-in-riley:${id}`);
+const FIVE = [...EVERY.slice(0, 5), 'bad-orders-more'];
+
+it('the long list of Bad Orders stays while a checklist is open over the tabs, and after it is closed', async () => {
+  sevenBadOrders();
+  const { shown, ref, go } = await boardInTabs();
+  expect(ids(needs(shown))).toEqual(FIVE);
   expect(words(needs(shown)[5])).toContain('And 2 more');
 
   // A tap lists the rest in place.
   await act(async () => pressOf(needs(shown)[5])());
-  expect(ids(needs(shown))).toEqual(lines.map((id) => `bad-order-in-riley:${id}`));
+  expect(ids(needs(shown))).toEqual(EVERY);
+
+  // Working down the list: the sixth row opens its checklist, a screen of the stack over the tabs. Closed, the
+  // list is as it was left, so the seventh is one tap away, and so on after that one.
+  for (const row of [5, 6]) {
+    await act(async () => pressOf(needs(shown)[row])());
+    expect(ref.getCurrentRoute()).toMatchObject({ name: 'InspectionDetail', params: { inspectionId: 'in-riley' } });
+    expect(ids(needs(shown))).toEqual(EVERY);
+    await go(nav.CommonActions.goBack());
+    expect(ref.getCurrentRoute()?.name).toBe('Crew');
+    expect(ids(needs(shown))).toEqual(EVERY);
+  }
+});
+
+it('the rest of the Bad Orders fold back to five when the Crew tab is left for another tab', async () => {
+  sevenBadOrders();
+  const { shown, ref, go } = await boardInTabs();
+  await act(async () => pressOf(needs(shown)[5])());
+  expect(ids(needs(shown))).toEqual(EVERY);
 
   // The supervisor goes to another tab, where the board stays mounted behind it, and comes back.
-  mockFocused = false;
-  await act(async () => shown.render(React.createElement(CrewScreen)));
-  mockFocused = true;
-  await act(async () => shown.render(React.createElement(CrewScreen)));
-  expect(ids(needs(shown))).toEqual([...five, 'bad-orders-more']);
+  await go(nav.TabActions.jumpTo('Equipment'));
+  expect(ref.getCurrentRoute()?.name).toBe('Equipment');
+  await go(nav.TabActions.jumpTo('Crew'));
+  expect(ids(needs(shown))).toEqual(FIVE);
   expect(words(needs(shown)[5])).toContain('And 2 more');
 
   // And a tap lists them again.
   await act(async () => pressOf(needs(shown)[5])());
-  expect(ids(needs(shown))).toEqual(lines.map((id) => `bad-order-in-riley:${id}`));
+  expect(ids(needs(shown))).toEqual(EVERY);
+
+  // The tabs can also move while a screen is over them: the day's card goes back to the tabs on the equipment
+  // list (popTo). The Crew tab was left for another tab then too, so it is five again.
+  await act(async () => pressOf(needs(shown)[5])());
+  expect(ref.getCurrentRoute()?.name).toBe('InspectionDetail');
+  await go(nav.StackActions.popTo('Main', { screen: 'Equipment' }));
+  expect(ref.getCurrentRoute()?.name).toBe('Equipment');
+  await go(nav.TabActions.jumpTo('Crew'));
+  expect(ids(needs(shown))).toEqual(FIVE);
 });
 
 it('with nothing waiting, the panel says Bad Orders show up here', async () => {
