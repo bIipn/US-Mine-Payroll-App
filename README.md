@@ -77,8 +77,6 @@ This is a working preview. Every flow above runs, on sample data.
 | **Not yet tried on a phone** | The iPhone and Android bundles build cleanly, and the app has been driven end to end in a browser. It has not been installed on a physical phone yet |
 | **Notifications** | On a phone, the lunch reminders and the lunch-is-over notice are handed to the operating system, so they arrive with the app closed or the phone locked. In a browser they only arrive while the page is open. Delivery on a real phone has not been tried yet |
 
-Going live for the whole crew needs the cloud backend first, so a supervisor's phone can see everyone's punches.
-
 ## Run it
 
 ```bash
