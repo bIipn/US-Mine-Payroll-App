@@ -21,9 +21,10 @@
 --     taken, and says conflict.
 --  3. What a request backs. A member still changes nothing of someone else's
 --     exam or checklist ('not_yours') but what a maintenance request on the
---     server backs (request_backed_change): a line of an exam gains the
---     request that names it, the date fixed that completing that request
---     wrote, or both; a checklist with no request gains the one sent on it.
+--     server backs (request_backed_change): a line of an exam gains a pointer
+--     at a request that names it, the date fixed that completing a request
+--     that names it wrote, or both; a checklist with no request gains the one
+--     sent on it.
 --  4. A raise something open backs. A member raises a unit's status only as
 --     far as something open on it backs: the company's open requests on it
 --     (unit_status_floor), or an open Bad Order checklist of it (badOrderOpen
@@ -41,16 +42,22 @@
 -- with those four changes and nothing else, its security settings, search path
 -- and grants as they were, and every refusal still a 4xx.
 
--- ---- 1. A unit's checklists ------------------------------------------------------------------------------
+-- ---- 1. Two indexes ---------------------------------------------------------------------------------------
 
--- The checklists of a unit, for what backs a raise of its status. Partial on
--- the field as well as the kind, as the indexes of 20261130000200 are: the
--- tables keep no planner statistics, and a partial index whose condition names
--- only the kind would be taken for every lookup of a checklist by its key. The
--- query that uses it names the same term. The planner takes no statistics from
--- a partial index.
+-- Each is partial on its field as well as the kind, as the indexes of
+-- 20261130000200 are: the tables keep no planner statistics, and a partial
+-- index whose condition names only the kind would be taken for every lookup of
+-- a record of that kind by its key. The query that uses each names the same
+-- term. The planner takes no statistics from a partial index.
+
+-- The checklists of a unit, for what backs a raise of its status.
 create index records_inspection_unit on public.records (company_id, (data ->> 'equipmentId'))
   where kind = 'inspection' and data ? 'equipmentId';
+
+-- The requests sent on an exam, for what backs a date fixed on one of its
+-- lines.
+create index records_mrf_exam on public.records (company_id, (data ->> 'examId'))
+  where kind = 'mrf' and data ? 'examId';
 
 -- ---- 2. What a request backs ------------------------------------------------------------------------------
 
@@ -62,11 +69,14 @@ create index records_inspection_unit on public.records (company_id, (data ->> 'e
 --
 --  * of an exam: nothing the person signed changes (exam_as_signed), and each
 --    line that changes gains a request pointer (mrfId), a date fixed (fixed),
---    or both, where it had none, and keeps the other as it was. The request
---    the line then names names the line (examId, and findingKey row:<id> or
---    cond:<id>) and is not deleted; a date fixed gained is that request's
---    completion, {at: completedAt, by: completedBy, note: remarks} (no note
---    when it has no remarks), and the request is completed.
+--    or both, where it had none, and keeps the other as it was. A pointer
+--    gained names a request that is there, not deleted, and names the line
+--    (examId, and findingKey row:<id> or cond:<id>). A date fixed gained is
+--    the completion, {at: completedAt, by: completedBy, note: remarks} (no
+--    note when it has no remarks), of a completed request that names the line
+--    and is not deleted, whichever request the line points to, if any: the
+--    pointer an older build sent on someone else's exam was turned down, and
+--    two phones can each send a request on one line.
 --  * of a checklist with no request: it gains one and nothing else, and that
 --    request names it (inspectionId) and is not deleted.
 --
@@ -84,6 +94,7 @@ declare
   part text;
   now_line jsonb;
   was_line jsonb;
+  line_key text;
   n bigint;
   request public.records;
   gained boolean := false;
@@ -122,37 +133,53 @@ begin
     loop
       was_line := was -> part -> (n::integer - 1);
       continue when now_line is not distinct from was_line;
-      -- A pointer or a date fixed is gained where there was none, never put in
-      -- the place of another or taken off, and the line names a request.
-      if ((now_line -> 'mrfId') is distinct from (was_line -> 'mrfId')
-          and coalesce(was_line -> 'mrfId', 'null'::jsonb) <> 'null'::jsonb)
-         or ((now_line -> 'fixed') is distinct from (was_line -> 'fixed')
-             and coalesce(was_line -> 'fixed', 'null'::jsonb) <> 'null'::jsonb)
-         or pg_catalog.jsonb_typeof(now_line -> 'mrfId') is distinct from 'string' then
+      if (now_line -> 'mrfId') is not distinct from (was_line -> 'mrfId')
+         and (now_line -> 'fixed') is not distinct from (was_line -> 'fixed') then
         return false;
       end if;
-      -- That request is there and names this line of this exam (looked up by
-      -- its key alone, as above).
-      select m.* into request
-      from public.records m
-      where m.company_id = request_backed_change.company_id
-        and m.kind = 'mrf'
-        and m.id = (now_line ->> 'mrfId');
-      if not found
-         or request.deleted
-         or ((request.data -> 'examId') = pg_catalog.to_jsonb(request_backed_change.id)
-             and (request.data -> 'findingKey')
-                 = pg_catalog.to_jsonb(case part when 'rows' then 'row:' else 'cond:' end || (now_line ->> 'id'))) is not true then
-        return false;
+      line_key := case part when 'rows' then 'row:' else 'cond:' end || (now_line ->> 'id');
+      -- A pointer gained where there was none: the request it names is there
+      -- and names this line of this exam (looked up by its key alone, as
+      -- above).
+      if (now_line -> 'mrfId') is distinct from (was_line -> 'mrfId') then
+        if coalesce(was_line -> 'mrfId', 'null'::jsonb) <> 'null'::jsonb
+           or pg_catalog.jsonb_typeof(now_line -> 'mrfId') is distinct from 'string' then
+          return false;
+        end if;
+        select m.* into request
+        from public.records m
+        where m.company_id = request_backed_change.company_id
+          and m.kind = 'mrf'
+          and m.id = (now_line ->> 'mrfId');
+        if not found
+           or request.deleted
+           or ((request.data -> 'examId') = pg_catalog.to_jsonb(request_backed_change.id)
+               and (request.data -> 'findingKey') = pg_catalog.to_jsonb(line_key)) is not true then
+          return false;
+        end if;
+        gained := true;
       end if;
-      -- A date fixed gained is what completing that request wrote.
-      if (now_line -> 'fixed') is distinct from (was_line -> 'fixed')
-         and ((request.data ->> 'status') is distinct from 'completed'
-              or (now_line -> 'fixed') is distinct from pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(
-                   'at', request.data -> 'completedAt', 'by', request.data -> 'completedBy', 'note', request.data -> 'remarks'))) then
-        return false;
+      -- A date fixed gained where there was none: what completing a request
+      -- that names this line wrote, through records_mrf_exam. A deleted
+      -- request holds nothing ('{}'), so it names no line.
+      if (now_line -> 'fixed') is distinct from (was_line -> 'fixed') then
+        if coalesce(was_line -> 'fixed', 'null'::jsonb) <> 'null'::jsonb
+           or not exists (
+             select 1
+             from public.records m
+             where m.company_id = request_backed_change.company_id
+               and m.kind = 'mrf'
+               and m.data ? 'examId'
+               and (m.data ->> 'examId') = request_backed_change.id
+               and (m.data -> 'examId') = pg_catalog.to_jsonb(request_backed_change.id)
+               and (m.data -> 'findingKey') = pg_catalog.to_jsonb(line_key)
+               and (m.data ->> 'status') = 'completed'
+               and (now_line -> 'fixed') = pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(
+                     'at', m.data -> 'completedAt', 'by', m.data -> 'completedBy', 'note', m.data -> 'remarks'))) then
+          return false;
+        end if;
+        gained := true;
       end if;
-      gained := true;
     end loop;
   end loop;
   return gained;

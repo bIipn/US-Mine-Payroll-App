@@ -554,6 +554,90 @@ describe("a request pointer or a date fixed on someone else's exam or checklist"
       await setAside(a.as.emp_lee, a.id, change('inspection', card, record, pointedCard.rev), 'not_yours', what);
     }
   });
+
+  it('takes a date fixed on a line with no pointer when a completed request that names the line backs it', async () => {
+    // Bo sent a request on row-2 of Sam's exam from an older build, whose pointer on the line the server turned down:
+    // the request names the line, and the line names no request. Ana assigns it to Lee, who completes it, and Lee's
+    // phone writes the date fixed on the line.
+    const examId = newId('ex');
+    const exam = await taken(a.as.emp_sam, a.id, change('exam', examId, examOf(examId, 'emp_sam')));
+    const forRow = newId('mrf');
+    const sent = await taken(a.as.emp_bo, a.id, change('mrf', forRow, requestOf(forRow, 'emp_bo', { examId, findingKey: 'row:row-2' })));
+    const forLee = await taken(a.as.emp_ana, a.id, change('mrf', forRow, assigned(sent.record, 'emp_lee'), sent.rev));
+    const done = await taken(a.as.emp_lee, a.id, change('mrf', forRow, completed(forLee.record, 'emp_lee'), forLee.rev));
+    const fixed = await taken(a.as.emp_lee, a.id, change('exam', examId, withLine(exam.record, 'row:row-2', { fixed: fixOf(done.record) }), exam.rev));
+    const row = await stored(a.id, 'exam', examId);
+    assert.deepEqual([row.data, row.updated_by], [fixed.record, a.as.emp_lee]);
+
+    // A line that points at another request on it, still open: the completed one backs the date fixed, whichever
+    // request the line points to. Sam, who made the exam, pointed cond-2 at Bo's; Avery sent the other.
+    const [openOne, doneOne] = [newId('mrf'), newId('mrf')];
+    await taken(a.as.emp_bo, a.id, change('mrf', openOne, requestOf(openOne, 'emp_bo', { examId, findingKey: 'cond:cond-2', description: 'Spill on the walkway.' })));
+    const second = await taken(a.as.emp_avery, a.id, change('mrf', doneOne, requestOf(doneOne, 'emp_avery', { examId, findingKey: 'cond:cond-2', description: 'Spill on the walkway.' })));
+    const pointed = await taken(a.as.emp_sam, a.id, change('exam', examId, withLine(fixed.record, 'cond:cond-2', { mrfId: openOne }), fixed.rev));
+    const forLeeToo = await taken(a.as.emp_ana, a.id, change('mrf', doneOne, assigned(second.record, 'emp_lee'), second.rev));
+    const doneToo = await taken(a.as.emp_lee, a.id, change('mrf', doneOne, completed(forLeeToo.record, 'emp_lee', 'Spill cleaned up.'), forLeeToo.rev));
+    await taken(a.as.emp_lee, a.id, change('exam', examId, withLine(pointed.record, 'cond:cond-2', { fixed: fixOf(doneToo.record) }), pointed.rev));
+    assert.deepEqual((await stored(a.id, 'exam', examId)).data.conditions.find((line) => line.id === 'cond-2'), {
+      id: 'cond-2',
+      answer: 'bo',
+      note: 'Spill on the walkway.',
+      mrfId: openOne,
+      fixed: fixOf(doneToo.record),
+    });
+  });
+
+  it('refuses a date fixed that no completed request naming the line matches', async () => {
+    // Sam's exam with no pointers: row-2 named by a request still open, row-3 by one Lee completed.
+    const examId = newId('ex');
+    const exam = await taken(a.as.emp_sam, a.id, change('exam', examId, examOf(examId, 'emp_sam')));
+    const [openOne, doneOne] = [newId('mrf'), newId('mrf')];
+    await taken(a.as.emp_bo, a.id, change('mrf', openOne, requestOf(openOne, 'emp_bo', { examId, findingKey: 'row:row-2' })));
+    const sent = await taken(a.as.emp_bo, a.id, change('mrf', doneOne, requestOf(doneOne, 'emp_bo', { examId, findingKey: 'row:row-3', description: 'Loose cable.' })));
+    const forLee = await taken(a.as.emp_ana, a.id, change('mrf', doneOne, assigned(sent.record, 'emp_lee'), sent.rev));
+    const done = await taken(a.as.emp_lee, a.id, change('mrf', doneOne, completed(forLee.record, 'emp_lee', 'Cable tied back.'), forLee.rev));
+    const right = fixOf(done.record);
+    const tries = (key, fix) => change('exam', examId, withLine(exam.record, key, { fixed: fix }), exam.rev);
+    for (const [what, c] of [
+      ['a date fixed while the only request naming the line is open', tries('row:row-2', { at: T + 6 * HOUR, by: 'emp_lee', note: 'Guard back on.' })],
+      ['a date other than the completion', tries('row:row-3', { ...right, at: right.at + 60_000 })],
+      ['someone other than who completed it', tries('row:row-3', { ...right, by: 'emp_bo' })],
+      ['a note other than its remarks', tries('row:row-3', { ...right, note: 'Fixed.' })],
+      ['no note', tries('row:row-3', { at: right.at, by: right.by })],
+      ['a line no request names', tries('cond:cond-3', { at: T + 6 * HOUR, by: 'emp_lee', note: 'Handrail bolted.' })],
+    ]) {
+      await setAside(a.as.emp_lee, a.id, c, 'not_yours', what);
+    }
+    // The completion itself is taken.
+    await taken(a.as.emp_lee, a.id, tries('row:row-3', right));
+  });
+
+  it('refuses a date fixed that matches a request naming another line', async () => {
+    // Sam's exam with no pointers and another exam of his, and requests Lee completed: on row-3 of the first, on a
+    // condition of the first named with row-3's id, and on cond-2 of the other.
+    const examId = newId('ex');
+    const exam = await taken(a.as.emp_sam, a.id, change('exam', examId, examOf(examId, 'emp_sam')));
+    const otherExam = newId('ex');
+    await taken(a.as.emp_sam, a.id, change('exam', otherExam, examOf(otherExam, 'emp_sam')));
+    const completedOn = async (onExam, findingKey, remarks) => {
+      const id = newId('mrf');
+      const sent = await taken(a.as.emp_bo, a.id, change('mrf', id, requestOf(id, 'emp_bo', { examId: onExam, findingKey })));
+      const forLee = await taken(a.as.emp_ana, a.id, change('mrf', id, assigned(sent.record, 'emp_lee'), sent.rev));
+      return (await taken(a.as.emp_lee, a.id, change('mrf', id, completed(forLee.record, 'emp_lee', remarks), forLee.rev))).record;
+    };
+    const onRow3 = await completedOn(examId, 'row:row-3', 'Cable tied back.');
+    const otherPage = await completedOn(examId, 'cond:row-3', 'Cable tied back again.');
+    const elsewhere = await completedOn(otherExam, 'cond:cond-2', 'Spill cleaned up.');
+    const tries = (key, fix) => change('exam', examId, withLine(exam.record, key, { fixed: fix }), exam.rev);
+    for (const [what, c] of [
+      ['another line of the exam', tries('row:row-2', fixOf(onRow3))],
+      ['a line of the conditions page', tries('cond:cond-3', fixOf(onRow3))],
+      ['the same id on the other page', tries('row:row-3', fixOf(otherPage))],
+      ['the line of the same name on another exam', tries('cond:cond-2', fixOf(elsewhere))],
+    ]) {
+      await setAside(a.as.emp_lee, a.id, c, 'not_yours', what);
+    }
+  });
 });
 
 // ---- A unit's status raised -------------------------------------------------------------------------------
@@ -859,6 +943,12 @@ describe('request_backed_change', () => {
     await taken(a.as.emp_lee, a.id, change('mrf', forCard, requestOf(forCard, 'emp_lee', { inspectionId: card })));
     const pointed = withLine(exam, 'row:row-2', { mrfId: forLine });
     const pointedCard = { ...checklist, mrfId: forCard };
+    // And a request Lee completed on cond-2, which no pointer names: its completion is a date fixed it backs.
+    const onCond = newId('mrf');
+    const sentOnCond = await taken(a.as.emp_bo, a.id, change('mrf', onCond, requestOf(onCond, 'emp_bo', { examId, findingKey: 'cond:cond-2' })));
+    const forLee = await taken(a.as.emp_ana, a.id, change('mrf', onCond, assigned(sentOnCond.record, 'emp_lee'), sentOnCond.rev));
+    const doneOnCond = await taken(a.as.emp_lee, a.id, change('mrf', onCond, completed(forLee.record, 'emp_lee', 'Spill cleaned up.'), forLee.rev));
+    const fixedCond = withLine(exam, 'cond:cond-2', { fixed: fixOf(doneOnCond.record) });
 
     const ask = async (companyId, kind, id, was, nowIs) => {
       const json = (value) => (value === null ? null : JSON.stringify(value));
@@ -866,9 +956,14 @@ describe('request_backed_change', () => {
       return backed;
     };
     assert.equal(await ask(a.id, 'exam', examId, exam, pointed), true);
+    assert.equal(await ask(a.id, 'exam', examId, exam, fixedCond), true);
     assert.equal(await ask(a.id, 'inspection', card, checklist, pointedCard), true);
     for (const [what, args] of [
       ['no company', [null, 'exam', examId, exam, pointed]],
+      ['no company, for a date fixed', [null, 'exam', examId, exam, fixedCond]],
+      ['no id, for a date fixed', [a.id, 'exam', null, exam, fixedCond]],
+      ['a line with no id, for a date fixed', [a.id, 'exam', examId, withLine(exam, 'cond:cond-2', { id: undefined }), withLine(fixedCond, 'cond:cond-2', { id: undefined })]],
+      ['a date fixed that is not an object', [a.id, 'exam', examId, exam, withLine(exam, 'cond:cond-2', { fixed: 'today' })]],
       ['a company that is not this one', ['00000000-0000-4000-8000-000000000000', 'exam', examId, exam, pointed]],
       ['no kind', [a.id, null, examId, exam, pointed]],
       ['a kind it does not judge', [a.id, 'shift', examId, exam, pointed]],
@@ -956,14 +1051,14 @@ describe('the plan', () => {
     assert.match(node['Index Cond'], /company_id = .*kind = .*id = /, what);
   }
 
-  it('looks a checklist up by its key, and the checklists that back a raise through records_inspection_unit', async () => {
+  it('looks a checklist up by its key, the checklists that back a raise through records_inspection_unit, and the requests that back a date fixed through records_mrf_exam', async () => {
     const e = await crewOf(pdb, 'Test Pit E');
     // Seven times each, so that the plan PostgreSQL keeps for each statement of push_records, made for the values
     // or for any, is the one looked at as well as the first. Nothing calls push_records in this database before.
     const calls = 7;
     // Units 1 to 7, listed ready by Ana, each with an open checklist with a hazard on it that Bo signed, and a
     // checklist of Avery's with a request Lee sent on it, about another unit; and an exam of Sam's with a request Lee
-    // sent on one of its lines.
+    // sent on one of its lines, and one Bo sent on another that Lee completed, which no pointer names.
     const mine = [];
     for (let k = 1; k <= calls; k += 1) {
       mine.push(['equipment', `eq_${k}`, unitOf(`eq_${k}`), 'emp_ana']);
@@ -972,9 +1067,12 @@ describe('the plan', () => {
       mine.push(['mrf', `mrf_lee_${k}`, requestOf(`mrf_lee_${k}`, 'emp_lee', { inspectionId: `in_avery_${k}`, equipmentId: `eq_x${k}` }), 'emp_lee']);
       mine.push(['exam', `ex_sam_${k}`, examOf(`ex_sam_${k}`, 'emp_sam'), 'emp_sam']);
       mine.push(['mrf', `mrf_ex_${k}`, requestOf(`mrf_ex_${k}`, 'emp_lee', { examId: `ex_sam_${k}`, findingKey: 'row:row-2' }), 'emp_lee']);
+      const onCond = requestOf(`mrf_done_${k}`, 'emp_bo', { examId: `ex_sam_${k}`, findingKey: 'cond:cond-2', description: 'Spill on the walkway.' });
+      mine.push(['mrf', `mrf_done_${k}`, completed(assigned(onCond, 'emp_lee'), 'emp_lee', 'Spill cleaned up.'), 'emp_bo']);
     }
     // And a made-up year of a fleet of 40 units: a checklist of each unit each working day by Bo, one in twenty with a
-    // Bad Order sent on a request completed the next day. All of it written straight into the table.
+    // Bad Order sent on a request completed the next day; and a request sent on an exam of each day, completed. All of
+    // it written straight into the table.
     await pdb.admin(
       `insert into public.records (company_id, kind, id, rev, data, seq, created_by, created_by_supervisor, updated_by)
        select $1, y.kind, y.id, y.rev, y.data, y.n, y.account, y.account = $2, y.account
@@ -998,6 +1096,12 @@ describe('the plan', () => {
                   $3::uuid
            from generate_series(1, 40) u, generate_series(1, 250) d
            where (u + d) % 20 = 0
+           union all
+           select 2, 'mrf', 'mrf_y_' || d, 'v_y_' || d,
+                  jsonb_build_object('id', 'mrf_y_' || d, 'examId', 'ex_y_' || d, 'findingKey', 'row:row-2', 'status', 'completed',
+                    'completedAt', 1760000000000::bigint + d * 86400000::bigint),
+                  $3::uuid
+           from generate_series(1, 250) d
          ) y
        ) y`,
       [e.id, e.as.emp_ana, e.as.emp_bo, JSON.stringify(mine.map(([kind, id, data, by]) => [kind, id, revOf(data), data, e.as[by]]))],
@@ -1026,6 +1130,24 @@ describe('the plan', () => {
         assert.equal(held[0].lookups.length, 1, what);
         const asked = statements.filter(({ text }) => /request_backed_change\.company_id/.test(text));
         assert.deepEqual(asked.map(({ lookups }) => lookups.length), [1], `${what}: the request is looked up once`);
+      }
+
+      // Lee records the date fixed on cond-2 of Sam's exam, which no pointer names, from the request on it Lee completed:
+      // the requests sent on the exam are found through records_mrf_exam, by the exam, and everything else by its key.
+      {
+        const what = `the date fixed, call ${k}`;
+        const [was] = await pdb.adminRows("select rev, data from public.records where company_id = $1 and kind = 'exam' and id = $2", [e.id, `ex_sam_${k}`]);
+        const [done] = await pdb.adminRows("select data from public.records where company_id = $1 and kind = 'mrf' and id = $2", [e.id, `mrf_done_${k}`]);
+        const fix = change('exam', `ex_sam_${k}`, withLine(was.data, 'cond:cond-2', { fixed: fixOf(done.data) }), was.rev);
+        const call = await plansOf(e.as.emp_lee, e.id, [fix]);
+        assert.deepEqual(call.answer, { accepted: [ok(fix)], ignored: [] }, what);
+        const statements = statementsOf(call.plans, what);
+        const backing = statements.filter(({ lookups }) => lookups.some((node) => node['Index Name'] === 'records_mrf_exam'));
+        assert.equal(backing.length, 1, `${what}: ${JSON.stringify(call.plans.map((p) => p['Query Text']))}`);
+        assert.match(backing[0].text, /m\.data \? 'examId'/, what);
+        assert.equal(backing[0].lookups.length, 1, what);
+        assert.match(backing[0].lookups[0]['Index Cond'], /company_id = .*\(data ->> 'examId'::text\) = /, what);
+        for (const { text, lookups } of statements) if (text !== backing[0].text) for (const node of lookups) byKey(node, `${what}, in ${text}`);
       }
 
       // Lee raises the unit its open checklist backs: the unit's checklists are found through records_inspection_unit,
