@@ -78,9 +78,11 @@ export function DeleteAccountScreen({ navigation, route }: ScreenProps<'DeleteAc
 
   // The unit they have checked out, as signing out of the phone finds it (unitsCheckedOut): one they can still end use of.
   const myUnit = me ? unitsCheckedOut(me.id, opLogs, equipment, receiving?.gone)[0]?.unit : undefined;
-  // Everyone else with a shift open on this phone.
+  // Everyone else on the clock with an account on this phone: their punches wait on it. A supervisor's phone holds the
+  // crew's open shifts too, received from their own phones; an open shift has one writer, the person on it, whose own
+  // phone sends it, so those wait for nothing here.
   const othersOnClock = me
-    ? [...new Set(shifts.filter((s) => !s.clockOut && s.employeeId !== me.id).map((s) => s.employeeId))].filter((id) => openShiftOf(shifts, id, now)).length
+    ? [...new Set(shifts.filter((s) => !s.clockOut && s.employeeId !== me.id && accounts.some((a) => a.employeeId === s.employeeId)).map((s) => s.employeeId))].filter((id) => openShiftOf(shifts, id, now)).length
     : 0;
   const plan = deletionPlan({
     now,

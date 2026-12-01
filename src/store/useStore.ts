@@ -1211,6 +1211,10 @@ export const useStore = create<Store>()(
           const at = Date.now();
           const stillOn = shiftCorrectionProblem({ employees, shifts }, shiftId, session.employeeId, at);
           if (stillOn) return { ok: false, error: stillOn };
+          // A correction puts down when something happened: never a time still to come.
+          if ([patch.clockIn, patch.clockOut, patch.lunchStart, patch.lunchEnd].some((time) => time != null && time > at)) {
+            return { ok: false, error: 'A corrected time cannot be later than now.' };
+          }
 
           const firstLunch = shift.lunches[0];
           const next = {

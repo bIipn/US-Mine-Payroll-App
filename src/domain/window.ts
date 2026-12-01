@@ -174,3 +174,17 @@ export function besideSafetyFiles(state: WindowState, spanStart: number, now: nu
   }
   return { said: spoken([lastCame, windowSaid]), held: windowSaid !== null };
 }
+
+/** Said on My hours while the person's own records may still be on their way. */
+const GETTING_YOUR_RECORDS = 'Getting your records. Hours may be missing until they come.';
+
+/**
+ * What My hours says above its totals and the pay estimate on a phone joined to its company whose read of every kind
+ * of record has not yet been whole (`Receiving.wholeAt` null), or null. A person who signs in again, or on a new
+ * phone, gets their own shifts and paid leave back with that read, so until it is whole their hours may be short. A
+ * phone that never joined a company, and one that left its company, say nothing: they hold all they have.
+ */
+export function ownHoursWords(state: WindowState): string | null {
+  const receiving = joinedNow(state);
+  return receiving && receiving.wholeAt == null ? GETTING_YOUR_RECORDS : null;
+}

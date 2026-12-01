@@ -135,7 +135,7 @@ export interface DeletionInput {
   serverAccount: { id: string; email: string; kind?: 'passcode' | 'email' } | null | undefined;
   /** Other accounts on this phone. */
   otherAccounts: number;
-  /** Other people on the clock on this phone. */
+  /** Other people on the clock with an account on this phone, whose punches wait on it. */
   othersOnClock: number;
   /** The phone has read its company's records to the end (`receiving.caughtUpAt`): until then a round leaves some of its own changes out of what waits. */
   caughtUp: boolean;
@@ -224,8 +224,8 @@ const staleShiftWords = (stale: Shift, fmtDay: (ms: number) => string) =>
 
 /**
  * A shift still open: clock out first, before deleting the account or signing out of the phone (`then`).
- * Only this phone can clock it out, since phones do not receive time records. At lunch, after the lunch:
- * it runs its full 30 minutes and cannot be clocked out of. Null with no open shift.
+ * Only this phone can clock it out: an open shift has one writer, the person on it, whose own punches go onto
+ * it. At lunch, after the lunch: it runs its full 30 minutes and cannot be clocked out of. Null with no open shift.
  */
 export function clockBlocker(openShift: Shift | undefined, now: number, then: 'delete your account' | 'sign out', fmtTime: (ms: number) => string): Blocker | null {
   if (!openShift) return null;

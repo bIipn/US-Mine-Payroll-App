@@ -1,12 +1,14 @@
 import React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
+import { TriangleAlert } from '../../components/icons';
 import { PeriodSheet } from '../../components/PeriodSheet';
-import { Segmented, TopBar } from '../../components/ui';
+import { Notice, Segmented, TopBar } from '../../components/ui';
 import { useSpans } from '../../components/useSpans';
 import { WeekSheet } from '../../components/WeekSheet';
 import { spanOf, SPAN_NAME, type SpanKind } from '../../domain/spans';
-import { useMe } from '../../store/useStore';
+import { ownHoursWords } from '../../domain/window';
+import { useMe, useStore } from '../../store/useStore';
 import { color, space } from '../../theme/theme';
 import { useNow } from '../../util/hooks';
 
@@ -18,6 +20,9 @@ export function HoursScreen() {
   const now = useNow(30_000);
   const me = useMe();
   const { views, view, setView, span, setSpan, options } = useSpans(now);
+  // On a phone joined to its company, the person's own records come back with its first read of every kind: until
+  // then their hours may be short, and the screen says so above them (ownHoursWords).
+  const coming = useStore(ownHoursWords);
   if (!me) return null;
   return (
     <View style={styles.root}>
@@ -29,6 +34,7 @@ export function HoursScreen() {
           onChange={setView}
           options={views.map((kind) => ({ value: kind, label: SPAN_NAME[kind] }))}
         />
+        {coming ? <Notice tone="warn" icon={TriangleAlert} title={coming} /> : null}
         {view === 'week' ? (
           <WeekSheet employeeId={me.id} weekStart={span.start} onWeek={(start) => setSpan(spanOf('week', start, options))} now={now} />
         ) : (

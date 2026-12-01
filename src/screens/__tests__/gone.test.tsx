@@ -362,10 +362,10 @@ describe('correcting someone else’s shift', () => {
 
   /**
    * The clock held at 10:00 in the morning for the rest of a test. A time typed into the correction form is
-   * read on the day of the clock-in, so by the real clock the clock-out typed below is not a correction at
-   * every hour: run at 11:59 PM, the shift already ends in the minute typed, and run just before 2:00 AM, the
-   * clock-in is late on the day before, at or after the time typed. The store rightly takes neither, and any
-   * other time typed would have hours like those. Only Date is held: every timer runs as in the other tests.
+   * read on the day of the clock-in, and a corrected clock-out has to come after the clock-in and cannot be
+   * later than now, so by the real clock no time typed would be a correction at every hour. Held at 10:00, the
+   * shift below started at 8:00 and closed at 9:59, and 9:30 AM has passed. Only Date is held: every timer runs
+   * as in the other tests.
    */
   const atMidMorning = () =>
     jest.useFakeTimers({
@@ -393,15 +393,36 @@ describe('correcting someone else’s shift', () => {
     expect(shown(STILL_ON)).toBe(false);
     expect(byId('edit-times')).toHaveLength(1);
 
-    // The correction goes through the form, onto the record, with its reason.
+    // The correction goes through the form, onto the record, with its reason. A time still to come is turned back.
     await tap('edit-times');
-    await type('edit-reason', 'Stayed to finish loading');
+    await type('edit-reason', 'Left before the end of the shift');
     await type('edit-out', '11:58 PM');
+    await tap('edit-save');
+    expect(shown('A corrected time cannot be later than now.')).toBe(true);
+    expect(useStore.getState().shifts).toEqual([closed]);
+    // A time that has passed goes on the record.
+    await type('edit-out', '9:30 AM');
     await tap('edit-save');
     const [saved] = useStore.getState().shifts;
     expect(saved?.edits).toHaveLength(1);
-    expect(saved?.edits?.[0]).toMatchObject({ byEmployeeId: LEE.id, field: 'clockOut', from: closed.clockOut!.at, reason: 'Stayed to finish loading' });
+    expect(saved?.edits?.[0]).toMatchObject({ byEmployeeId: LEE.id, field: 'clockOut', from: closed.clockOut!.at, to: new Date(2026, 0, 14, 9, 30).getTime(), reason: 'Left before the end of the shift' });
     expect(useStore.getState().toast).toMatchObject({ message: 'Times corrected. The change is on the record.' });
+  });
+
+  it('takes no corrected time later than now: not a clock-in, a clock-out, a lunch start or a lunch end', () => {
+    atMidMorning();
+    const LATER = 'A corrected time cannot be later than now.';
+    const at = (hour: number, minute = 0) => new Date(2026, 0, 14, hour, minute).getTime();
+    // Sam's shift this morning, closed on Sam's phone: in at 6:00, lunch from 8:00 to 8:30, out at 9:45. It is 10:00 now.
+    const closed: Shift = { id: 'shift-emp-sam', employeeId: SAM.id, clockIn: { at: at(6) }, lunches: [{ start: { at: at(8) }, end: { at: at(8, 30) } }], breaks: [], clockOut: { at: at(9, 45) } };
+    phone(LEE, { shifts: [closed] });
+    for (const patch of [{ clockIn: at(10, 1) }, { clockOut: at(11) }, { lunchStart: at(10, 5), lunchEnd: at(10, 35) }, { lunchEnd: at(10, 1) }, { clockOut: at(10) + 1 }]) {
+      expect({ patch, result: useStore.getState().editShiftTimes(closed.id, patch, 'Typed it in later') }).toEqual({ patch, result: { ok: false, error: LATER } });
+    }
+    expect(useStore.getState().shifts).toEqual([closed]);
+    // Now itself has come: taken, on the record with its reason.
+    expect(useStore.getState().editShiftTimes(closed.id, { clockOut: at(10) }, 'Left at ten')).toEqual({ ok: true });
+    expect(useStore.getState().shifts[0]?.edits?.[0]).toMatchObject({ byEmployeeId: LEE.id, field: 'clockOut', from: at(9, 45), to: at(10), reason: 'Left at ten' });
   });
 
   it('offers a supervisor the clock-out of a shift 16 hours old that was never clocked out', async () => {
