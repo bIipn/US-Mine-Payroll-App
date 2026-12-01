@@ -46,12 +46,17 @@ export { KEEP_BYTES, keepFrom, trimReceived } from './keep';
  * - R deleted: L and S go. If L was changed here, the phone says so.
  * - R live, no L, no S: L = R.
  * - R live, no L, S there (taken off here): on a supervisor's phone with
- *   R.rev === S the removal still goes. Otherwise L = R, and the phone says so.
+ *   R.rev === S the removal still goes. Otherwise L = R, and the phone says so:
+ *   on any other phone, that only a supervisor's company sign-in can take it
+ *   off; on a supervisor's, that the record changed after the phone had it.
  * - R live, L not changed here: L = R.
  * - R live, L changed here, R.rev === S: L is kept, and it is sent.
  * - R live, L changed here and R moved, or L never confirmed: L is what onTop
  *   makes of the two, with its words, and S is R's version, so what the phone
  *   added goes to the company on top of the version it was put on.
+ *
+ * In a browser (`web`) every sentence says "this browser" where it would say
+ * "this phone".
  *
  * A key in `unconfirmed` is no proof the company holds S: with L and R both
  * there and not the same, it goes through onTop whatever S says. It leaves
@@ -124,8 +129,12 @@ export function readReceived(kind: SyncKind, id: string, data: unknown): object 
   return problemWith(kind, data, { strict: true }) === undefined ? data : null;
 }
 
-/** A record in the paper's words, as it starts a sentence. */
-function named(kind: TimedKind, record: object, ctx: OnTopContext): string {
+/**
+ * A record in the paper's words, as it reads inside a sentence: "the equipment checklist for…", "request #1042". A
+ * person's name keeps its capital, and a person or unit the phone does not have is as `ctx` names it: "another
+ * person’s shift on…", "the use of a unit no longer in the fleet on…".
+ */
+function namedWithin(kind: TimedKind, record: object, ctx: OnTopContext): string {
   switch (kind) {
     case 'shift': {
       const shift = record as Shift;
@@ -133,7 +142,7 @@ function named(kind: TimedKind, record: object, ctx: OnTopContext): string {
     }
     case 'denied': {
       const punch = record as DeniedPunch;
-      return `The turned-down punch at ${fmtTime(punch.at)} on ${fmtDate(punch.at)}`;
+      return `the turned-down punch at ${fmtTime(punch.at)} on ${fmtDate(punch.at)}`;
     }
     case 'leave': {
       const entry = record as LeaveEntry;
@@ -141,30 +150,35 @@ function named(kind: TimedKind, record: object, ctx: OnTopContext): string {
     }
     case 'inspection': {
       const checklist = record as Inspection;
-      return `The equipment checklist for ${ctx.unitOf(checklist.equipmentId)} on ${fmtDate(checklist.submittedAt)}`;
+      return `the equipment checklist for ${ctx.unitOf(checklist.equipmentId)} on ${fmtDate(checklist.submittedAt)}`;
     }
     case 'opLog': {
       const use = record as OperatingLog;
-      return `The use of ${ctx.unitOf(use.equipmentId)} on ${fmtDate(use.startAt)}`;
+      return `the use of ${ctx.unitOf(use.equipmentId)} on ${fmtDate(use.startAt)}`;
     }
     case 'exam': {
       const exam = record as AreaExam;
-      return `The pre shift exam of ${exam.area} on ${fmtDate(exam.submittedAt)}`;
+      return `the pre shift exam of ${exam.area} on ${fmtDate(exam.submittedAt)}`;
     }
     case 'mrf':
-      return `Request #${(record as Mrf).number}`;
+      return `request #${(record as Mrf).number}`;
   }
 }
 
-/** The same inside a sentence: "the equipment checklist for…", "request #1042". A person's name keeps its capital. */
-function namedWithin(kind: TimedKind, record: object, ctx: OnTopContext): string {
-  const what = named(kind, record, ctx);
-  return kind === 'shift' || kind === 'leave' ? what : what.charAt(0).toLowerCase() + what.slice(1);
+/** The same as it starts a sentence, with a capital: "The equipment checklist for…", "Another person’s shift on…". */
+function named(kind: TimedKind, record: object, ctx: OnTopContext): string {
+  const what = namedWithin(kind, record, ctx);
+  return what.charAt(0).toUpperCase() + what.slice(1);
 }
 
+/** The device the words are said on: a browser's words speak of the browser, never the phone. */
+const thisOne = (web: boolean) => (web ? 'this browser' : 'this phone');
+const ThisOne = (web: boolean) => (web ? 'This browser' : 'This phone');
+
 const TAKEN_OFF = (what: string) => `${what} was taken off by a supervisor. Your change to it was not sent.`;
-const REMOVAL_OVERTAKEN = (what: string) =>
-  `Taking off ${what} was not sent: it changed after this phone last had it. It is back; take it off again if it should go.`;
+const REMOVAL_OVERTAKEN = (what: string, web: boolean) =>
+  `Taking off ${what} was not sent: it changed after ${thisOne(web)} last had it. It is back; take it off again if it should go.`;
+const REMOVAL_ONLY_A_SUPERVISOR = (what: string) => `Taking off ${what} was not sent: only a supervisor’s company sign-in can take it off. It is back.`;
 
 /**
  * A request number that comes moves the phone's own past it only when it is no more than this far ahead, so the
@@ -270,12 +284,13 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
 
     if (!mine) {
       if (S !== undefined) {
-        if (ctx.supervisor && row.rev === S) {
-          // Taken off here, and the company has not moved: the removal goes in the send.
+        // Taken off here. Only a supervisor's company sign-in can take a record off, so on any other phone it is back.
+        if (!ctx.supervisor) say([REMOVAL_ONLY_A_SUPERVISOR(namedWithin(kind, theirs, ctx))]);
+        else if (row.rev === S) {
+          // And the company has not moved: the removal goes in the send.
           delete unconfirmed[key];
           continue;
-        }
-        say([REMOVAL_OVERTAKEN(namedWithin(kind, theirs, ctx))]);
+        } else say([REMOVAL_OVERTAKEN(namedWithin(kind, theirs, ctx), ctx.web)]);
       }
       put(kind, theirs);
       took();
@@ -320,6 +335,7 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
     },
     rows.filter(isReferenceRow),
     ctx.now,
+    ctx.web,
   );
 
   // 3. The cursor, and the catch-up marks: only an empty page is the end of a read.
@@ -484,18 +500,18 @@ export interface Received {
   receiving: Receiving;
 }
 
-const BOTH_MOVED = (what: string, fields: string) =>
-  `Your change to ${what} was not sent: it was changed in the office or on another phone first (${fields}). This phone now shows the newer version. Make your change again if it is still wanted.`;
-const BOTH_MOVED_AFTER_A_SEND = (what: string, fields: string) =>
-  `Your change to ${what} may have reached the company before it was changed in the office or on another phone (${fields}). This phone now shows the company’s version: check it, and make your change again if it is missing.`;
-const NO_LONGER_A_SUPERVISOR = (what: string) =>
-  `Your change to ${what} was not sent: this phone’s company sign-in is no longer a supervisor’s. This phone shows the company’s version.`;
-const SHEET_ALREADY_THERE = (area: string) =>
-  `The ${area} sheet was already on the company’s list, so this phone now shows the company’s. Your version was not sent; change it again if it is still wanted.`;
+const BOTH_MOVED = (what: string, fields: string, web: boolean) =>
+  `Your change to ${what} was not sent: it was changed in the office or on another phone first (${fields}). ${ThisOne(web)} now shows the newer version. Make your change again if it is still wanted.`;
+const BOTH_MOVED_AFTER_A_SEND = (what: string, fields: string, web: boolean) =>
+  `Your change to ${what} may have reached the company before it was changed in the office or on another phone (${fields}). ${ThisOne(web)} now shows the company’s version: check it, and make your change again if it is missing.`;
+const NO_LONGER_A_SUPERVISOR = (what: string, web: boolean) =>
+  `Your change to ${what} was not sent: ${thisOne(web)}’s company sign-in is no longer a supervisor’s. ${ThisOne(web)} shows the company’s version.`;
+const SHEET_ALREADY_THERE = (area: string, web: boolean) =>
+  `The ${area} sheet was already on the company’s list, so ${thisOne(web)} now shows the company’s. Your version was not sent; change it again if it is still wanted.`;
 const UNIT_TAKEN_OUT = (unit: string) => `Unit ${unit} was taken out of the fleet. Your change to it was not sent.`;
-const UNIT_REMOVAL_OVERTAKEN = (unit: string) =>
-  `Taking unit ${unit} out was not sent: the unit changed after this phone last had it (a checklist, a request or the office). It is back; take it out again if it should go.`;
-const REMOVAL_NOT_A_SUPERVISOR = (unit: string) => `Taking unit ${unit} out was not sent: this phone’s company sign-in is not a supervisor’s. It is back.`;
+const UNIT_REMOVAL_OVERTAKEN = (unit: string, web: boolean) =>
+  `Taking unit ${unit} out was not sent: the unit changed after ${thisOne(web)} last had it (a checklist, a request or the office). It is back; take it out again if it should go.`;
+const REMOVAL_NOT_A_SUPERVISOR = (unit: string, web: boolean) => `Taking unit ${unit} out was not sent: ${thisOne(web)}’s company sign-in is not a supervisor’s. It is back.`;
 
 /**
  * Merges one page of rows of the four kinds into the phone's records, on the
@@ -510,9 +526,10 @@ const REMOVAL_NOT_A_SUPERVISOR = (unit: string) => `Taking unit ${unit} out was 
  * stands for a sheet and the settings (the phone says so), and a unit takes
  * the server's version with the phone's status merged three ways and the
  * higher reading. A unit is never better than this phone's own open requests
- * on it.
+ * on it. In a browser (`web`) the notices say "this browser" wherever they say
+ * "this phone".
  */
-export function mergeRows(state: ReceiveState, rows: readonly ReferenceRow[], now: number): Received {
+export function mergeRows(state: ReceiveState, rows: readonly ReferenceRow[], now: number, web = false): Received {
   const r = state.receiving;
   const supervisor = r.role === 'supervisor';
   const people = new Map(state.employees.map((e) => [e.id, e]));
@@ -589,7 +606,7 @@ export function mergeRows(state: ReceiveState, rows: readonly ReferenceRow[], no
       const mineRev = revOf(mine);
       if (S === undefined) {
         // A sheet typed under a name the company already has.
-        if (supervisor && mineRev !== row.rev) say(SHEET_ALREADY_THERE((mine as AreaSheet).title));
+        if (supervisor && mineRev !== row.rev) say(SHEET_ALREADY_THERE((mine as AreaSheet).title, web));
         take(theirs);
         continue;
       }
@@ -599,7 +616,7 @@ export function mergeRows(state: ReceiveState, rows: readonly ReferenceRow[], no
       }
       // Changed here.
       if (!supervisor) {
-        if (mineRev !== row.rev) say(NO_LONGER_A_SUPERVISOR(what));
+        if (mineRev !== row.rev) say(NO_LONGER_A_SUPERVISOR(what, web));
         take(theirs);
         continue;
       }
@@ -612,7 +629,7 @@ export function mergeRows(state: ReceiveState, rows: readonly ReferenceRow[], no
         continue;
       }
       const fields = listed(changedFields(row.kind, mine, theirs));
-      say(sent[key] ? BOTH_MOVED_AFTER_A_SEND(what, fields) : BOTH_MOVED(what, fields));
+      say(sent[key] ? BOTH_MOVED_AFTER_A_SEND(what, fields, web) : BOTH_MOVED(what, fields, web));
       take(theirs);
       continue;
     }
@@ -634,7 +651,7 @@ export function mergeRows(state: ReceiveState, rows: readonly ReferenceRow[], no
     let next: Equipment | undefined;
     if (!mine) {
       if (S !== undefined && supervisor && row.rev === S) continue; // Taken out here, and the server has not moved: the removal goes.
-      if (S !== undefined) say(supervisor ? UNIT_REMOVAL_OVERTAKEN(server.unit) : REMOVAL_NOT_A_SUPERVISOR(server.unit));
+      if (S !== undefined) say(supervisor ? UNIT_REMOVAL_OVERTAKEN(server.unit, web) : REMOVAL_NOT_A_SUPERVISOR(server.unit, web));
       next = server;
       took();
       units[row.id] = base();

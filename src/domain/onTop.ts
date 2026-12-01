@@ -35,9 +35,11 @@ export interface OnTopContext {
   me: string | null;
   /** Whether that person acts as a supervisor on this phone (supervisorHere). */
   supervisor: boolean;
-  /** A person's name, for the words. */
+  /** Whether this is a browser: the merge's words then say "this browser" wherever they say "this phone". */
+  web: boolean;
+  /** A person's name, for the words: "another person" for one the phone does not have. */
   nameOf(employeeId: string | undefined): string;
-  /** A unit's name, for the words. */
+  /** A unit's number, for the words: "a unit no longer in the fleet" for one the phone does not have. */
   unitOf(equipmentId: string | undefined): string;
 }
 

@@ -199,12 +199,15 @@ export function withNotices(notices: readonly ReceiveNotice[], fresh: readonly R
 /**
  * What the phone says when the company kept a unit at the floor its open requests set. `sent` is the status this
  * phone sent, when it knows it: worse than the floor, it was a raise the company did not take, since nothing open
- * there backs it; otherwise the phone lowered it, and a request still open keeps it at the floor.
+ * there backs it; otherwise the phone lowered it, and a request still open keeps it at the floor. A floor of ready
+ * holds nothing open, so it is only ever a raise not taken: with none to name there is nothing to say (null), and
+ * the unit shows ready here and at the company.
  */
-export function floorWords(unit: string, floor: EquipmentStatus, sent?: EquipmentStatus): string {
+export function floorWords(unit: string, floor: EquipmentStatus, sent?: EquipmentStatus): string | null {
   if (sent !== undefined && RANK[sent] > RANK[floor]) {
     return `Unit ${unit} was not marked ${sent === 'out_of_service' ? 'red tagged' : 'for a defect'} at the company: nothing open there backs it. This phone shows the company’s status.`;
   }
+  if (floor === 'ready') return null;
   return `Unit ${unit} stays ${floor === 'out_of_service' ? 'red tagged' : 'marked for a defect'}: a maintenance request on it is still open with the company.`;
 }
 

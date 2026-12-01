@@ -42,6 +42,7 @@ const reader = (me: string | null, supervisor = false): MergeContext => ({
   me,
   whose: me === null ? [] : [me],
   supervisor,
+  web: false,
   now: NOW,
   nameOf: (id) => (id !== undefined && NAMES[id]) || `?${id}`,
   unitOf: (id) => (id !== undefined && UNITS[id]) || `?${id}`,
@@ -324,6 +325,8 @@ const CASES: TableCase[] = [
 
 const TAKEN_OFF = (What: string) => `${What} was taken off by a supervisor. Your change to it was not sent.`;
 const BACK = (what: string) => `Taking off ${what} was not sent: it changed after this phone last had it. It is back; take it off again if it should go.`;
+/** A removal a phone that is not a supervisor's cannot send. */
+const NOT_SENT_HERE = (what: string) => `Taking off ${what} was not sent: only a supervisor’s company sign-in can take it off. It is back.`;
 
 it('the three cases are the three things onTop does: the company’s stands with words, the phone’s goes on top, the company’s stands', () => {
   const [shift, request, leave] = CASES.map((c) => onTop(c.kind, c.there, c.here, c.ctx));
@@ -385,12 +388,12 @@ describe.each(CASES)('$name', ({ kind, base, here: mine, there, ctx, What, what 
     expect(waiting(after)).toEqual([]);
   });
 
-  it('R live, no L, S there, on a phone that is not a supervisor’s: it is back, with the same words', () => {
+  it('R live, no L, S there, on a phone that is not a supervisor’s: it is back, and the phone says only a supervisor’s sign-in can take it off', () => {
     const before = phone({ synced: { [key]: revOf(base) } }, { role: 'employee' });
     const after = mergePage(before, [rowOf(kind, base)], reader(SAM));
     expect(after[list]).toEqual([base]);
     expect(after.synced).toEqual({ [key]: revOf(base) });
-    expect(words(after)).toEqual([BACK(what)]);
+    expect(words(after)).toEqual([NOT_SENT_HERE(what)]);
     expect(waiting(after)).toEqual([]);
   });
 
@@ -570,6 +573,85 @@ it('an unconfirmed removal of paid leave still goes from a supervisor’s phone 
     `Taking off Sam Ortiz’s paid leave on ${fmtDate(at(3, 0))} was not sent: it changed after this phone last had it. It is back; take it off again if it should go.`,
   ]);
   expect(waiting(back)).toEqual([]);
+});
+
+it('a removal a phone cannot send is put back and said so', () => {
+  // Sam's paid leave was taken off on Bo's phone, whose company sign-in is crew: only a supervisor's can take it off.
+  const leave = paidLeave('lv_sam', SAM, 3);
+  const moved = { ...leave, hours: 400 };
+  const key = 'leave:lv_sam';
+  const notSent = `Taking off Sam Ortiz’s paid leave on ${fmtDate(at(3, 0))} was not sent: only a supervisor’s company sign-in can take it off. It is back.`;
+  const takenOffOnBos = phone({ synced: { [key]: revOf(leave) } }, { role: 'employee' });
+  // Whether the company still holds the version taken off (R.rev === S) or has moved since (R.rev !== S).
+  for (const theirs of [leave, moved]) {
+    const back = mergePage(takenOffOnBos, [rowOf('leave', theirs)], reader(BO));
+    expect(back.leave).toEqual([theirs]);
+    expect(back.synced).toEqual({ [key]: revOf(theirs) });
+    expect(words(back)).toEqual([notSent]);
+    expect(waiting(back)).toEqual([]);
+  }
+  // Unconfirmed from before version 11, the same.
+  const unproven = phone({ synced: { [key]: revOf(leave) } }, { role: 'employee', unconfirmed: { [key]: true } });
+  const again = mergePage(unproven, [rowOf('leave', leave)], reader(BO));
+  expect(again.leave).toEqual([leave]);
+  expect(again.receiving.unconfirmed).toEqual({});
+  expect(words(again)).toEqual([notSent]);
+
+  // On a supervisor's phone the removal still goes while the company holds the version taken off.
+  const takenOffOnAnas = phone({ synced: { [key]: revOf(leave) } });
+  const goes = mergePage(takenOffOnAnas, [rowOf('leave', leave)], reader(ANA, true));
+  expect(goes.leave).toEqual([]);
+  expect(words(goes)).toEqual([]);
+  expect(waiting(goes)).toEqual([{ key, rev: DELETED, base: revOf(leave) }]);
+  // Once the company moved, it is back there with today's words.
+  const overtaken = mergePage(takenOffOnAnas, [rowOf('leave', moved)], reader(ANA, true));
+  expect(overtaken.leave).toEqual([moved]);
+  expect(words(overtaken)).toEqual([
+    `Taking off Sam Ortiz’s paid leave on ${fmtDate(at(3, 0))} was not sent: it changed after this phone last had it. It is back; take it off again if it should go.`,
+  ]);
+});
+
+it('in a browser the merge’s words say this browser', () => {
+  const inABrowser = (ctx: MergeContext): MergeContext => ({ ...ctx, web: true });
+  const leave = paidLeave('lv_sam', SAM, 3);
+  const what = `Sam Ortiz’s paid leave on ${fmtDate(at(3, 0))}`;
+  const takenOff = phone({ synced: { 'leave:lv_sam': revOf(leave) } });
+  const moved = rowOf('leave', { ...leave, hours: 400 });
+
+  // The merge's own words: taking it off was overtaken, on a supervisor's browser.
+  expect(words(mergePage(takenOff, [moved], inABrowser(reader(ANA, true))))).toEqual([
+    `Taking off ${what} was not sent: it changed after this browser last had it. It is back; take it off again if it should go.`,
+  ]);
+  expect(words(mergePage(takenOff, [moved], reader(ANA, true)))).toEqual([BACK(what)]);
+  // Words that name neither read the same in a browser: taken off by a supervisor, and a removal only a supervisor's sign-in sends.
+  const changedHere: LeaveEntry = { ...leave, hours: 400 };
+  expect(words(mergePage(holding(phone(), 'leave', changedHere, leave), [row('leave', 'lv_sam', null)], inABrowser(reader(ANA, true))))).toEqual([
+    TAKEN_OFF(`Sam Ortiz’s paid leave on ${fmtDate(at(3, 0))}`),
+  ]);
+  const onBos = phone({ synced: { 'leave:lv_sam': revOf(leave) } }, { role: 'employee' });
+  expect(words(mergePage(onBos, [rowOf('leave', leave)], inABrowser(reader(BO))))).toEqual([NOT_SENT_HERE(what)]);
+
+  // onTop's words, through the merge: the same as on a phone. None speaks of this phone, so none changes.
+  for (const c of CASES) {
+    const r = rowOf(c.kind, c.there);
+    const before = holding(phone(), c.kind, c.here, c.base);
+    const onAPhone = words(mergePage(before, [r], c.ctx));
+    expect({ case: c.name, words: words(mergePage(before, [r], inABrowser(c.ctx))) }).toEqual({ case: c.name, words: onAPhone });
+    expect({ case: c.name, phone: onAPhone.some((w) => /this phone/i.test(w)) }).toEqual({ case: c.name, phone: false });
+  }
+  const correction = endSetBy(SHIFT_BASE, ANA, at(3, 17, 30), at(4, 7));
+  const correctedHere = endSetBy(SHIFT_BASE, RILEY, at(3, 17), at(4, 8));
+  expect(words(mergePage(holding(phone(), 'shift', correctedHere, SHIFT_BASE), [rowOf('shift', correction)], inABrowser(reader(RILEY, true))))).toEqual([
+    `Your correction to Sam Ortiz’s shift on ${fmtDate(at(3, 6))} was not sent: the shift changed on another phone first. Look at it again and correct it if it is still needed.`,
+  ]);
+
+  // The four kinds' words, through the merge: a sheet changed here and in the office, on a supervisor's browser.
+  const sheetHere = sheet({ title: 'Area A north' });
+  const office = sheet({ rows: [{ id: 'row-1', label: 'Line one' }, { id: 'row-2', label: 'Line two' }] });
+  const both = phone({ areaSheets: [sheetHere], synced: { 'areaSheet:area-a': revOf(sheet()) } });
+  expect(words(mergePage(both, [rowOf('areaSheet', office)], inABrowser(reader(ANA, true))))).toEqual([
+    'Your change to the Area A north sheet was not sent: it was changed in the office or on another phone first (lines and name). This browser now shows the newer version. Make your change again if it is still wanted.',
+  ]);
 });
 
 it('taking or dropping a record clears its sent mark and its hold', () => {
@@ -1427,6 +1509,63 @@ describe('the four kinds, by mergeRows', () => {
       expect(after.receiving.notices).toHaveLength(20);
       expect(after.receiving.notices[0].words).toMatch(/^Your change to the Wash bay north sheet/);
       expect(after.receiving.notices.some((n) => n.id === 'old')).toBe(false);
+    });
+
+    it('in a browser says this browser wherever it says this phone', () => {
+      /** The notices of one page, on a phone and in a browser. */
+      const said = (state: ReceiveState, rows: ReferenceRow[]) => ({ phone: words(mergeRows(state, rows, NOW)), browser: words(mergeRows(state, rows, NOW, true)) });
+      const theirs = sheet({ rows: [{ id: 'r1', label: 'Walkways' }, { id: 'r2', label: 'Hose reel' }] });
+      const changedHere = inStep(phone('supervisor', { areaSheets: [sheet({ title: 'Wash bay north' })] }), 'areaSheet', 'wash-bay', sheet());
+      const sentFirst = { ...changedHere, receiving: { ...changedHere.receiving, sent: { 'areaSheet:wash-bay': revOf(sheet({ title: 'Wash bay north' })) } } };
+      const cases: [string, ReceiveState, ReferenceRow[], string][] = [
+        [
+          'both moved',
+          changedHere,
+          [row('areaSheet', 'wash-bay', theirs)],
+          'Your change to the Wash bay north sheet was not sent: it was changed in the office or on another phone first (lines and name). This browser now shows the newer version. Make your change again if it is still wanted.',
+        ],
+        [
+          'both moved after a send',
+          sentFirst,
+          [row('areaSheet', 'wash-bay', theirs)],
+          'Your change to the Wash bay north sheet may have reached the company before it was changed in the office or on another phone (lines and name). This browser now shows the company’s version: check it, and make your change again if it is missing.',
+        ],
+        [
+          'no longer a supervisor’s',
+          inStep(phone('employee', { areaSheets: [sheet({ title: 'Wash bay north' })] }), 'areaSheet', 'wash-bay', sheet()),
+          [row('areaSheet', 'wash-bay', sheet())],
+          'Your change to the Wash bay north sheet was not sent: this browser’s company sign-in is no longer a supervisor’s. This browser shows the company’s version.',
+        ],
+        [
+          'a sheet already on the company’s list',
+          phone('supervisor', { areaSheets: [theirs] }),
+          [row('areaSheet', 'wash-bay', sheet())],
+          'The Wash bay sheet was already on the company’s list, so this browser now shows the company’s. Your version was not sent; change it again if it is still wanted.',
+        ],
+        [
+          'a unit taken out, overtaken',
+          inStep(phone('supervisor'), 'equipment', 'eq_t14', unit()),
+          [row('equipment', 'eq_t14', unit({ status: 'defect' }))],
+          'Taking unit T-14 out was not sent: the unit changed after this browser last had it (a checklist, a request or the office). It is back; take it out again if it should go.',
+        ],
+        [
+          'a unit taken out on a crew sign-in',
+          inStep(phone('employee'), 'equipment', 'eq_t14', unit()),
+          [row('equipment', 'eq_t14', unit())],
+          'Taking unit T-14 out was not sent: this browser’s company sign-in is not a supervisor’s. It is back.',
+        ],
+      ];
+      for (const [name, state, rows, browser] of cases) {
+        const got = said(state, rows);
+        // The same sentence, the phone's word for the browser's: "this phone" on a phone, as before.
+        expect({ name, ...got }).toEqual({ name, phone: [browser.replace(/this browser/g, 'this phone').replace(/This browser/g, 'This phone')], browser: [browser] });
+      }
+      // A sentence that names neither is the same in both.
+      const takenOut = inStep(phone('employee', { equipment: [unit({ status: 'defect' })] }), 'equipment', 'eq_t14', unit());
+      expect(said(takenOut, [row('equipment', 'eq_t14', null)])).toEqual({
+        phone: ['Unit T-14 was taken out of the fleet. Your change to it was not sent.'],
+        browser: ['Unit T-14 was taken out of the fleet. Your change to it was not sent.'],
+      });
     });
   });
 });

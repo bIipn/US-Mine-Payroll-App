@@ -9,7 +9,7 @@ import { keepFrom, trimReceived } from '../../domain/keep';
 import { mergePage, type MergePage, type Merged } from '../../domain/merge';
 import { freshReceiving, RECEIVE_READS } from '../../domain/receive';
 import { changesToSend, DELETED, revOf, sharedSettings, SYNC_KINDS, type ReceivedRow } from '../../domain/sync';
-import type { Account, DeniedPunch, Employee, Equipment, Inspection, LeaveEntry, OperatingLog, Shift } from '../../domain/types';
+import type { Account, DeniedPunch, Employee, Equipment, Inspection, LeaveEntry, Mrf, OperatingLog, Shift } from '../../domain/types';
 import { fmtDate } from '../../util/format';
 import { migratePersisted } from '../migrate';
 import { SAMPLE_CREW_IDS } from '../seed';
@@ -130,7 +130,7 @@ describe('applyReceived', () => {
     const [state, rows, context] = calls[0];
     expect(rows).toBe(closing);
     expect(state.shifts).toContain(open);
-    expect(context).toMatchObject({ me: 'emp_lee', supervisor: false, now: at(6, 15) });
+    expect(context).toMatchObject({ me: 'emp_lee', supervisor: false, web: false, now: at(6, 15) });
     expect([context.nameOf('emp_ana'), context.unitOf(s().equipment[0].id)]).toEqual(['Ana Diaz', s().equipment[0].unit]);
     // A page about something else.
     expect(s().applyReceived(ctx(), page, merge)).toEqual({ ownShiftChanged: false });
@@ -241,6 +241,80 @@ describe('applyReceived', () => {
       `The use of ${unit.unit} on ${fmtDate(at(5, 30))} was taken off by a supervisor. Your change to it was not sent.`,
       `Ana Diaz’s shift on ${fmtDate(at(5))} was taken off by a supervisor. Your change to it was not sent.`,
     ]);
+  });
+
+  it('a person or unit the phone does not have is named in plain words', () => {
+    // Lee's crew phone. Avery is on none of its lists, and unit eq_gone is neither in its fleet nor kept in gone.
+    leesPhone();
+    expect(s().employees.some((e) => e.id === 'emp_avery') || s().equipment.some((e) => e.id === 'eq_gone') || 'eq_gone' in s().receiving!.gone).toBe(false);
+    const averys = shiftOf('sh_avery', 'emp_avery', at(5));
+    const use: OperatingLog = { id: 'use_gone', equipmentId: 'eq_gone', employeeId: 'emp_lee', inspectionId: 'in_gone', startAt: at(5, 30), startMeter: 100 };
+    const leave: LeaveEntry = { id: 'lv_avery', employeeId: 'emp_avery', day: at(0), type: 'pto', hours: 800, enteredBy: 'emp_ana', at: at(5) };
+    const assignedToLee: Mrf = {
+      id: 'mrf_1042',
+      number: 1042,
+      requestedBy: 'emp_ana',
+      createdAt: at(4),
+      equipmentId: s().equipment[0].id,
+      description: 'Left mirror cracked.',
+      priority: 'routine',
+      items: [],
+      taggedOut: false,
+      status: 'open',
+      assignedTo: 'emp_lee',
+      history: [
+        { at: at(4), by: 'emp_ana', status: 'open' },
+        { at: at(4, 5), by: 'emp_ana', status: 'open', assignedTo: 'emp_lee' },
+      ],
+    };
+    const leesStart: Mrf = { ...assignedToLee, status: 'in_progress', history: [...assignedToLee.history, { at: at(5), by: 'emp_lee', status: 'in_progress', note: 'Ordered a mirror' }] };
+    const doneByAvery: Mrf = {
+      ...assignedToLee,
+      status: 'completed',
+      completedAt: at(5, 30),
+      completedBy: 'emp_avery',
+      remarks: 'Mirror replaced',
+      history: [...assignedToLee.history, { at: at(5, 30), by: 'emp_avery', status: 'completed', note: 'Mirror replaced' }],
+    };
+    useStore.setState({
+      // Changed here since the company last had them: Avery's shift closed, the use ended, the request started.
+      shifts: [...s().shifts, { ...averys, clockOut: { at: at(6) } }],
+      opLogs: [...s().opLogs, { ...use, endAt: at(6), endMeter: 104 }],
+      mrfs: [...s().mrfs, leesStart],
+      // And Avery's paid leave taken off here.
+      synced: { 'shift:sh_avery': revOf(averys), 'opLog:use_gone': revOf(use), 'leave:lv_avery': revOf(leave), 'mrf:mrf_1042': revOf(assignedToLee) },
+    });
+    s().applyReceived(ctx(), [row('shift', averys.id, null), row('opLog', use.id, null), row('leave', leave.id, leave), row('mrf', doneByAvery.id, doneByAvery)], mergePage);
+    // Newest first. A record's name that starts a sentence has its capital; inside a sentence the phrase is as it is.
+    expect(s().receiving!.notices.map((n) => n.words)).toEqual([
+      'Request #1042 was completed by another person first. Your start of work was not taken: “Ordered a mirror”.',
+      `Taking off another person’s paid leave on ${fmtDate(at(0))} was not sent: only a supervisor’s company sign-in can take it off. It is back.`,
+      `The use of a unit no longer in the fleet on ${fmtDate(at(5, 30))} was taken off by a supervisor. Your change to it was not sent.`,
+      `Another person’s shift on ${fmtDate(at(5))} was taken off by a supervisor. Your change to it was not sent.`,
+    ]);
+    // Nobody unknown and no unit is named any other way.
+    expect(s().receiving!.notices.filter((n) => /Unknown|this unit/.test(n.words))).toEqual([]);
+  });
+
+  it('in a browser fills the merge’s context with web, and its words say this browser', () => {
+    const { Platform } = require('react-native') as typeof import('react-native');
+    const os = jest.replaceProperty(Platform, 'OS', 'web');
+    try {
+      // A sheet Lee changed while the sign-in was a supervisor's; the sign-in is crew now.
+      leesPhone();
+      useStore.setState({ areaSheets: [...s().areaSheets, { ...sheet, title: 'Test bench north' }], synced: { [`areaSheet:${sheet.id}`]: revOf(sheet) } });
+      let web: boolean | undefined;
+      s().applyReceived(ctx(), [row('areaSheet', sheet.id, sheet)], (state, rows, context) => {
+        web = context.web;
+        return mergePage(state, rows, context);
+      });
+      expect(web).toBe(true);
+      expect(s().receiving!.notices.map((n) => n.words)).toEqual([
+        'Your change to the Test bench north sheet was not sent: this browser’s company sign-in is no longer a supervisor’s. This browser shows the company’s version.',
+      ]);
+    } finally {
+      os.restore();
+    }
   });
 
   it('never writes accounts, payRates, session, lunchReminders or demoLocation, whatever a page holds', () => {
@@ -754,6 +828,39 @@ describe('the marks of a send', () => {
       words: `Unit ${unit.unit} stays marked for a defect: a maintenance request on it is still open with the company.`,
     });
     expect(s().receiving!.sent).toEqual({});
+  });
+
+  it('a refused raise is said as one when the phone has changed the unit since', () => {
+    connect('employee');
+    const unit = s().equipment[0];
+    const key = `equipment:${unit.id}`;
+    /** The unit sent at `status` and changed here since (`since`), the company's status ready, and the floor it answered. */
+    const answered = (status: Equipment['status'], since: Partial<Equipment>, floor: Equipment['status']) => {
+      const sent = { ...unit, status };
+      useStore.setState({
+        equipment: s().equipment.map((e) => (e.id === unit.id ? { ...sent, ...since } : e)),
+        receiving: { ...s().receiving!, notices: [], units: { [unit.id]: { status: 'ready', meter: unit.meter } }, sent: { [key]: revOf(sent) } },
+      });
+      s().keepFloor([{ key, rev: revOf(sent), floor }], COMPANY);
+      return { status: s().equipment.find((e) => e.id === unit.id)!.status, words: s().receiving!.notices.map((n) => n.words), sent: s().receiving!.sent };
+    };
+    const notMarked = (as: string) => `Unit ${unit.unit} was not marked ${as} at the company: nothing open there backs it. This phone shows the company’s status.`;
+    // Red tagged and sent, and a reading typed on it since. A floor of ready backs nothing: a raise not taken, named by
+    // the status the phone shows before the answer.
+    expect(answered('out_of_service', { meter: unit.meter + 5 }, 'ready')).toEqual({ status: 'ready', words: [notMarked('red tagged')], sent: {} });
+    expect(answered('defect', { meter: unit.meter + 5 }, 'ready')).toEqual({ status: 'ready', words: [notMarked('for a defect')], sent: {} });
+    // Changed to a defect since: the status before the answer names the raise.
+    expect(answered('out_of_service', { status: 'defect' }, 'ready')).toEqual({ status: 'ready', words: [notMarked('for a defect')], sent: {} });
+    // Back to ready since: nothing to say, the unit shows ready here and at the company.
+    expect(answered('out_of_service', { status: 'ready' }, 'ready')).toEqual({ status: 'ready', words: [], sent: {} });
+    // Nor is a floor of ready ever said as a request still open, whatever was sent.
+    expect(answered('ready', {}, 'ready')).toEqual({ status: 'ready', words: [], sent: {} });
+    // A floor worse than ready keeps its words when the phone changed the unit since.
+    expect(answered('out_of_service', { meter: unit.meter + 5 }, 'defect')).toEqual({
+      status: 'defect',
+      words: [`Unit ${unit.unit} stays marked for a defect: a maintenance request on it is still open with the company.`],
+      sent: {},
+    });
   });
 });
 

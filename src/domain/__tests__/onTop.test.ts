@@ -42,6 +42,7 @@ function reader(me: string | null, supervisor: boolean): OnTopContext {
   return {
     me,
     supervisor,
+    web: false,
     nameOf: (id) => (id !== undefined && FIXTURE.names[id]) || `?${id}`,
     unitOf: (id) => (id !== undefined && FIXTURE.units[id]) || `?${id}`,
   };
@@ -871,6 +872,18 @@ describe('the onTop fixture', () => {
     expect(new Set(FIXTURE.cases.map((c) => c.ctx.supervisor))).toEqual(new Set([true, false]));
     expect(new Set(FIXTURE.cases.map((c) => c.sender))).toEqual(new Set(['supervisor', 'crew', 'maker']));
     expect(new Set(FIXTURE.cases.map((c) => c.name)).size).toBe(FIXTURE.cases.length);
+  });
+
+  it('in a browser the words are the same: none of them speaks of this phone', () => {
+    // The merge's words say "this browser" wherever they say "this phone". onTop's say "this phone" nowhere (the
+    // correction's "another phone" is the device the shift changed on), so in a browser every case reads as it does
+    // on a phone.
+    for (const c of FIXTURE.cases) {
+      const onAPhone = onTop(c.kind, c.theirs, c.mine, reader(c.ctx.me, c.ctx.supervisor));
+      const inABrowser = onTop(c.kind, c.theirs, c.mine, { ...reader(c.ctx.me, c.ctx.supervisor), web: true });
+      expect({ case: c.name, ...inABrowser }).toEqual({ case: c.name, ...onAPhone });
+      expect({ case: c.name, phone: inABrowser.words.filter((word) => /this phone/i.test(word)) }).toEqual({ case: c.name, phone: [] });
+    }
   });
 
   it('every record of the fixture reads strictly', () => {

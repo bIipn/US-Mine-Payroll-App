@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
@@ -1794,9 +1795,12 @@ export const useStore = create<Store>()(
               // A unit taken out of the fleet stays in gone while one of the phone's own people has it checked out here.
               whose: hoursStay(r),
               supervisor: isSupervisor(),
-              nameOf: (id) => employeeName(employees, id),
-              // A unit taken out of the fleet while it was checked out here is still in gone.
-              unitOf: (id) => (id === undefined ? undefined : (equipment.find((e) => e.id === id) ?? r.gone[id])?.unit) ?? 'this unit',
+              // In a browser the words speak of the browser, never the phone.
+              web: Platform.OS === 'web',
+              // A person this phone's roster does not have is named as such, never as "Unknown".
+              nameOf: (id) => (employees.some((e) => e.id === id) ? employeeName(employees, id) : 'another person'),
+              // A unit taken out of the fleet while it was checked out here is still in gone. One neither has is named as such.
+              unitOf: (id) => (id === undefined ? undefined : (equipment.find((e) => e.id === id) ?? r.gone[id])?.unit) ?? 'a unit no longer in the fleet',
               now: Date.now(),
             },
           );
@@ -1931,12 +1935,16 @@ export const useStore = create<Store>()(
             const id = key.slice('equipment:'.length);
             const unit = equipment.find((e) => e.id === id);
             if (!unit) continue;
-            // What was sent, when the phone still holds that version: a raise the company did not take is said as such.
-            const sent = revOf(unit) === rev ? unit.status : undefined;
+            // What was sent, when the phone still holds that version: a raise the company did not take is said as such. A
+            // floor of ready is always one, since nothing open there backs it: changed here since it was sent, the
+            // status the phone shows before this answer names it, when that is worse than ready.
+            const sent = revOf(unit) === rev ? unit.status : floor === 'ready' && unit.status !== 'ready' ? unit.status : undefined;
             // The server's status, raised to the floor: either the server's version again, or a raise sent next round.
             const status = worseStatus(r.units[id]?.status ?? floor, floor);
             equipment = equipment.map((e) => (e.id === id ? { ...e, status } : e));
-            said.push({ id: `${key}@floor@${rev}`, at: now, words: floorWords(unit.unit, floor, sent) });
+            // With nothing to name, a floor of ready says nothing: the unit shows ready here and at the company.
+            const words = floorWords(unit.unit, floor, sent);
+            if (words) said.push({ id: `${key}@floor@${rev}`, at: now, words });
           }
           set({ equipment, receiving: { ...r, sent: marks, notices: withNotices(r.notices, said, now) } });
         },
