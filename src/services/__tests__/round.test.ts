@@ -555,7 +555,7 @@ describe('the company’s records, every kind within the window', () => {
     };
 
     // A supervisor's phone reads 70 days back. The old checklist comes, as it was written since, and goes after the catch-up.
-    const boss = await signIn({ role: 'supervisor', name: AVERY });
+    const boss = await signIn({ role: 'supervisor', name: AVERY, person: null, personFrom: null });
     const seventyDays = boss.keepFrom(NOW, 'supervisor');
     expect(boss.all).toEqual([`all, since ${seventyDays}`, `all, since ${seventyDays}`]);
     expect(boss.came).toEqual(['in-mid', 'in-old', 'in-recent']);
@@ -564,7 +564,7 @@ describe('the company’s records, every kind within the window', () => {
     expect(boss.budgets).toEqual([8_388_608]);
 
     // A crew sign-in reads 7 days back, the checklist from 20 days ago not at all; in a browser it keeps 1.5 MiB at most.
-    const crew = await signIn({ role: 'employee', name: LEE }, { people: [lee], web: true });
+    const crew = await signIn({ role: 'employee', name: LEE, person: null, personFrom: null }, { people: [lee], web: true });
     const sevenDays = crew.keepFrom(NOW, 'employee');
     expect(crew.all).toEqual([`all, since ${sevenDays}`, `all, since ${sevenDays}`]);
     expect(crew.came).toEqual(['in-old', 'in-recent']);
@@ -752,7 +752,7 @@ describe('the company’s records, every kind within the window', () => {
   it('a first catch-up before the account opens trims nothing of the sign-in’s person', async () => {
     // Lee Park's crew sign-in, on a phone whose roster does not have Lee yet: the account cannot open.
     const { app, useStore, stop } = phone();
-    const server = company(app, { standing: { role: 'employee', name: LEE } });
+    const server = company(app, { standing: { role: 'employee', name: LEE, person: null, personFrom: null } });
     // A month-old checklist of Lee's, which Lee's sign-in sent, and one of Bo Lark's, which the company corrected yesterday.
     server.hold('inspection', checklist('in-lee', 'emp-lee', NOW - 30 * DAY), { at: NOW - 30 * DAY, own: true });
     server.hold('inspection', checklist('in-bo', 'emp-bo', NOW - 30 * DAY), { at: NOW - DAY });
