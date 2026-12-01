@@ -4,8 +4,9 @@
 // go by the store's own rules. Shift detail offers a correction of someone else's shift only once the store
 // would take it (shiftCorrectionProblem, which editShiftTimes asks too), and says why meanwhile. And a
 // checklist offers its maintenance request to its maker or a supervisor whenever the store would take one
-// (requestTargetProblem), so a supervisor can act on an open Bad Order the Crew board lists. Everyone and
-// everything here is made up.
+// (requestTargetProblem), so a supervisor can act on an open Bad Order the Crew board lists; once there is a
+// request, it links to it by the same lookup. A supervisor's power on both screens is the phone's
+// (useSupervisorHere), never the role on the person's record alone. Everyone and everything here is made up.
 import type { AreaExam, Employee, Equipment, Inspection, Mrf, Shift } from '../../domain/types';
 import type { RootStackParamList } from '../../navigation/types';
 
@@ -36,14 +37,17 @@ const { MrfFormScreen } = require('../equipment/MrfFormScreen') as typeof import
 const { AreaExamDetailScreen } = require('../exam/AreaExamDetailScreen') as typeof import('../exam/AreaExamDetailScreen');
 const { ShiftDetailScreen } = require('../hours/ShiftDetailScreen') as typeof import('../hours/ShiftDetailScreen');
 const { shiftCorrectionProblem, useStore } = require('../../store/useStore') as typeof import('../../store/useStore');
+const { freshReceiving } = require('../../domain/receive') as typeof import('../../domain/receive');
 const { CHECKLIST_ID } = require('../../domain/templates') as typeof import('../../domain/templates');
 const { CA_RULES } = require('../../domain/time') as typeof import('../../domain/time');
 const act = (React as unknown as { act: (fn: () => Promise<void> | void) => Promise<void> }).act;
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const h = React.createElement as (type: unknown, props?: object | null, ...children: unknown[]) => React.ReactElement;
 
-const ON_THIS_PHONE = 'This record is no longer on this phone. It is on the office dashboard.';
-const IN_THIS_BROWSER = 'This record is no longer in this browser. It is on the office dashboard.';
+// The gone notice is the spec's sentence in two lines, split at its full stop: a title, and where the record is.
+const ON_THIS_PHONE = 'This record is no longer on this phone.';
+const IN_THIS_BROWSER = 'This record is no longer in this browser.';
+const ON_THE_DASHBOARD = 'It is on the office dashboard.';
 
 const SAM: Employee = { id: 'emp-sam', firstName: 'Sam', lastName: 'Ortiz', role: 'employee', active: true };
 const ANA: Employee = { id: 'emp-ana', firstName: 'Ana', lastName: 'Diaz', role: 'employee', active: true };
@@ -108,7 +112,7 @@ function shiftOf(person: Employee, startedAgo: number, more: Partial<Shift> = {}
 }
 
 type Records = { inspections?: Inspection[]; exams?: AreaExam[]; mrfs?: Mrf[]; shifts?: Shift[]; equipment?: Equipment[]; employees?: Employee[] };
-/** A phone with this person signed in, or nobody, holding these records and no others. */
+/** A phone with this person signed in, or nobody, holding these records and no others. It is joined to no company. */
 function phone(who: Employee | null, records: Records = {}) {
   useStore.getState().ensureSeeded();
   useStore.setState({
@@ -122,7 +126,22 @@ function phone(who: Employee | null, records: Records = {}) {
     shifts: [],
     opLogs: [],
     toast: null,
+    connectedCompany: null,
+    syncedWith: null,
+    receiving: null,
     ...records,
+  });
+}
+/**
+ * The phone is joined to Test Pit A with this person's company sign-in, and the company's roster has that
+ * sign-in in this role, as the round's standing read last found. The role on the person's own record is
+ * whatever the phone's roster says.
+ */
+function joinedAs(person: Employee, role: Employee['role']) {
+  useStore.setState({
+    connectedCompany: { id: 'c-test-a', name: 'Test Pit A', role, userId: `u-${person.id}` },
+    syncedWith: 'c-test-a',
+    receiving: { ...freshReceiving('c-test-a', role), name: { firstName: person.firstName, lastName: person.lastName }, caughtUpAt: Date.now() - HOUR },
   });
 }
 
@@ -223,6 +242,14 @@ async function type(id: string, text: string) {
   if (!node) throw new Error(`No ${id} on the screen.`);
   await act(async () => (propOf(node, 'onChangeText') as (value: string) => void)(text));
 }
+/** The views that carry these words as one line of text. */
+const saying = (words: string) => root!.container.queryAll((n) => lineOf(n.props.children) === words);
+/** Tap a button by the words on it. */
+async function tapWords(words: string) {
+  const [node] = saying(words);
+  if (!node) throw new Error(`Nothing says ${words}.`);
+  await act(async () => (propOf(node, 'onPress') as () => void)());
+}
 
 /** Each detail screen: the route of a record that is not on the phone, its title then, and the record's own page. */
 const SCREENS: { screen: Detail; missing: object; title: string; own: string }[] = [
@@ -240,6 +267,7 @@ describe('a detail screen whose record is no longer on the phone', () => {
       const { here } = await opened(screen, missing as never);
       expect(here()).toBe(screen);
       expect(shown(ON_THIS_PHONE)).toBe(true);
+      expect(shown(ON_THE_DASHBOARD)).toBe(true);
       expect(shown(IN_THIS_BROWSER)).toBe(false);
       expect(byId('record-gone')).toHaveLength(1);
       expect(byId(own)).toHaveLength(0);
@@ -254,10 +282,43 @@ describe('a detail screen whose record is no longer on the phone', () => {
     phone(LEE);
     const navigation = await openedInBrowser(screen, missing as never);
     expect(shown(IN_THIS_BROWSER)).toBe(true);
+    expect(shown(ON_THE_DASHBOARD)).toBe(true);
     expect(shown(ON_THIS_PHONE)).toBe(false);
     expect(shown(title)).toBe(true);
     await tap('back');
     expect(navigation.goBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('the gone page says where the record is in two lines', async () => {
+    /** The notice that carries these words as its title: what it was given for a title, and for a body. */
+    const noticeTitled = (words: string) => {
+      const [line] = saying(words);
+      return line ? { title: propOf(line, 'title'), body: propOf(line, 'body') } : null;
+    };
+    for (const { screen, missing } of SCREENS) {
+      phone(LEE);
+      await opened(screen, missing as never);
+      // One notice, as the app's other notices are: the title says the record is not here, the body where it is.
+      expect(noticeTitled(ON_THIS_PHONE)).toEqual({ title: 'This record is no longer on this phone.', body: 'It is on the office dashboard.' });
+      expect(saying(ON_THIS_PHONE)).toHaveLength(1);
+      expect(saying(ON_THE_DASHBOARD)).toHaveLength(1);
+      // The spec's sentence, split at its full stop: it is not also there as one line.
+      expect(shown(`${ON_THIS_PHONE} ${ON_THE_DASHBOARD}`)).toBe(false);
+      await act(async () => root!.unmount());
+      root = null;
+
+      // In a browser the title is a browser's, and the body is the same.
+      await openedInBrowser(screen, missing as never);
+      expect(noticeTitled(IN_THIS_BROWSER)).toEqual({ title: 'This record is no longer in this browser.', body: 'It is on the office dashboard.' });
+      expect(saying(IN_THIS_BROWSER)).toHaveLength(1);
+      expect(saying(ON_THE_DASHBOARD)).toHaveLength(1);
+      expect(shown(`${IN_THIS_BROWSER} ${ON_THE_DASHBOARD}`)).toBe(false);
+      expect(shown(ON_THIS_PHONE)).toBe(false);
+      await act(async () => root!.unmount());
+      root = null;
+      os?.restore();
+      os = null;
+    }
   });
 
   it.each([
@@ -275,16 +336,19 @@ describe('a detail screen whose record is no longer on the phone', () => {
     await nowHolds({ [list]: [] });
     expect(byId(own)).toHaveLength(0);
     expect(shown(ON_THIS_PHONE)).toBe(true);
+    expect(shown(ON_THE_DASHBOARD)).toBe(true);
 
     await nowHolds({ [list]: records[list] } as Records);
     expect(byId(own)).not.toHaveLength(0);
     expect(shown(ON_THIS_PHONE)).toBe(false);
+    expect(shown(ON_THE_DASHBOARD)).toBe(false);
   });
 
   it.each(SCREENS)('still draws nothing with nobody signed in ($screen)', async ({ screen, missing, own }) => {
     phone(null);
     await opened(screen, missing as never);
     expect(shown(ON_THIS_PHONE)).toBe(false);
+    expect(shown(ON_THE_DASHBOARD)).toBe(false);
     expect(byId('record-gone')).toHaveLength(0);
     expect(byId(own)).toHaveLength(0);
     expect(byId('back')).toHaveLength(0);
@@ -388,6 +452,24 @@ describe('correcting someone else’s shift', () => {
     expect(useStore.getState().editShiftTimes(open.id, { clockIn: open.clockIn.at - HOUR }, 'Came in early')).toEqual({ ok: false, error: NOBODY });
     expect(useStore.getState().shifts).toEqual([open]);
   });
+
+  it('Shift detail names nobody when the shift’s person is not on this phone’s roster', async () => {
+    const NOBODY = 'This person is still on this shift. Correct it once they have clocked out.';
+    // Sam's open shift is on Lee's phone, and Sam is not on its roster: taken off, or not read yet.
+    const open = shiftOf(SAM, 2 * HOUR);
+    phone(LEE, { shifts: [open], employees: [ANA, LEE] });
+    await opened('ShiftDetail', { shiftId: open.id });
+    expect(byId('shift-detail')).not.toHaveLength(0);
+    // The footer is the store's own sentence, and the correction is not offered.
+    expect(shown(NOBODY)).toBe(true);
+    expect(byId('edit-times')).toHaveLength(0);
+    // No name stands in for the one the roster does not hold: that is the only line that speaks of the shift.
+    const lines = root!.container
+      .queryAll((n) => typeof lineOf(n.props.children) === 'string')
+      .map((n) => lineOf(n.props.children) as string)
+      .filter((line) => line.includes('still on this shift'));
+    expect([...new Set(lines)]).toEqual([NOBODY]);
+  });
 });
 
 describe('the maintenance request for someone else’s checklist', () => {
@@ -410,6 +492,42 @@ describe('the maintenance request for someone else’s checklist', () => {
     // One request for a checklist: the button is gone, and the request is a tap away.
     expect(byId('detail-send-mrf')).toHaveLength(0);
     expect(shown(`See maintenance request #${sent!.number}`)).toBe(true);
+  });
+
+  it('a checklist that a request on the phone names shows the link to it, though the checklist does not name it back yet', async () => {
+    // Sam's request for the checklist is on this phone, and the checklist as this phone holds it names no request:
+    // the two come from the company as records of their own.
+    for (const person of [LEE, SAM, ANA]) {
+      phone(person, { inspections: [checklist()], mrfs: [requestOf({ inspectionId: 'insp-sam' })] });
+      expect(useStore.getState().inspections[0]?.mrfId).toBeUndefined();
+      const { ref } = await opened('InspectionDetail', { inspectionId: 'insp-sam' });
+      expect(byId('inspection-detail')).not.toHaveLength(0);
+      // The link is there, by the lookup that keeps a second request from being sent.
+      expect(shown('See maintenance request #7')).toBe(true);
+      expect(byId('detail-send-mrf')).toHaveLength(0);
+      // It opens that request.
+      await tapWords('See maintenance request #7');
+      expect(ref.getCurrentRoute()).toMatchObject({ name: 'MrfDetail', params: { mrfId: 'mrf-sam' } });
+      expect(byId('mrf-detail')).not.toHaveLength(0);
+      await act(async () => root!.unmount());
+      root = null;
+    }
+
+    // A request about the same unit that names no checklist, or another one, is not this checklist's.
+    phone(LEE, { inspections: [checklist()], mrfs: [requestOf(), requestOf({ id: 'mrf-other', number: 8, inspectionId: 'insp-other' })] });
+    await opened('InspectionDetail', { inspectionId: 'insp-sam' });
+    expect(shown('See maintenance request #7')).toBe(false);
+    expect(shown('See maintenance request #8')).toBe(false);
+    expect(byId('detail-send-mrf')).toHaveLength(1);
+    await act(async () => root!.unmount());
+    root = null;
+
+    // The request the checklist names comes first, as in the store's lookup.
+    phone(LEE, { inspections: [checklist({ mrfId: 'mrf-named' })], mrfs: [requestOf({ inspectionId: 'insp-sam' }), requestOf({ id: 'mrf-named', number: 9 })] });
+    await opened('InspectionDetail', { inspectionId: 'insp-sam' });
+    expect(shown('See maintenance request #9')).toBe(true);
+    expect(shown('See maintenance request #7')).toBe(false);
+    expect(byId('detail-send-mrf')).toHaveLength(0);
   });
 
   it('is not offered to someone of the crew who did not sign the checklist', async () => {
@@ -449,5 +567,43 @@ describe('the maintenance request for someone else’s checklist', () => {
     await opened('InspectionDetail', { inspectionId: 'insp-sam' });
     expect(byId('inspection-detail')).not.toHaveLength(0);
     expect(byId('detail-send-mrf')).toHaveLength(0);
+  });
+});
+
+describe('a supervisor’s powers on a detail screen', () => {
+  const STILL_ON = 'Sam Ortiz is still on this shift. Correct it once they have clocked out.';
+
+  it('on a phone whose company sign-in is crew, a person whose record says supervisor is offered nothing of a supervisor’s', async () => {
+    // Lee's record on the phone says supervisor. The phone is joined to its company with Lee's own sign-in, and
+    // the company's roster has that sign-in as crew: the company would take no supervisor's change from it.
+    const open = shiftOf(SAM, 2 * HOUR);
+    phone(LEE, { inspections: [checklist()], shifts: [open] });
+    joinedAs(LEE, 'employee');
+    expect(useStore.getState().employees.find((e) => e.id === LEE.id)?.role).toBe('supervisor');
+    expect(useStore.getState().receiving).toMatchObject({ company: 'c-test-a', role: 'employee' });
+
+    // Someone else's Bad Order with no request: the request is not Lee's to send.
+    await opened('InspectionDetail', { inspectionId: 'insp-sam' });
+    expect(byId('inspection-detail')).not.toHaveLength(0);
+    expect(shown('Checked by Sam Ortiz')).toBe(true);
+    expect(byId('detail-send-mrf')).toHaveLength(0);
+    await act(async () => root!.unmount());
+    root = null;
+
+    // Someone else's open shift: no correction, and not the notice that stands in for it either.
+    await opened('ShiftDetail', { shiftId: open.id });
+    expect(byId('shift-detail')).not.toHaveLength(0);
+    expect(byId('edit-times')).toHaveLength(0);
+    expect(shown(STILL_ON)).toBe(false);
+
+    // It is the sign-in's role that decides. Once the company has that sign-in as a supervisor's, the same
+    // person on the same phone is told why the shift waits, and is offered the request.
+    await act(async () => joinedAs(LEE, 'supervisor'));
+    expect(shown(STILL_ON)).toBe(true);
+    expect(byId('edit-times')).toHaveLength(0);
+    await act(async () => root!.unmount());
+    root = null;
+    await opened('InspectionDetail', { inspectionId: 'insp-sam' });
+    expect(byId('detail-send-mrf')).toHaveLength(1);
   });
 });
