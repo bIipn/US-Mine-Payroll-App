@@ -438,8 +438,8 @@ export interface PeopleWrites {
   deleteRow: (rowId: string) => Promise<unknown>;
   /** Say which person a row is for (`employee_id`), in a write of its own. */
   linkRow: (rowId: string, personId: string) => Promise<Linked>;
-  /** Clear the time a row's account reads its person's hours from (`person_from`). */
-  clearFrom: (rowId: string) => Promise<unknown>;
+  /** Clear the time a row's account reads its person's hours from (`person_from`), only while the row still has the account and the person the page showed. */
+  clearFrom: (rowId: string, userId: string | null, employeeId: string | null | undefined) => Promise<unknown>;
 }
 
 /**
@@ -498,6 +498,16 @@ function halfAdded(missed: readonly Adding[], why: string | undefined, finishabl
  * A link that fails undoes nothing and is not said as the addition failing:
  * the person was added, the sign-in was not linked, and Link to stays beside
  * their name (`linkLeft`).
+ *
+ * Each name's plan was made alone (`planAdd`), so two names of one list can
+ * both be for one person. A row is therefore linked only when the page's own
+ * matching gives it that person beside every row of the list (`rowIsFor`):
+ * over the two rosters as they are when the link is written, and as they will
+ * be once the rest of the list is saved, since someone saved later can be a
+ * second person the row's name fits. Any other row is left with no link, and
+ * nothing is said of it: Link to is offered beside it once someone joins on
+ * it, if one person fits it then. A row is tried once, so one row put back on
+ * for two names of the list is linked once.
  */
 export async function addPeople(io: PeopleWrites, rosters: Rosters, adding: readonly Adding[], ids: Ids): Promise<Told> {
   const toWrite: { add: Adding; person: Employee }[] = [];
@@ -531,6 +541,13 @@ export async function addPeople(io: PeopleWrites, rosters: Rosters, adding: read
   let why: string | undefined;
   const writes = new Map(toWrite.map((w) => [w.add, w.person]));
   const links: LinkDone[] = [];
+  // The sign-in roster as it now is: the rows put back on, and the new rows beside the ones there were.
+  const backOn = new Set([...reuse.values()].map((r) => r.id));
+  const rowsNow = [...rosters.rows.filter((r) => !made.some((m) => m.id === r.id)).map((r) => (backOn.has(r.id) ? { ...r, active: true } : r)), ...made];
+  // The app's roster as it now is, with each person once they are saved; and whose row each is once the whole list is saved.
+  let peopleNow: readonly Employee[] = rosters.people;
+  const matchThen = matchRows(rowsNow, withPeople(rosters.people, toWrite.map((w) => w.person)));
+  const tried = new Set<string>();
   for (const add of adding) {
     // Whose row it is: the person written now, or the one the app has already.
     let person = add.plan.kind === 'in_app' ? add.plan.person : undefined;
@@ -546,10 +563,15 @@ export async function addPeople(io: PeopleWrites, rosters: Rosters, adding: read
       }
       ids.saved(add);
       person = write;
+      peopleNow = withPeople(peopleNow, [write]);
     }
     // The row is their own put back on, or the one new row of their name.
     const row = reuse.get(add) ?? rowNamed(made, add);
-    if (person && row) links.push(await linkAfter(io, row, person, true));
+    if (!person || !row || tried.has(row.id)) continue;
+    // Only the row the page's own matching gives this person is linked to them: as the rosters now are, and once the rest of the list is saved.
+    if (!rowIsFor(matchRows(rowsNow, peopleNow).get(row.id), person) || !rowIsFor(matchThen.get(row.id), person)) continue;
+    tried.add(row.id);
+    links.push(await linkAfter(io, row, person, true));
   }
   const notes = links.flatMap((l) => (l.said ? [l.said] : []));
   const left = links.flatMap((l) => (l.left ? [l.left] : []));
@@ -825,6 +847,19 @@ function pairIn(rows: readonly RosterRow[], match: RowMatch, rowId: string): Emp
   return linkedTo(rows, match.person.id, rowId) ? undefined : match.person;
 }
 
+/**
+ * Whether the page's own matching gives a row this one person (`match`, from `matchRows` over every row), with no
+ * other row written exactly like it. Whether another row of the company names the person already is left to the
+ * server, whose refusal is said (`taken`).
+ */
+const rowIsFor = (match: RowMatch | undefined, person: Employee) => match?.kind === 'person' && !match.shared && match.person.id === person.id;
+
+/** The people with these written: each in place of the one of their id, or added. */
+function withPeople(people: readonly Employee[], written: readonly Employee[]): Employee[] {
+  const byId = new Map(written.map((p) => [p.id, p]));
+  return [...people.filter((e) => !byId.has(e.id)), ...byId.values()];
+}
+
 /** The one row of a name among rows just written: two written alike are never told apart by a guess. */
 function rowNamed(rows: readonly RosterRow[], name: PersonName): RosterRow | undefined {
   const alike = rows.filter((r) => sameName(rowPerson(r), name.firstName, name.lastName));
@@ -950,10 +985,14 @@ export function earlierHours(people: readonly Employee[], row: RosterRow): { nam
   return { name: person ? personName(person) : rowName(row), from: row.person_from };
 }
 
-/** Show earlier hours, once asked: the row's `person_from` is cleared, so its account reads all that was recorded for its person. */
-export async function showEarlier(io: PeopleWrites, row: Pick<RosterRow, 'id'>): Promise<Told> {
+/**
+ * Show earlier hours, once asked: the row's `person_from` is cleared, so its account reads all that was recorded
+ * for its person. The write is for the account and the person the row had when the page asked (`row`, as the
+ * page holds it): a row another account has joined on since is not written, and the page says it has changed.
+ */
+export async function showEarlier(io: PeopleWrites, row: Pick<RosterRow, 'id' | 'user_id' | 'employee_id'>): Promise<Told> {
   try {
-    await io.clearFrom(row.id);
+    await io.clearFrom(row.id, row.user_id, row.employee_id);
   } catch (e) {
     return { tone: 'bo', text: messageOf(e) };
   }

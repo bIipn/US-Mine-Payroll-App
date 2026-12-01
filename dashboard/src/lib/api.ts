@@ -297,9 +297,15 @@ export async function linkRosterRow(id: string, employeeId: string): Promise<Lin
 /**
  * Let a row's account read the time and leave recorded for its person before the account joined: `person_from`,
  * which the server sets at every claim, is cleared. Nothing else on the row changes.
+ *
+ * It is written only while the row still has the account and the person the page showed when it asked (`userId`,
+ * `employeeId`). The page holds the roster as it last read it: an account let go since, with another joined in
+ * its place, has a `person_from` of its own, which nobody was asked about. Such a row counts as changed, as does
+ * one the page showed with no account or no person, which has nobody to show anything.
  */
-export async function showEarlierHours(id: string): Promise<void> {
-  const { data, error } = await supabase.from('roster').update({ person_from: null }).eq('id', id).select('id');
+export async function showEarlierHours(id: string, userId: string | null | undefined, employeeId: string | null | undefined): Promise<void> {
+  if (!userId || !employeeId) throw dataProblem({ code: 'PT404' }, 'Changing the roster');
+  const { data, error } = await supabase.from('roster').update({ person_from: null }).eq('id', id).eq('user_id', userId).eq('employee_id', employeeId).select('id');
   if (error) throw dataProblem(error, 'Changing the roster');
   if (noRowChanged(data)) throw dataProblem({ code: 'PT404' }, 'Changing the roster');
 }

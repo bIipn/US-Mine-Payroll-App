@@ -418,11 +418,43 @@ describe('the roster on a server with the link’s two columns, and on one from 
     expect(db.roster[0].employee_id).toBe('emp_park');
   });
 
+  const CHANGED = 'Changing the roster did not work: it was not found. Someone may have changed it. Reload the page.';
+
   it('clears person_from for Show earlier hours, and nothing else on the row', async () => {
     serve(true, [linked], ['emp_ortiz']);
-    await showEarlierHours(row.id);
+    await showEarlierHours(row.id, 'user-ortiz', 'emp_ortiz');
     expect(db.roster).toEqual([{ ...linked, person_from: null }]);
-    await expect(showEarlierHours('row-gone')).rejects.toThrow('Changing the roster did not work: it was not found. Someone may have changed it. Reload the page.');
+    await expect(showEarlierHours('row-gone', 'user-ortiz', 'emp_ortiz')).rejects.toThrow(CHANGED);
+  });
+
+  it('shows earlier hours only to the account, and for the person, the page asked about', async () => {
+    // The page read the row with one account on it. That account was let go since and another joined on the row:
+    // the server set person_from for the new claim, and nobody was asked about that account.
+    const LATER = '2026-11-19T15:00:00.000Z';
+    const other = { ...linked, user_id: 'user-other', claimed_at: LATER, person_from: LATER };
+    serve(true, [other], ['emp_ortiz']);
+    await expect(showEarlierHours(row.id, 'user-ortiz', 'emp_ortiz')).rejects.toThrow(CHANGED);
+    expect(db.roster).toEqual([other]);
+    // Nobody is on the row now.
+    const free = { ...linked, user_id: null, claimed_at: null, person_from: null };
+    serve(true, [free], ['emp_ortiz']);
+    await expect(showEarlierHours(row.id, 'user-ortiz', 'emp_ortiz')).rejects.toThrow(CHANGED);
+    expect(db.roster).toEqual([free]);
+    // The same account, on a row that names another person now.
+    const theirs = { ...linked, employee_id: 'emp_park' };
+    serve(true, [theirs], ['emp_ortiz', 'emp_park']);
+    await expect(showEarlierHours(row.id, 'user-ortiz', 'emp_ortiz')).rejects.toThrow(CHANGED);
+    expect(db.roster).toEqual([theirs]);
+    // A row the page holds with no account, or no person, has nobody to show anything: nothing is written, even on a row that has none now.
+    const nobody = { ...linked, user_id: null, claimed_at: null };
+    serve(true, [nobody], ['emp_ortiz']);
+    await expect(showEarlierHours(row.id, null, 'emp_ortiz')).rejects.toThrow(CHANGED);
+    expect(db.roster).toEqual([nobody]);
+    const unnamed = { ...linked, employee_id: null };
+    serve(true, [unnamed], ['emp_ortiz']);
+    await expect(showEarlierHours(row.id, 'user-ortiz', null)).rejects.toThrow(CHANGED);
+    await expect(showEarlierHours(row.id, 'user-ortiz', undefined)).rejects.toThrow(CHANGED);
+    expect(db.roster).toEqual([unnamed]);
   });
 });
 

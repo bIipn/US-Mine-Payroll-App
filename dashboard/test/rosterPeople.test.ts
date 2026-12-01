@@ -138,8 +138,8 @@ function writes(
       if (said instanceof Error) throw said;
       return said ?? 'linked';
     },
-    clearFrom: async (rowId) => {
-      log.push(`earlier ${rowId}`);
+    clearFrom: async (rowId, userId, employeeId) => {
+      log.push(`earlier ${rowId} ${userId} ${employeeId}`);
       if (fail.earlier) throw fail.earlier;
     },
   };
@@ -994,6 +994,110 @@ describe('linking a sign-in row to its person', () => {
     expect(again.log).toEqual([`update row ${named.id} {"active":true,"role":"employee","title":null}`, 'person emp_quinn']);
   });
 
+  /** A list as the page adds it: each name’s plan is made alone (`planAdd`), with the answer given for it. */
+  const listOf = (rosters: Rosters, typed: readonly { firstName: string; lastName: string }[], answer?: 'back') =>
+    typed.map((t) => ({ ...t, role: 'employee' as const, plan: planAdd(rosters, t), ...(answer ? { answer } : null) }));
+  const linksOf = (log: readonly string[]) => log.filter((l) => l.startsWith('link'));
+
+  it('links a list’s row only to the person the page’s own matching gives it, whichever name comes first', async () => {
+    // Riley J Quinn is in the app with no row, and a list names them twice: with the middle initial and without.
+    const rosters = both([quinn]);
+    const names = [{ firstName: 'Riley', lastName: 'Quinn' }, { firstName: 'Riley J', lastName: 'Quinn' }];
+    for (const typed of [names, [...names].reverse()]) {
+      const list = listOf(rosters, typed);
+      // Each plan is made alone, so each says the app has them already: the same one person.
+      expect(list.map((a) => a.plan)).toEqual([{ kind: 'in_app', person: quinn }, { kind: 'in_app', person: quinn }]);
+      const w = writes({}, LINKED);
+      const told = await addPeople(w.io, rosters, list, ids());
+      // Beside each other, the row with their name exactly is theirs and the looser one is nobody’s: only that row is linked.
+      expect(w.log).toEqual([`add rows ${typed.map((t) => `${t.firstName} ${t.lastName}`).join(', ')}`, 'link row-riley-j-quinn emp_quinn']);
+      // Nothing is said of the row left alone: nobody has joined on it, and the page lists it as not in the app.
+      expect(told).toEqual({ tone: 'ok', text: '2 people are on the roster.' });
+      const rows = typed.map((t) => unlinked({ first_name: t.firstName, last_name: t.lastName }));
+      const match = matchRows(rows, [quinn]);
+      expect(match.get('row-riley-j-quinn')).toMatchObject({ kind: 'person', person: quinn });
+      expect(match.get('row-riley-quinn')).toEqual({ kind: 'none' });
+    }
+  });
+
+  it('links one row when two names of a list bring back the same person, whichever comes first', async () => {
+    const off = { ...quinn, active: false };
+    const names = [{ firstName: 'Riley', lastName: 'Quinn' }, { firstName: 'Riley J', lastName: 'Quinn' }];
+    for (const typed of [names, [...names].reverse()]) {
+      const list = listOf(both([off]), typed, 'back');
+      expect(list.map((a) => a.plan)).toEqual([{ kind: 'ask', person: off }, { kind: 'ask', person: off }]);
+      const w = writes({}, LINKED);
+      await addPeople(w.io, both([off]), list, ids());
+      // They are brought back once for each name, and the one row with their name exactly is linked to them.
+      expect(w.log.filter((l) => l.startsWith('person'))).toEqual(['person emp_quinn', 'person emp_quinn']);
+      expect(linksOf(w.log)).toEqual(['link row-riley-j-quinn emp_quinn']);
+    }
+
+    // Their own row was taken off: both names put that one row back on, and its link is written once.
+    const theirs = unlinked({ first_name: 'Riley J', last_name: 'Quinn', active: false, user_id: 'user-quinn', claimed_at: JOINED, person_from: JOINED });
+    const held = both([off], [theirs]);
+    const onto = listOf(held, [{ firstName: 'Riley', lastName: 'Quinn' }, { firstName: 'Riley J.', lastName: 'Quinn' }], 'back');
+    expect(onto.map((a) => a.plan)).toEqual([{ kind: 'ask', person: off }, { kind: 'ask', person: off }]);
+    const w = writes({}, LINKED);
+    await addPeople(w.io, held, onto, ids());
+    expect(linksOf(w.log)).toEqual([`link ${theirs.id} emp_quinn`]);
+  });
+
+  it('links no row of a list that someone saved later in the list makes two people’s', async () => {
+    // Sam Ortiz Jr is in the app with no row. “Sam Ortiz” fits him alone, until the list’s own Sam Ortiz Sr is in the app too.
+    const son = person('emp_son', 'Sam', 'Ortiz Jr');
+    const rosters = both([son]);
+    const names = [{ firstName: 'Sam', lastName: 'Ortiz' }, { firstName: 'Sam', lastName: 'Ortiz Sr' }];
+    for (const typed of [names, [...names].reverse()]) {
+      const list = listOf(rosters, typed);
+      expect(list.map((a) => a.plan.kind).sort()).toEqual(['in_app', 'new']);
+      const w = writes({}, LINKED);
+      await addPeople(w.io, rosters, list, ids('emp_sr'));
+      // With both in the app the looser row is not one person’s, so it is linked to neither, in either order.
+      expect(linksOf(w.log)).toEqual(['link row-sam-ortiz-sr emp_sr']);
+      const rows = typed.map((t) => unlinked({ first_name: t.firstName, last_name: t.lastName }));
+      expect(matchRows(rows, [son, w.saved[0]]).get('row-sam-ortiz')).toEqual({ kind: 'none' });
+    }
+  });
+
+  it('links no row that is one person’s only once someone later in the list is saved: that save can fail', async () => {
+    // Two rows fit Sam Ortiz Jr alone, so neither is his, until Sam Ortiz Sr is in the app and “Sam Ortiz” fits two.
+    const son = person('emp_son', 'Sam', 'Ortiz Jr');
+    const rosters = both([son]);
+    const list = listOf(rosters, [{ firstName: 'Sam', lastName: 'Ortiz Jr.' }, { firstName: 'Sam', lastName: 'Ortiz' }, { firstName: 'Sam', lastName: 'Ortiz Sr' }]);
+    expect(list.map((a) => a.plan.kind)).toEqual(['in_app', 'in_app', 'new']);
+    // The father is not saved: the app’s roster stays as it was, and by it neither row is the son’s.
+    const w = writes({ person: () => ({ ok: false, changed: false, words: NO_SIGNAL }) }, LINKED);
+    await addPeople(w.io, rosters, list, ids('emp_sr'));
+    expect(w.log).toEqual(['add rows Sam Ortiz Jr., Sam Ortiz, Sam Ortiz Sr', 'person emp_sr']);
+    const rows = list.map((a) => unlinked({ first_name: a.firstName, last_name: a.lastName }));
+    expect([...matchRows(rows, [son]).values()]).toEqual([{ kind: 'none' }, { kind: 'none' }, { kind: 'none' }]);
+  });
+
+  it('still asks the server when another row names the person already, and leaves a row put back on that another row is written exactly like', async () => {
+    // Another row names Sam Ortiz, and the page holds it: the link is still the server’s to refuse, and the page says so.
+    const theirs = unlinked({ id: 'row-old', first_name: 'Sam J', last_name: 'Ortiz', active: false, employee_id: 'emp_ortiz' });
+    const rosters = both([ortiz], [theirs]);
+    const taken = writes({ link: () => 'taken' }, LINKED);
+    expect(await addPeople(taken.io, rosters, listOf(rosters, [{ firstName: 'Sam', lastName: 'Ortiz' }]), ids())).toEqual({
+      tone: 'warn',
+      text: `Sam Ortiz is on the roster. In the app already. ${linkedElsewhereWords('Sam Ortiz')}`,
+    });
+    expect(linksOf(taken.log)).toEqual(['link row-sam-ortiz emp_ortiz']);
+
+    // Riley J Quinn’s own row is put back on beside a row written exactly like it. The two are both theirs by the
+    // page’s matching, so which is their one row is for a supervisor to say: Link to is beside the one an account holds.
+    const off = { ...quinn, active: false };
+    const own = unlinked({ first_name: 'Riley J', last_name: 'Quinn', active: false, user_id: 'user-quinn', claimed_at: JOINED, person_from: JOINED });
+    const twin = unlinked({ id: 'row-twin', first_name: 'Riley J', last_name: 'Quinn' });
+    const two = both([off], [own, twin]);
+    const w = writes({}, LINKED);
+    await addPeople(w.io, two, listOf(two, [{ firstName: 'Riley', lastName: 'Quinn' }], 'back'), ids());
+    expect(w.log).toEqual([`update row ${own.id} {"active":true,"role":"employee","title":null}`, 'person emp_quinn']);
+    const now = [{ ...own, active: true }, twin];
+    expect(linkOffer(now, now[0], matchRows(now, [quinn]).get(own.id))).toEqual(quinn);
+  });
+
   it('links after the person when an addition is finished from its row, or a request is let in on a new row', async () => {
     const row = unlinked({ first_name: 'Sam', last_name: 'Ortiz', title: 'Crusher' });
     const w = writes({}, LINKED);
@@ -1188,10 +1292,11 @@ describe('showing earlier hours', () => {
     expect(EARLIER_ANSWERS).toEqual({ yes: 'Show earlier hours', no: 'Cancel' });
   });
 
-  it('clears person_from on the row, and says phones get it', async () => {
+  it('clears person_from on the row, for the account and the person the page showed, and says phones get it', async () => {
     const w = writes({}, LINKED);
     expect(await showEarlier(w.io, claimed)).toEqual({ tone: 'ok', text: PEOPLE_SAVED });
-    expect(w.log).toEqual([`earlier ${claimed.id}`]);
+    // The write names the account and the person the question was about: a row another account holds now is not theirs to clear.
+    expect(w.log).toEqual([`earlier ${claimed.id} user-ortiz emp_ortiz`]);
     const failing = writes({ earlier: new Error(NO_SIGNAL) }, LINKED);
     expect(await showEarlier(failing.io, claimed)).toEqual({ tone: 'bo', text: NO_SIGNAL });
   });

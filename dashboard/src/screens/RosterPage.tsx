@@ -300,7 +300,7 @@ function useAppRoster() {
     updateRow: (id, patch) => updateRosterRow(id, patch),
     deleteRow: (id) => deleteRosterRow(id),
     linkRow: (id, personId) => linkRosterRow(id, personId),
-    clearFrom: (id) => showEarlierHours(id),
+    clearFrom: (id, userId, employeeId) => showEarlierHours(id, userId, employeeId),
   };
   const people = appPeople(employees, placeholders);
   /** People a page names only from the sign-in row of the account that sent their hours. */
