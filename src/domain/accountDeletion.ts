@@ -139,7 +139,11 @@ export interface DeletionInput {
   othersOnClock: number;
   /** The phone has read its company's records to the end (`receiving.caughtUpAt`): until then a round leaves some of its own changes out of what waits. */
   caughtUp: boolean;
-  sync: { online: boolean; waiting: number; notTaken: number; stuck: number; trouble: SendTrouble | null };
+  /**
+   * What waits, from the records row's status. `checking` once after a start, while the phone works out what it has
+   * sent (warmRevs): the counts are then the last it had, and nothing is decided on them.
+   */
+  sync: { online: boolean; waiting: number; notTaken: number; stuck: number; trouble: SendTrouble | null; checking: boolean };
   /** account_deletion_check's answer: being asked for, not asked yet, or asked and not answered. */
   check: DeletionCheckCompany[] | 'checking' | 'unknown' | 'failed';
   fmtTime: (ms: number) => string;
@@ -245,6 +249,12 @@ export const NO_SIGNAL_BLOCKER: Blocker = {
   title: 'This needs signal',
   body: 'Deleting your company sign-in is done on MineMuster’s server. Try again when you have signal. Nothing has been deleted.',
 };
+
+/** Said while the phone works out what it has sent, once after a start: what waits is not known until it has. */
+export const CHECKING_SENT = 'Checking what is sent on this phone. It takes a few seconds.';
+
+/** Until the phone knows what waits, nothing is deleted: the one thing that stops it then. */
+const CHECKING_SENT_BLOCKER: Blocker = { kind: 'checking', title: CHECKING_SENT, body: '' };
 
 /** The server did not answer what deleting the company sign-in means in each company: asked again before anything goes. */
 export const CHECK_FAILED_BLOCKER: Blocker = {
@@ -409,9 +419,10 @@ export function deletionPlan(input: DeletionInput): DeletionPlan {
 
   // ---- This phone ---------------------------------------------------------------------------------
   const sendsWithIt = serverToo && signIn.connected;
-  // Cleared only when nothing on it would be lost: until the phone has read the company's records to the end, some of its own changes are not counted as waiting.
+  // Cleared only when nothing on it would be lost: until the phone has read the company's records to the end, some of its own changes are not counted as waiting,
+  // and while it works out what it has sent, what waits is not known.
   const clearsPhone =
-    sendsWithIt && appAccount && input.caughtUp && input.otherAccounts === 0 && sync.waiting === 0 && sync.notTaken === 0 && sync.stuck === 0;
+    !sync.checking && sendsWithIt && appAccount && input.caughtUp && input.otherAccounts === 0 && sync.waiting === 0 && sync.notTaken === 0 && sync.stuck === 0;
   const phone: string[] = [];
   if (clearsPhone) {
     phone.push(`Everything on this phone has reached ${company}, so the phone is cleared too and goes back to how the app starts.`);
@@ -518,7 +529,8 @@ export function deletionPlan(input: DeletionInput): DeletionPlan {
     keeps,
     phone,
     warnings,
-    blockers,
+    // While the phone works out what it has sent, that alone stops it: nothing is decided on counts that may be out of date.
+    blockers: sync.checking ? [CHECKING_SENT_BLOCKER] : blockers,
     clearsPhone,
     needsPassword: serverToo && !passcode,
     ...(serverToo && !passcode ? { passwordLabel: `Password for ${signIn.email}` } : null),
@@ -527,8 +539,13 @@ export function deletionPlan(input: DeletionInput): DeletionPlan {
   };
 }
 
-/** What signing out of a phone joined to its company goes by: the deletion plan's input, as much of it as signing out needs. */
-export type SignOutInput = Pick<DeletionInput, 'now' | 'company' | 'openShift' | 'staleShift' | 'openUnit' | 'otherAccounts' | 'caughtUp' | 'sync' | 'fmtTime' | 'fmtDay'>;
+/**
+ * What signing out of a phone joined to its company goes by: the deletion plan's input, as much of it as signing out
+ * needs. The store counts what waits from the records themselves as it signs out, after a round, so it is never checking.
+ */
+export type SignOutInput = Pick<DeletionInput, 'now' | 'company' | 'openShift' | 'staleShift' | 'openUnit' | 'otherAccounts' | 'caughtUp' | 'fmtTime' | 'fmtDay'> & {
+  sync: Omit<DeletionInput['sync'], 'checking'>;
+};
 
 /**
  * What holds signing out of a phone joined to its company up, each with what to do, and what to look at

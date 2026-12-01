@@ -4,7 +4,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { CloudUpload, LogOut, OctagonAlert, RotateCcw, TriangleAlert } from '../../components/icons';
 import { Button, Divider, Notice, Panel, Sheet, Txt } from '../../components/ui';
-import { signOutWarnings, signOutWords, type Blocker } from '../../domain/accountDeletion';
+import { CHECKING_SENT, signOutWarnings, signOutWords, type Blocker } from '../../domain/accountDeletion';
 import { keepsTime } from '../../domain/company';
 import type { HeldReason } from '../../domain/receive';
 import type { Change } from '../../domain/sync';
@@ -85,10 +85,19 @@ export function SignOutHeldUp({ held, actions }: { held: HeldUp; actions: Blocke
 /**
  * Every record the company turned down that holds signing out up, with why: Done on More or not. From a
  * sign-in off its roster (`offRoster`), also every record waiting, none of which can reach it. Read as the
- * list above it is drawn, which follows the round.
+ * list above it is drawn, which follows the round. Once after a start, while the phone works out what it has
+ * sent, it says so in their place: listing them would work every version out at once on the screen's turn.
  */
 function TurnedDown({ offRoster }: { offRoster: boolean }) {
   const held = useStore((s) => s.receiving?.held);
+  const checking = useSyncStatus((s) => !!s.checking);
+  if (checking) {
+    return (
+      <Txt v="small" c={color.silica} testID="sign-out-checking">
+        {CHECKING_SENT}
+      </Txt>
+    );
+  }
   const records: { change: Change; reason: HeldReason | 'off_roster' }[] = [
     ...notTakenChanges().map((change) => ({ change, reason: held?.[change.key]?.reason ?? ('supervisor_only' as const) })),
     ...(offRoster

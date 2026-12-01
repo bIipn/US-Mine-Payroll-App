@@ -8,9 +8,12 @@ import { color, space } from '../theme/theme';
 import { WifiOff } from './icons';
 import { Txt } from './ui';
 
-/** What the strip says with no signal: that nothing is lost, and when it goes. */
-export function noSignalWords(server: boolean, waiting: number): string {
-  if (server && waiting > 0) {
+/**
+ * What the strip says with no signal: that nothing is lost, and when it goes. While the phone works out what it has
+ * sent (`checking`, once after a start), the count it last had may be out of date, so it gives none.
+ */
+export function noSignalWords(server: boolean, waiting: number, checking: boolean): string {
+  if (server && waiting > 0 && !checking) {
     return `No signal. ${waiting} ${waiting === 1 ? 'record is' : 'records are'} saved on this phone and will send when you are back in range.`;
   }
   return 'No signal. Everything you do is saved on this phone.';
@@ -27,6 +30,7 @@ export function SignalFrame({ children }: { children: React.ReactNode }) {
   const online = useSyncStatus((s) => s.online);
   const server = useSyncStatus((s) => s.server);
   const waiting = useSyncStatus((s) => s.waiting);
+  const checking = useSyncStatus((s) => !!s.checking);
   const insets = useSafeAreaInsets();
   const [height, setHeight] = useState(0);
   const below = online ? insets : { ...insets, top: Math.max(insets.top, height) };
@@ -41,7 +45,7 @@ export function SignalFrame({ children }: { children: React.ReactNode }) {
           onLayout={(e) => setHeight(Math.ceil(e.nativeEvent.layout.height))}
         >
           <WifiOff color={color.white} size={20} strokeWidth={2.5} />
-          <Txt v="smallStrong" c={color.white} style={styles.words}>{noSignalWords(server, waiting)}</Txt>
+          <Txt v="smallStrong" c={color.white} style={styles.words}>{noSignalWords(server, waiting, checking)}</Txt>
           {/* Light status bar icons on the dark strip. */}
           <StatusBar style="light" />
         </View>

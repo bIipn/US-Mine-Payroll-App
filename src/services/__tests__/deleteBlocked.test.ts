@@ -127,7 +127,7 @@ it('does not keep the deletion blocked for good by a record the server will neve
       otherAccounts: 0,
       othersOnClock: 0,
       caughtUp: r.caughtUpAt != null,
-      sync: { online: status.online, waiting: status.waiting, notTaken: status.notTaken, stuck: status.stuck, trouble: status.trouble },
+      sync: { online: status.online, waiting: status.waiting, notTaken: status.notTaken, stuck: status.stuck, trouble: status.trouble, checking: !!status.checking },
       check: [{ id: 'c-a', name: 'Test Pit A', role: 'supervisor', lastSupervisor: false, successors: [], canClose: false, closeFrom: null, running: 0 }],
       fmtTime: () => '',
       fmtDay: () => '',

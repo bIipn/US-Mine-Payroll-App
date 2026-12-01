@@ -460,6 +460,35 @@ describe('signing out of this phone', () => {
     expect(shown()).toContain('Already signed: a signed record is not changed.');
   });
 
+  it('while the phone works out what it has sent, says so in place of the records signing out would lose, and works none of them out', async () => {
+    const ref = await joinedPhone({ records: (me) => ({ shifts: [doneShift('sh-done', me)] }) });
+    // The company turned the shift down (signed on another phone first).
+    const change = waiting()[0];
+    await act(async () => useStore.getState().holdRefused([{ key: change.key, rev: change.rev, reason: 'signed' }], PIT_A.id));
+    await go(ref, 'Main', { screen: 'More' });
+    await press('sign-out');
+    // Once after a start the phone works out the version of every record before it counts what waits (warmRevs).
+    await act(async () => useSyncStatus.setState({ checking: true }));
+    const lists = (['notTakenChanges', 'waitingChanges', 'stuckChanges'] as const).map((name) => jest.spyOn(syncModule, name));
+    try {
+      await press('sign-out-confirm');
+      expect(byId('sign-out-blocker-not_taken')).not.toHaveLength(0);
+      expect(byId('sign-out-checking')).not.toHaveLength(0);
+      expect(shown()).toContain('Checking what is sent on this phone. It takes a few seconds.');
+      expect(byId(`sign-out-record-${change.key}`)).toHaveLength(0);
+      for (const list of lists) expect(list).not.toHaveBeenCalled();
+
+      // Once it has, every record is named.
+      await act(async () => useSyncStatus.setState({ checking: false }));
+      await settle();
+      expect(byId(`sign-out-record-${change.key}`)).not.toHaveLength(0);
+      expect(byId('sign-out-checking')).toHaveLength(0);
+    } finally {
+      for (const list of lists) list.mockRestore();
+      await act(async () => useSyncStatus.setState({ checking: false }));
+    }
+  });
+
   it('once everything has reached the company, empties the phone, and the sign-in screen waits for the server’s sign-out', async () => {
     const ref = await joinedPhone();
     expect(waiting()).toEqual([]);
@@ -482,6 +511,56 @@ describe('signing out of this phone', () => {
     expect(byId('crew-code')).not.toHaveLength(0);
     expect(server.myCompanies).not.toHaveBeenCalled();
     expect(useStore.getState().connectedCompany).toBeNull();
+  });
+});
+
+describe('while the phone works out what it has sent', () => {
+  afterEach(async () => {
+    await act(async () => useSyncStatus.setState({ checking: false }));
+  });
+
+  it('More shows no Not taken list, and works none of it out, until it has', async () => {
+    const ref = await joinedPhone({ records: (me) => ({ shifts: [doneShift('sh-done', me)] }) });
+    const change = waiting()[0];
+    await act(async () => useStore.getState().holdRefused([{ key: change.key, rev: change.rev, reason: 'signed' }], PIT_A.id));
+    await act(async () => useSyncStatus.setState({ checking: true }));
+    const listing = jest.spyOn(syncModule, 'notTakenChanges');
+    try {
+      await go(ref, 'Main', { screen: 'More' });
+      expect(shown()).not.toContain('Not taken by the company');
+      expect(byId(`not-taken-${change.key}`)).toHaveLength(0);
+      expect(listing).not.toHaveBeenCalled();
+      // The records row says it is checking, not that everything is sent.
+      expect(shown()).toContain('Checking what is sent');
+      expect(shown()).not.toContain('Everything is sent');
+
+      await act(async () => useSyncStatus.setState({ checking: false }));
+      await settle();
+      expect(shown()).toContain('Not taken by the company');
+      expect(byId(`not-taken-${change.key}`)).not.toHaveLength(0);
+    } finally {
+      listing.mockRestore();
+    }
+  });
+
+  it('Delete my account says so, offers no deletion, and does not say the phone would be cleared', async () => {
+    const ref = await joinedPhone();
+    // Nothing waits, by the count the phone last had.
+    expect(waiting()).toEqual([]);
+    await act(async () => useSyncStatus.setState({ checking: true, waiting: 0 }));
+    await go(ref, 'DeleteAccount');
+    expect(byId('delete-blocker-checking')).not.toHaveLength(0);
+    expect(shownOn('delete-account-screen')).toContain('Checking what is sent on this phone. It takes a few seconds.');
+    expect(byId('delete-confirm')).toHaveLength(0);
+    expect(byId('delete-passcode')).toHaveLength(0);
+    expect(shownOn('delete-account-screen')).not.toContain('so the phone is cleared too');
+
+    // Once it has, as before: here nothing would be lost, so the phone is cleared with the account.
+    await act(async () => useSyncStatus.setState({ checking: false }));
+    await settle();
+    expect(byId('delete-blocker-checking')).toHaveLength(0);
+    expect(byId('delete-confirm')).not.toHaveLength(0);
+    expect(shownOn('delete-account-screen')).toContain('so the phone is cleared too');
   });
 });
 

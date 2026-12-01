@@ -44,7 +44,7 @@ function input(over: Partial<DeletionInput> = {}): DeletionInput {
     otherAccounts: 0,
     othersOnClock: 0,
     caughtUp: true,
-    sync: { online: true, waiting: 0, notTaken: 0, stuck: 0, trouble: null },
+    sync: { online: true, waiting: 0, notTaken: 0, stuck: 0, trouble: null, checking: false },
     check: 'unknown',
     fmtTime: hhmm,
     fmtDay: day,
@@ -157,7 +157,7 @@ describe('deleting with their own company sign-in', () => {
   });
 
   it('clears no phone that others sign in to, or that holds anything the company does not have', () => {
-    for (const over of [{ otherAccounts: 1 }, { sync: { online: true, waiting: 0, notTaken: 2, stuck: 0, trouble: null } }, { sync: { online: true, waiting: 0, notTaken: 0, stuck: 1, trouble: null } }]) {
+    for (const over of [{ otherAccounts: 1 }, { sync: { online: true, waiting: 0, notTaken: 2, stuck: 0, trouble: null, checking: false } }, { sync: { online: true, waiting: 0, notTaken: 0, stuck: 1, trouble: null, checking: false } }]) {
       expect(deletionPlan(ownPhone(over)).clearsPhone).toBe(false);
     }
     const shared = deletionPlan(ownPhone({ otherAccounts: 2, othersOnClock: 3 }));
@@ -171,29 +171,29 @@ describe('deleting with their own company sign-in', () => {
   });
 
   it('waits for the records to reach the company first, and says it needs signal', () => {
-    const waiting = deletionPlan(ownPhone({ sync: { online: true, waiting: 4, notTaken: 0, stuck: 0, trouble: null } }));
+    const waiting = deletionPlan(ownPhone({ sync: { online: true, waiting: 4, notTaken: 0, stuck: 0, trouble: null, checking: false } }));
     expect(waiting.blockers).toEqual([
       { kind: 'waiting', title: '4 records have not reached Test Pit A yet', body: 'They are sent before your company sign-in is deleted, so the company has them.', action: 'send' },
     ]);
-    const one = deletionPlan(ownPhone({ sync: { online: false, waiting: 1, notTaken: 0, stuck: 0, trouble: null } }));
+    const one = deletionPlan(ownPhone({ sync: { online: false, waiting: 1, notTaken: 0, stuck: 0, trouble: null, checking: false } }));
     expect(one.blockers).toEqual([
       { kind: 'waiting', title: '1 record has not reached Test Pit A yet', body: 'They are sent before your company sign-in is deleted, so the company has them. This needs signal.', action: 'send' },
     ]);
   });
 
   it('needs signal, and says nothing has been deleted', () => {
-    const plan = deletionPlan(ownPhone({ sync: { online: false, waiting: 0, notTaken: 0, stuck: 0, trouble: null } }));
+    const plan = deletionPlan(ownPhone({ sync: { online: false, waiting: 0, notTaken: 0, stuck: 0, trouble: null, checking: false } }));
     expect(plan.blockers).toEqual([
       { kind: 'no_signal', title: 'This needs signal', body: 'Deleting your company sign-in is done on MineMuster’s server. Try again when you have signal. Nothing has been deleted.' },
     ]);
     // A phone that never joined needs it too, to delete the company sign-in it is signed in with.
-    expect(kinds(deletionPlan(input({ serverAccount: { id: 'u-riley', email: 'riley@example.com' }, sync: { online: false, waiting: 0, notTaken: 0, stuck: 0, trouble: null } })))).toEqual(['no_signal']);
+    expect(kinds(deletionPlan(input({ serverAccount: { id: 'u-riley', email: 'riley@example.com' }, sync: { online: false, waiting: 0, notTaken: 0, stuck: 0, trouble: null, checking: false } })))).toEqual(['no_signal']);
   });
 
   it('waits while the server is asked, and while the phone has not heard who its sign-in is', () => {
     expect(deletionPlan(ownPhone({ check: 'checking' })).blockers).toEqual([{ kind: 'checking', title: 'Checking your account with MineMuster’s server…', body: '' }]);
     expect(kinds(deletionPlan(ownPhone({ standing: { role: null, name: null } })))).toEqual(['checking']);
-    expect(kinds(deletionPlan(ownPhone({ standing: { role: null, name: null }, sync: { online: false, waiting: 0, notTaken: 0, stuck: 0, trouble: null } })))).toEqual(['no_signal']);
+    expect(kinds(deletionPlan(ownPhone({ standing: { role: null, name: null }, sync: { online: false, waiting: 0, notTaken: 0, stuck: 0, trouble: null, checking: false } })))).toEqual(['no_signal']);
   });
 
   it('sends a company’s only supervisor to the office dashboard, with or without someone to make supervisor', () => {
@@ -244,7 +244,7 @@ describe('a phone joined with someone else’s sign-in', () => {
       'If you have a company sign-in on another phone, delete it there, or at app.minemuster.com/account.',
     ]);
     // Nothing of the server is in the way: no signal is needed for the phone's own account.
-    expect(deletionPlan(ownPhone({ standing: { role: 'supervisor', name: { firstName: 'Sam', lastName: 'Ortiz' } }, sync: { online: false, waiting: 9, notTaken: 0, stuck: 0, trouble: null } })).blockers).toEqual([]);
+    expect(deletionPlan(ownPhone({ standing: { role: 'supervisor', name: { firstName: 'Sam', lastName: 'Ortiz' } }, sync: { online: false, waiting: 9, notTaken: 0, stuck: 0, trouble: null, checking: false } })).blockers).toEqual([]);
   });
 
   it('says so when their own sign-in is signed out on this phone, and deletes the rest', () => {
@@ -390,7 +390,7 @@ describe('a phone that never joined, signed in to the server under another email
       'This phone is signed in to MineMuster’s server as sam@example.com, not as riley@example.com, so that sign-in is not deleted with your account. If it is yours, delete it at app.minemuster.com/account.',
     );
     // Nothing of the server is in the way, so no signal is needed.
-    expect(deletionPlan(waitingToJoin({ sync: { online: false, waiting: 0, notTaken: 0, stuck: 0, trouble: null } })).blockers).toEqual([]);
+    expect(deletionPlan(waitingToJoin({ sync: { online: false, waiting: 0, notTaken: 0, stuck: 0, trouble: null, checking: false } })).blockers).toEqual([]);
   });
 });
 
@@ -449,7 +449,7 @@ describe('asking the server first', () => {
       'check_failed',
     ]);
     // No signal comes first: that is what to fix.
-    expect(kinds(deletionPlan(ownPhone({ check: 'failed', sync: { online: false, waiting: 0, notTaken: 0, stuck: 0, trouble: null } })))).toEqual(['no_signal']);
+    expect(kinds(deletionPlan(ownPhone({ check: 'failed', sync: { online: false, waiting: 0, notTaken: 0, stuck: 0, trouble: null, checking: false } })))).toEqual(['no_signal']);
   });
 
   it('says from when a company can be closed when only people taken off lately stand in the way', () => {
@@ -478,16 +478,16 @@ describe('records that cannot be sent', () => {
   });
 
   it('does not hold the deletion up for records the server will not take, and says they stay on the phone', () => {
-    const refused = deletionPlan(ownPhone({ sync: { online: true, waiting: 3, notTaken: 0, stuck: 3, trouble: 'refused' } }));
+    const refused = deletionPlan(ownPhone({ sync: { online: true, waiting: 3, notTaken: 0, stuck: 3, trouble: 'refused', checking: false } }));
     expect(refused.blockers).toEqual([]);
     expect(refused.warnings).toContain('3 records cannot be sent to Test Pit A, so they stay on this phone.');
     expect(refused.clearsPhone).toBe(false);
     // A sign-in off the company's roster sends nothing more: what waits stays, and the deletion goes ahead.
-    const off = deletionPlan(ownPhone({ sync: { online: true, waiting: 2, notTaken: 0, stuck: 0, trouble: 'not_member' } }));
+    const off = deletionPlan(ownPhone({ sync: { online: true, waiting: 2, notTaken: 0, stuck: 0, trouble: 'not_member', checking: false } }));
     expect(off.blockers).toEqual([]);
     expect(off.warnings).toContain('2 records cannot be sent to Test Pit A, so they stay on this phone.');
     // What can still go is sent first, and only that is counted.
-    const some = deletionPlan(ownPhone({ sync: { online: true, waiting: 5, notTaken: 0, stuck: 1, trouble: null } }));
+    const some = deletionPlan(ownPhone({ sync: { online: true, waiting: 5, notTaken: 0, stuck: 1, trouble: null, checking: false } }));
     expect(some.blockers.map((b) => [b.kind, b.title])).toEqual([['waiting', '4 records have not reached Test Pit A yet']]);
     expect(some.warnings).toContain('1 record cannot be sent to Test Pit A, so it stays on this phone.');
   });
@@ -495,6 +495,40 @@ describe('records that cannot be sent', () => {
   it('clears no phone that has not read its company’s records to the end', () => {
     expect(deletionPlan(ownPhone()).clearsPhone).toBe(true);
     expect(deletionPlan(ownPhone({ caughtUp: false })).clearsPhone).toBe(false);
+  });
+});
+
+describe('while the phone works out what it has sent', () => {
+  // Once after a start, before anything counts what waits (warmRevs): meanwhile the counts are the last it had.
+  const CHECKING = { kind: 'checking', title: 'Checking what is sent on this phone. It takes a few seconds.', body: '' };
+  const checking = (sync: Partial<DeletionInput['sync']> = {}): DeletionInput['sync'] => ({ online: true, waiting: 0, notTaken: 0, stuck: 0, trouble: null, checking: true, ...sync });
+
+  it('holds one blocker, and offers no deletion, whatever the last counts say', () => {
+    // By the last count nothing waits and the phone has read its company's records: done checking, it would be cleared.
+    expect(deletionPlan(ownPhone()).clearsPhone).toBe(true);
+    const plan = deletionPlan(ownPhone({ sync: checking() }));
+    expect(plan.blockers).toEqual([CHECKING]);
+    // Nor is the phone said to have sent everything, or to be cleared.
+    expect(plan.clearsPhone).toBe(false);
+    expect(plan.phone.join(' ')).not.toMatch(/reached|cleared/);
+    // Whatever else would hold it up: the clock, records waiting, no signal, the server's answer, a last supervisor.
+    const lastSupervisor = [{ id: 'c-a', name: 'Test Pit A', role: 'supervisor' as const, lastSupervisor: true, successors: [], canClose: false, closeFrom: null, running: null }];
+    const others: Partial<DeletionInput>[] = [
+      { openShift: shiftAt(NOW - 3_600_000) },
+      { sync: checking({ waiting: 4 }) },
+      { sync: checking({ online: false }) },
+      { check: 'checking' },
+      { check: 'failed' },
+      { check: lastSupervisor },
+    ];
+    for (const over of others) expect(deletionPlan(ownPhone({ sync: checking(), ...over })).blockers).toEqual([CHECKING]);
+    // A phone that never joined, and an account kept on the phone alone, wait for it too.
+    expect(deletionPlan(input({ sync: checking() })).blockers).toEqual([CHECKING]);
+  });
+
+  it('is as before once it has: the blockers it finds, and the phone cleared when nothing would be lost', () => {
+    expect(deletionPlan(ownPhone({ sync: checking({ checking: false }) }))).toEqual(deletionPlan(ownPhone()));
+    expect(kinds(deletionPlan(ownPhone({ sync: checking({ checking: false, waiting: 4 }) })))).toEqual(['waiting']);
   });
 });
 
@@ -665,7 +699,7 @@ describe('a crew member’s passcode sign-in', () => {
   it('is deleted by someone taken off the roster who has no account open on the phone, and says what stays', () => {
     // Off the company's roster: nothing more can be sent with the sign-in, so the record waiting stays on the phone.
     const plan = deletionPlan(
-      leesPhone({ me: null, account: null, hasRate: false, standing: { role: 'none', name: { firstName: 'Lee', lastName: 'Park' } }, check: [], sync: { online: true, waiting: 1, notTaken: 0, stuck: 0, trouble: 'not_member' } }),
+      leesPhone({ me: null, account: null, hasRate: false, standing: { role: 'none', name: { firstName: 'Lee', lastName: 'Park' } }, check: [], sync: { online: true, waiting: 1, notTaken: 0, stuck: 0, trouble: 'not_member', checking: false } }),
     );
     expect(plan.signIn).toEqual({ kind: 'theirs', email: '', passcode: true, connected: true });
     expect(plan.title).toBe('Delete my account');

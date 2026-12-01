@@ -325,11 +325,14 @@ const styles = StyleSheet.create({
 
 /**
  * What the company did not take from this phone's sign-in, each with why and what to do, but the ones marked
- * Done. Read as More is drawn, which follows the round.
+ * Done. Read as More is drawn, which follows the round. Once after a start, while the phone works out what it has
+ * sent, there is no list: listing it would work every version out at once on the screen's turn.
  */
 function NotTaken() {
   const held = useStore((s) => s.receiving?.held);
   const dismissHeld = useStore((s) => s.dismissHeld);
+  const checking = useSyncStatus((s) => !!s.checking);
+  if (checking) return null;
   const items = notTakenChanges().filter((c) => !held?.[c.key]?.seen);
   if (!items.length) return null;
   return (
