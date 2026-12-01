@@ -850,6 +850,17 @@ describe('at each start', () => {
     s().readUnreadableAgain();
     expect(s().receiving).toMatchObject({ cursor: 0, epoch: 4 });
   });
+
+  it('reads what it passed over again from 0 within the window, as the new epoch’s first whole read', () => {
+    // A supervisor's phone that read every kind to the end, and passed one row over.
+    connect('supervisor');
+    const whole = { ...s().receiving!, reads: RECEIVE_READS, epoch: 3, cursor: 80, caughtUpAt: at(6), wholeAt: at(5), keptFrom: at(0) - 70 * DAY, unreadable: ['inspection:in-x'] };
+    useStore.setState({ receiving: whole });
+    s().readUnreadableAgain();
+    // The new epoch has not read every kind to the end, so the round reads within the window again until it does, and
+    // the time screens say the crew's records are still coming. The account stays open, and where the records start stays.
+    expect(s().receiving).toEqual({ ...whole, epoch: 4, cursor: 0, unreadable: [], wholeAt: null });
+  });
 });
 
 describe('ensureSeeded on a connected phone', () => {

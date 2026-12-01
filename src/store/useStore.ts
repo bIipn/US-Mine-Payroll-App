@@ -416,7 +416,7 @@ interface Actions {
   applyStanding: (ctx: ReceiveContext, standing: Standing | null) => boolean;
   /** A company that never sent its settings: fill a blank company from the company's own row. */
   takeCompanyRow: (ctx: ReceiveContext, row: CompanyRow) => boolean;
-  /** At start-up: read the company's records again from the beginning when some could not be read. */
+  /** At start-up: read the company's records again from the beginning under a new epoch when some could not be read: not whole yet. */
   readUnreadableAgain: () => void;
   /** The rows the next page asks for: halved after a page that had no answer in time, doubled after a quick full one. */
   setReceivePageSize: (ctx: ReceiveContext, size: number) => void;
@@ -1903,7 +1903,8 @@ export const useStore = create<Store>()(
         readUnreadableAgain: () => {
           const r = get().receiving;
           if (!r?.unreadable.length) return;
-          set({ receiving: { ...r, epoch: r.epoch + 1, cursor: 0, unreadable: [] } });
+          // Not whole yet, as readsChanged's: the new epoch's first read of every kind is within the window (spec section 2).
+          set({ receiving: { ...r, epoch: r.epoch + 1, cursor: 0, unreadable: [], wholeAt: null } });
         },
 
         markSending: (changes, companyId) => {

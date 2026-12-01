@@ -590,6 +590,45 @@ describe('the company’s records, every kind within the window', () => {
     stop();
   });
 
+  it('a start that reads passed-over rows again reads from 0 within the window', async () => {
+    const { app, useStore, stop } = phone();
+    const server = company(app);
+    // Bo Lark's equipment checklists, none of them open: one from two years ago, long outside a supervisor's window,
+    // and one from 2 days ago. And one from yesterday that a newer build wrote, with a result this version does not
+    // have: the phone passes it over.
+    const newer = { ...checklist('in-newer', 'emp-bo', NOW - DAY), result: 'held_for_parts' };
+    server.hold('inspection', checklist('in-old', 'emp-bo', NOW - 730 * DAY), { at: NOW - 730 * DAY });
+    server.hold('inspection', checklist('in-recent', 'emp-bo', NOW - 2 * DAY), { at: NOW - 2 * DAY });
+    server.hold('inspection', newer, { at: NOW - DAY });
+    server.connect();
+    await run();
+    const since = app.keep.keepFrom(NOW, 'supervisor');
+    expect(server.reads.filter((read) => read.startsWith('all'))).toEqual([`all, since ${since}`, `all, since ${since}`]);
+    expect(useStore.getState().receiving).toMatchObject({ reads: 2, unreadable: ['inspection:in-newer'] });
+    expect(useStore.getState().receiving?.wholeAt).not.toBeNull();
+
+    // The next start of the app reads the rows it passed over again, from 0 (onRehydrateStorage).
+    const came = new Set<string>();
+    const unwatch = useStore.subscribe((state) => state.inspections.forEach((i) => came.add(i.id)));
+    server.reads.length = 0;
+    useStore.getState().readUnreadableAgain();
+    await app.sync.syncNow();
+    await run();
+    unwatch();
+    // Within the window, as the new epoch's first whole read: the company's history from before it did not come.
+    expect(server.reads).toEqual([`all, since ${since}`, `all, since ${since}`]);
+    expect([...came].sort()).toEqual(['in-recent']);
+    expect(useStore.getState().receiving).toMatchObject({ reads: 2, unreadable: ['inspection:in-newer'] });
+    expect(useStore.getState().receiving?.wholeAt).not.toBeNull();
+
+    // Read to the end again: every change after the cursor comes, with no window.
+    server.reads.length = 0;
+    await app.sync.syncNow();
+    await run();
+    expect(server.reads).toEqual(['all, since null']);
+    stop();
+  });
+
   it('a first catch-up before the account opens trims nothing of the sign-in’s person', async () => {
     // Lee Park's crew sign-in, on a phone whose roster does not have Lee yet: the account cannot open.
     const { app, useStore, stop } = phone();
