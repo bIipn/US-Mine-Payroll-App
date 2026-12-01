@@ -306,6 +306,9 @@ describe('who may send records', () => {
   it('any member works a maintenance request assigned to someone, or a unit someone else sent, but does not delete one', async () => {
     const request = await sent(supervisorA, 'mrf', { assignedTo: 'emp-1' });
     const unit = await sent(supervisorA, 'equipment');
+    // A checklist of the unit with a hazard on it, which red-tags it: a member raises a unit's status only as far as
+    // something open on it backs (migration 20261130000300).
+    await sent(employeeA, 'inspection', { equipmentId: unit.id, result: 'bad_order', answers: [{ itemId: 'line-2', answer: 'bo', note: 'Brakes soft', hazard: true }] });
     const closing = { status: 'completed', completedAt: 1763340000000, completedBy: 'emp-1', remarks: 'Guard bolted back on' };
     const worked = change('mrf', request.id, { ...request.record, ...closing }, request.change.rev);
     const checked = change('equipment', unit.id, { ...unit.record, status: 'out_of_service', meter: 1208 }, unit.change.rev);
@@ -429,20 +432,28 @@ describe('deleting a record', () => {
 // ---- Conflicts -------------------------------------------------------------------------------------------
 
 describe('two phones changing the same record', () => {
-  it('between supervisors, the latest change wins, both versions are kept, and the stale one says conflict', async () => {
+  it("between supervisors too, a change made from a version someone else replaced is set aside, and goes on top of theirs; the caller's own still says conflict", async () => {
     const request = await sent(employeeA, 'mrf');
     const theirs = change('mrf', request.id, { ...request.record, status: 'in_progress' }, request.change.rev);
     const mine = change('mrf', request.id, { ...request.record, description: 'Loose guard, east side' }, request.change.rev);
 
     assert.deepEqual(await push(deputyA, a.id, [theirs]), { accepted: accepted(theirs), ignored: [] });
-    // Made from the first version, which is no longer the server's.
-    assert.deepEqual(await push(supervisorA, a.id, [mine]), { accepted: [{ key: mine.key, rev: mine.rev, conflict: true }], ignored: [] });
+    // Made from the first version, which is no longer the server's, and someone else wrote the server's: the phone
+    // puts its change on top of the company's version and sends it again (migration 20261130000300).
+    assert.deepEqual(await push(supervisorA, a.id, [mine]), { accepted: [], ignored: ignoredAs('superseded', mine) });
+    assert.deepEqual((await stored(a.id, 'mrf', request.id)).data, theirs.record);
+    const onTop = change('mrf', request.id, { ...theirs.record, description: 'Loose guard, east side' }, theirs.rev);
+    assert.deepEqual(await push(supervisorA, a.id, [onTop]), { accepted: accepted(onTop), ignored: [] });
+    // Made from the version before the caller's own, after an answer that was lost: taken, and says conflict.
+    const again = change('mrf', request.id, { ...onTop.record, priority: 'safety' }, theirs.rev);
+    assert.deepEqual(await push(supervisorA, a.id, [again]), { accepted: [{ key: again.key, rev: again.rev, conflict: true }], ignored: [] });
 
-    assert.deepEqual((await stored(a.id, 'mrf', request.id)).data, mine.record);
+    assert.deepEqual((await stored(a.id, 'mrf', request.id)).data, again.record);
     assert.deepEqual((await versions(a.id, 'mrf', request.id)).map((h) => [h.rev, h.base, h.by]), [
       [request.change.rev, null, employeeA],
       [theirs.rev, request.change.rev, deputyA],
-      [mine.rev, request.change.rev, supervisorA],
+      [onTop.rev, theirs.rev, supervisorA],
+      [again.rev, theirs.rev, supervisorA],
     ]);
   });
 

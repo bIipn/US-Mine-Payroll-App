@@ -43,6 +43,9 @@ const CALLABLE_BY = {
   // The shape of the seven kinds a person makes, as phones read them (migration 20261130000100): push_records
   // asks it from 20261130000300 on, and no API role calls it.
   record_problem: [],
+  // Whether a request on the server backs a member's change to someone else's exam or checklist (migration
+  // 20261130000300): push_records asks it, and no API role calls it.
+  request_backed_change: [],
   // Deleting an account (migration 20261120000200): what deleting it means in each of the caller's
   // companies, and a last supervisor closing a company nobody else can take over. Neither takes an
   // account id: the delete-account function asks them with the person's own token.

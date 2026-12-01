@@ -1,8 +1,8 @@
 // The records the local scan stack's seed sends (scripts/security-scan/stack/seed.mjs), held to the server's own
-// checks: push_records takes every one of them, and the four kinds every phone reads (settings, employee,
-// equipment, areaSheet) are of the shape the phones read (shared_record_problem; readRecord in the app). A record
-// the server sets aside stops the seed, and then the stack cannot start and its smoke cannot run. Everything here is
-// made up, as the seed is.
+// checks: push_records takes every one of them, the four kinds every phone reads (settings, employee, equipment,
+// areaSheet) are of the shape the phones read (shared_record_problem; readRecord in the app), and so are the seven
+// kinds a person makes (record_problem, from migration 20261130000300). A record the server sets aside stops the
+// seed, and then the stack cannot start and its smoke cannot run. Everything here is made up, as the seed is.
 
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
@@ -29,6 +29,15 @@ describe("the scan stack's seed", () => {
         const [{ problem }] = await db.adminRows('select public.shared_record_problem($1, $2, $3::jsonb) as problem', [change.kind, change.id, JSON.stringify(change.record)]);
         assert.equal(problem, null, `${change.kind} ${change.id} ${problem}`);
       }
+    }
+  });
+
+  it('writes the seven kinds a person makes in the shape the server checks', async () => {
+    const made = [...supervisorRecords('Test Pit A', 'CA'), ...memberRecords(Date.now() - 3600000)].filter((change) => !SHARED.includes(change.kind));
+    assert.deepEqual(made.map((change) => change.kind).sort(), ['denied', 'exam', 'inspection', 'leave', 'mrf', 'opLog', 'shift'], 'one record of each kind');
+    for (const change of made) {
+      const [{ problem }] = await db.adminRows('select public.record_problem($1, $2, $3::jsonb) as problem', [change.kind, change.id, JSON.stringify(change.record)]);
+      assert.equal(problem, null, `${change.kind} ${change.id} ${problem}`);
     }
   });
 

@@ -41,23 +41,37 @@ export function sendStripeEvent(secrets, event, { signedWith = secrets.webhookSe
  * reads (settings, employee, equipment, areaSheet) are in the shape the phones read them, which push_records checks
  * (shared_record_problem; readRecord in src/domain/receive.ts), as supabase/tests writes them: a company with no
  * clock-in site, a person with a first and last name, a unit with its number, make, model and meter, and a sheet
- * with a name and lines. supabase/tests/scan_seed.db.mjs holds them to it.
+ * with a name and lines. So are the seven kinds a person makes (record_problem, which push_records asks from
+ * 20261130000300 on; problemWith in src/domain/recordShape.ts, read strictly): paid leave here, and in
+ * memberRecords a shift still open, a turned-down punch, a checklist that passed, a use under it, an exam with
+ * nothing found and a request open and assigned to nobody, as the app writes them. supabase/tests/scan_seed.db.mjs
+ * holds them to it.
  */
 export const supervisorRecords = (name, state) => [
   change('settings', 'company', { company: { name, state, pay: null }, site: null, workweekStartsOn: 0, allowSectionAllOk: false }),
   change('employee', 'emp-1', { id: 'emp-1', firstName: 'Lee', lastName: 'Park', role: 'employee', active: true }),
   change('equipment', 'eq-1', { id: 'eq-1', unit: 'T-14', category: 'haul_truck', make: 'Made-up', model: 'HX 40', status: 'ready', meter: 1200, meterUnit: 'hrs' }),
   change('areaSheet', 'wash-plant', { id: 'wash-plant', title: 'Wash plant', rows: [{ id: 'r1', label: 'Walkways' }, { id: 'r2', label: 'Guards' }], active: true }),
-  change('leave', 'leave-1', { id: 'leave-1', employeeId: 'emp-1', day: '2026-11-11', kind: 'holiday', hours: 800 }),
+  change('leave', 'leave-1', { id: 'leave-1', employeeId: 'emp-1', day: 1794355200000, type: 'holiday', hours: 800, enteredBy: 'emp-0', at: 1794322800000 }),
 ];
 
 export const memberRecords = (at) => [
-  change('shift', 'shift-1', { id: 'shift-1', employeeId: 'emp-1', clockIn: at, clockOut: null, edits: [] }),
-  change('denied', 'denied-1', { id: 'denied-1', employeeId: 'emp-1', at, reason: 'outside the boundary' }),
-  change('inspection', 'insp-1', { id: 'insp-1', equipmentId: 'eq-1', answers: { 1: 'ok' }, signedAt: at }),
-  change('opLog', 'oplog-1', { id: 'oplog-1', equipmentId: 'eq-1', hoursStart: 1200, hoursEnd: 1208 }),
-  change('exam', 'exam-1', { id: 'exam-1', sheetId: 'wash-plant', shift: 'day', rows: [{ line: 'Walkways', answer: 'ok' }] }),
-  change('mrf', 'mrf-1', { id: 'mrf-1', number: 1001, problem: 'Loose guard', status: 'open' }),
+  change('shift', 'shift-1', { id: 'shift-1', employeeId: 'emp-1', clockIn: { at }, lunches: [], breaks: [] }),
+  change('denied', 'denied-1', { id: 'denied-1', employeeId: 'emp-1', at, action: 'clock_in', reason: 'outside' }),
+  change('inspection', 'insp-1', {
+    id: 'insp-1', equipmentId: 'eq-1', employeeId: 'emp-1', templateId: 'operator-equipment-checklist', templateVersion: 1,
+    startedAt: at, submittedAt: at + 60000, meter: 1200, answers: [{ itemId: 'line-1', answer: 'ok' }], result: 'pass',
+  }),
+  change('opLog', 'oplog-1', { id: 'oplog-1', equipmentId: 'eq-1', employeeId: 'emp-1', inspectionId: 'insp-1', startAt: at + 120000, startMeter: 1200, endAt: at + 1800000, endMeter: 1208 }),
+  change('exam', 'exam-1', {
+    id: 'exam-1', sheetId: 'wash-plant', area: 'Wash plant', employeeId: 'emp-1', shift: 'day', startedAt: at, submittedAt: at + 300000,
+    rows: [{ id: 'r1', label: 'Walkways', guarding: 'ok', electrical: 'ok', access: 'ok' }, { id: 'r2', label: 'Guards', guarding: 'ok', electrical: 'ok', access: 'ok' }],
+    conditions: [],
+  }),
+  change('mrf', 'mrf-1', {
+    id: 'mrf-1', number: 1001, requestedBy: 'emp-1', createdAt: at, description: 'Loose guard', priority: 'routine', items: [], taggedOut: false,
+    status: 'open', history: [{ at, by: 'emp-1', status: 'open' }],
+  }),
 ];
 
 export async function seed(secrets) {

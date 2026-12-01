@@ -207,14 +207,15 @@ describe('a phone that has not seen the latest version', () => {
     assert.deepEqual((await versions('shift', id)).map((v) => [v.rev, v.base]), [[first.rev, null], [next.rev, null]]);
   });
 
-  it("among supervisors, the latest change still wins and says conflict", async () => {
+  it('among supervisors too, a change made from a version someone else replaced is superseded', async () => {
+    // The phone puts its change on top of the company's version and sends it again (migration 20261130000300).
     const id = newId('mrf');
     const opened = await taken(riley, change('mrf', id, mrfOf(id)));
     const assigned = change('mrf', id, mrfOf(id, { assignedTo: 'emp_maria' }), opened.rev);
     const reworded = change('mrf', id, mrfOf(id, { description: 'Soft brake pedal, both sides' }), opened.rev);
     assert.deepEqual(await push(boss, [assigned]), { accepted: ok(assigned), ignored: [] });
-    assert.deepEqual(await push(deputy, [reworded]), { accepted: conflicted(reworded), ignored: [] });
-    assert.deepEqual((await stored('mrf', id)).data, reworded.record);
+    assert.deepEqual(await push(deputy, [reworded]), { accepted: [], ignored: set('superseded', reworded) });
+    assert.deepEqual((await stored('mrf', id)).data, assigned.record);
   });
 });
 
@@ -389,11 +390,16 @@ describe('what an employee may change', () => {
       { ...base, assignedTo: 'emp_bo' },
       { ...base, description: 'Nothing wrong' },
       { ...base, history: [] },
-      {},
-      { id },
     ]) {
       const c = change('mrf', id, record, opened.rev);
       assert.deepEqual(await push(bo, [c]), { accepted: [], ignored: set('supervisor_only', c) });
+    }
+    // Blanked, it is not a request the phones can read, from anyone (migration 20261130000300).
+    for (const record of [{}, { id }]) {
+      const c = change('mrf', id, record, opened.rev);
+      const result = await push(bo, [c]);
+      assert.deepEqual(result.accepted, []);
+      assert.deepEqual(result.ignored.map(({ key, rev, reason }) => ({ key, rev, reason })), set('malformed', c));
     }
     const started = await taken(maria, change('mrf', id, { ...base, status: 'in_progress', history: [...base.history, { at: T + HOUR, by: 'emp_maria', status: 'in_progress' }] }, opened.rev));
     const done = {
@@ -429,6 +435,10 @@ describe('what an employee may change', () => {
       assert.deepEqual(result.accepted, []);
       assert.deepEqual(result.ignored.map(({ key, rev, reason }) => ({ key, rev, reason })), set('malformed', c));
     }
+    // A checklist of the unit with a hazard on it, which red-tags it: a crew member raises a unit's status only as far
+    // as something open on it backs (migration 20261130000300).
+    const card = newId('insp');
+    await taken(riley, change('inspection', card, inspectionOf(card, { equipmentId: id, result: 'bad_order', answers: [{ itemId: 'brakes', answer: 'bo', note: 'Soft pedal', hazard: true }, { itemId: 'horn', answer: 'ok' }] })));
     await taken(riley, change('equipment', id, unitOf(id, { status: 'out_of_service', meter: 4210 }), listed.rev));
 
     const added = newId('eq');
@@ -462,48 +472,65 @@ describe('a maintenance request, and who completes it', () => {
 
   it('from a crew account, a new one is open and unassigned: one completed, assigned or carrying what completing writes is set aside, and nothing is written', async () => {
     const before = await snapshot();
-    const changes = [
-      (id) => completed(mrfOf(id)),
-      (id) => completed(mrfOf(id), 'emp_maria'),
-      (id) => mrfOf(id, { status: 'completed' }),
-      (id) => mrfOf(id, { status: 'closed' }), // a status the app does not have
-      (id) => mrfOf(id, { status: 'in_progress', history: [opening, { at: T + HOUR, by: 'emp_riley', status: 'in_progress' }] }),
-      (id) => without(mrfOf(id), 'status'),
-      (id) => mrfOf(id, { assignedTo: 'emp_maria' }),
-      (id) => mrfOf(id, { assignedTo: 'emp_riley', history: [opening, { at: T, by: 'emp_sam', status: 'open', assignedTo: 'emp_riley' }] }),
-      (id) => mrfOf(id, { completedAt: T + HOUR }),
-      (id) => mrfOf(id, { completedBy: 'emp_maria' }),
-      (id) => mrfOf(id, { timeSpent: 150 }),
-      (id) => mrfOf(id, { remarks: 'Bled the brakes' }),
-      (id) => mrfOf(id, { history: [opening, { at: T + HOUR, by: 'emp_maria', status: 'completed', note: 'Bled the brakes' }] }),
-      (id) => mrfOf(id, { history: [opening, { at: T, by: 'emp_sam', status: 'open', assignedTo: 'emp_maria' }] }),
+    // One not in the shape the app writes is set aside as malformed first, from anyone (migration 20261130000300).
+    const cases = [
+      ['supervisor_only', (id) => completed(mrfOf(id))],
+      ['supervisor_only', (id) => completed(mrfOf(id), 'emp_maria')],
+      ['supervisor_only', (id) => mrfOf(id, { status: 'completed' })],
+      ['malformed', (id) => mrfOf(id, { status: 'closed' })], // a status the app does not have
+      ['supervisor_only', (id) => mrfOf(id, { status: 'in_progress', history: [opening, { at: T + HOUR, by: 'emp_riley', status: 'in_progress' }] })],
+      ['malformed', (id) => without(mrfOf(id), 'status')],
+      ['supervisor_only', (id) => mrfOf(id, { assignedTo: 'emp_maria' })],
+      ['supervisor_only', (id) => mrfOf(id, { assignedTo: 'emp_riley', history: [opening, { at: T, by: 'emp_sam', status: 'open', assignedTo: 'emp_riley' }] })],
+      ['supervisor_only', (id) => mrfOf(id, { completedAt: T + HOUR })],
+      ['supervisor_only', (id) => mrfOf(id, { completedBy: 'emp_maria' })],
+      ['supervisor_only', (id) => mrfOf(id, { timeSpent: 150 })],
+      ['supervisor_only', (id) => mrfOf(id, { remarks: 'Bled the brakes' })],
+      ['supervisor_only', (id) => mrfOf(id, { history: [opening, { at: T + HOUR, by: 'emp_maria', status: 'completed', note: 'Bled the brakes' }] })],
+      ['supervisor_only', (id) => mrfOf(id, { history: [opening, { at: T, by: 'emp_sam', status: 'open', assignedTo: 'emp_maria' }] })],
       // A history that is not a list, as createMrf never writes one: a completed entry is not let in that way.
-      (id) => mrfOf(id, { history: { 0: opening, 1: { at: T + HOUR, by: 'emp_maria', status: 'completed', note: 'Bled the brakes' } } }),
-      (id) => mrfOf(id, { history: 'completed' }),
-      (id) => mrfOf(id, { history: 0 }),
-    ].map((of) => {
+      ['malformed', (id) => mrfOf(id, { history: { 0: opening, 1: { at: T + HOUR, by: 'emp_maria', status: 'completed', note: 'Bled the brakes' } } })],
+      ['malformed', (id) => mrfOf(id, { history: 'completed' })],
+      ['malformed', (id) => mrfOf(id, { history: 0 })],
+    ];
+    const changes = cases.map(([, of]) => {
       const id = newId('mrf');
       return change('mrf', id, of(id));
     });
     for (const account of [riley, bo]) {
-      assert.deepEqual(await push(account, changes), { accepted: [], ignored: set('supervisor_only', ...changes) });
+      const result = await push(account, changes);
+      assert.deepEqual(result.accepted, []);
+      assert.equal(result.ignored.length, changes.length);
+      result.ignored.forEach(({ problem, ...entry }, n) => {
+        assert.deepEqual(entry, { key: changes[n].key, rev: changes[n].rev, reason: cases[n][0] });
+        if (cases[n][0] === 'malformed') assert.match(problem, new RegExp(`^Change ${n + 1} is a maintenance request`));
+        else assert.equal(problem, undefined);
+      });
     }
     assert.deepEqual(await snapshot(), before);
   });
 
-  it('from a crew account, a new one as the app makes it is taken, empty fields and all', async () => {
+  it('from a crew account, a new one as the app makes it is taken; empty fields the app never writes are set aside', async () => {
     const id = newId('mrf');
     const plain = await taken(riley, change('mrf', id, mrfOf(id)));
     assert.deepEqual((await stored('mrf', id)).data, plain.record);
+    // Fields left empty, and a history left out or null, are not the shape the app writes, which the phones read
+    // strictly: set aside as malformed, from anyone (migration 20261130000300).
     const other = newId('mrf');
-    const nulls = mrfOf(other, { assignedTo: null, completedAt: null, completedBy: null, timeSpent: null, remarks: null });
-    await taken(bo, change('mrf', other, nulls));
-    assert.deepEqual((await stored('mrf', other)).data, nulls);
-    // A history left out, or null, is no entry at all.
-    for (const record of [without(mrfOf(newId('mrf')), 'history'), mrfOf(newId('mrf'), { history: null })]) {
-      await taken(riley, change('mrf', record.id, record));
-      assert.deepEqual((await stored('mrf', record.id)).data, record);
+    const before = await snapshot();
+    for (const record of [
+      mrfOf(other, { assignedTo: null, completedAt: null, completedBy: null, timeSpent: null, remarks: null }),
+      without(mrfOf(other), 'history'),
+      mrfOf(other, { history: null }),
+    ]) {
+      const c = change('mrf', other, record);
+      for (const account of [bo, boss]) {
+        const result = await push(account, [c]);
+        assert.deepEqual(result.accepted, []);
+        assert.deepEqual(result.ignored.map(({ key, rev, reason }) => ({ key, rev, reason })), set('malformed', c));
+      }
     }
+    assert.deepEqual(await snapshot(), before);
   });
 
   it("from a crew account, one sent on their own checklist or exam is taken, and so is the link back on it", async () => {
@@ -549,7 +576,13 @@ describe('a maintenance request, and who completes it', () => {
     for (const account of [riley, bo]) {
       for (const record of tries) {
         const c = change('mrf', id, record, opened.rev);
-        assert.deepEqual(await push(account, [c]), { accepted: [], ignored: set('supervisor_only', c) }, JSON.stringify(record));
+        const result = await push(account, [c]);
+        if (record.status === 'closed') {
+          // A status the app does not have is not the shape the phones read: malformed first (migration 20261130000300).
+          assert.deepEqual(result, { accepted: [], ignored: [{ ...set('malformed', c)[0], problem: 'Change 1 is a maintenance request with a status the app does not have.' }] }, JSON.stringify(record));
+        } else {
+          assert.deepEqual(result, { accepted: [], ignored: set('supervisor_only', c) }, JSON.stringify(record));
+        }
       }
     }
     assert.deepEqual(await snapshot(), before);

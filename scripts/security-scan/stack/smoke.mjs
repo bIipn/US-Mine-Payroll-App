@@ -85,7 +85,7 @@ export async function smoke(secrets, files) {
   check('N1, who joined nothing, reads no roster', await call('GET', '/rest/v1/roster', { key, token: tokens.N1 }), 200, (a) => a.json.length === 0);
 
   show('\n-- push_records as A2, an employee');
-  const shift = { id: 'shift-smoke', employeeId: 'emp-1', clockIn: Date.now(), clockOut: null, edits: [] };
+  const shift = { id: 'shift-smoke', employeeId: 'emp-1', clockIn: { at: Date.now() }, lunches: [], breaks: [] };
   const pushed = await rpc('push_records', tokens.A2, { company_id: A.id, changes: [
     { key: 'shift:shift-smoke', kind: 'shift', id: 'shift-smoke', rev: 'a1b2c3d4e5f60718293a', record: shift },
     { key: 'employee:emp-9', kind: 'employee', id: 'emp-9', rev: 'b1b2c3d4e5f60718293a', record: { id: 'emp-9', firstName: 'Bo', lastName: 'Ellison', role: 'supervisor', active: true } },
