@@ -1,0 +1,956 @@
+// How a phone merges a page of every kind of record it receives (src/domain/merge.ts): the seven kinds a
+// person makes by the table of the design's section 4, one test for each of its rows on a shift, a request
+// and paid leave; then the four kinds through mergeRows, given the requests and the uses as the page left
+// them; then the cursor and the two catch-up marks. Every person, unit, area and company here is made up.
+import fixtures from './fixtures/records.json';
+import type { TimedKind } from '../keep';
+import { mergePage, readReceived, type MergeContext, type MergeState, type Merged } from '../merge';
+import { onTop } from '../onTop';
+import { freshReceiving, isReferenceRow, mergeRows, readRecord, RECEIVE_READS, type Receiving } from '../receive';
+import { changesToSend, DELETED, revOf, sharedSettings, type ReceivedRow, type SyncKind } from '../sync';
+import { startedLunch } from '../time';
+import type { AreaExam, AreaSheet, DeniedPunch, Employee, Equipment, Inspection, LeaveEntry, Mrf, OperatingLog, Punch, Settings, Shift } from '../types';
+import { DAY, MIN, fmtDate, fmtTime } from '../../util/format';
+
+// ---- The phone, its people and its pages -------------------------------------------------------------------
+
+/** Nov `day` 2026 at a time of the phone's own day. */
+const at = (day: number, hour: number, minute = 0) => new Date(2026, 10, day, hour, minute).getTime();
+const NOW = at(20, 9);
+const COMPANY = 'company-a';
+
+// Ana Diaz and Riley J Quinn are supervisors; Lee Park works on the requests.
+const SAM = 'emp_sam';
+const RILEY = 'emp_riley';
+const BO = 'emp_bo';
+const ANA = 'emp_ana';
+const AVERY = 'emp_avery';
+const LEE = 'emp_lee';
+const NAMES: Record<string, string> = {
+  [SAM]: 'Sam Ortiz',
+  [RILEY]: 'Riley J Quinn',
+  [BO]: 'Bo Lark',
+  [ANA]: 'Ana Diaz',
+  [AVERY]: 'Avery Quill',
+  [LEE]: 'Lee Park',
+};
+const UNITS: Record<string, string> = { eq_t14: 'T-14' };
+
+/** The phone of `me`. An id it has no name for shows as ?<id>, so a gap is a word that differs. */
+const reader = (me: string | null, supervisor = false): MergeContext => ({
+  me,
+  supervisor,
+  now: NOW,
+  nameOf: (id) => (id !== undefined && NAMES[id]) || `?${id}`,
+  unitOf: (id) => (id !== undefined && UNITS[id]) || `?${id}`,
+});
+
+const SEVEN = ['shift', 'denied', 'leave', 'inspection', 'opLog', 'exam', 'mrf'] as const satisfies readonly TimedKind[];
+const LIST = { shift: 'shifts', denied: 'denied', leave: 'leave', inspection: 'inspections', opLog: 'opLogs', exam: 'exams', mrf: 'mrfs' } as const;
+type Rec = { id: string };
+
+const settings = (extra: Partial<Settings> = {}): Settings => ({
+  company: { name: 'Test Pit A', state: 'NV', pay: null },
+  site: null,
+  workweekStartsOn: 0,
+  lunchReminders: true,
+  allowSectionAllOk: false,
+  demoLocation: 'gps',
+  ...extra,
+});
+
+/** A connected phone that reads every kind and has caught up once. */
+function phone(extra: Partial<MergeState> = {}, receiving: Partial<Receiving> = {}): MergeState {
+  return {
+    employees: [],
+    equipment: [],
+    areaSheets: [],
+    settings: settings(),
+    shifts: [],
+    denied: [],
+    leave: [],
+    inspections: [],
+    opLogs: [],
+    exams: [],
+    mrfs: [],
+    mrfSeq: 1001,
+    synced: {},
+    receiving: { ...freshReceiving(COMPANY), role: 'supervisor', reads: RECEIVE_READS, caughtUpAt: NOW - DAY, cursor: 100, ...receiving },
+    ...extra,
+  };
+}
+
+/** The phone holds `record`, and the company last confirmed the version `confirmed` of it (left out: none). */
+function holding(state: MergeState, kind: TimedKind, record: Rec, confirmed?: object): MergeState {
+  const list = LIST[kind];
+  return {
+    ...state,
+    [list]: [...state[list], record],
+    synced: confirmed ? { ...state.synced, [`${kind}:${record.id}`]: revOf(confirmed) } : state.synced,
+  };
+}
+
+let seq = 100;
+/** A row as the read hands it over: the server's version of the whole record, or its deletion. */
+function row(kind: SyncKind, id: string, data: object | null): ReceivedRow {
+  seq += 1;
+  return data === null ? { kind, id, rev: DELETED, seq, deleted: true, data: {} } : { kind, id, rev: revOf(data), seq, deleted: false, data };
+}
+const rowOf = <T extends Rec>(kind: SyncKind, record: T) => row(kind, record.id, record);
+
+const words = (merged: Merged) => merged.receiving.notices.map((n) => n.words);
+const dataOf = ({ employees, equipment, areaSheets, shifts, denied, leave, inspections, opLogs, exams, mrfs, settings: s }: Merged) => ({
+  employees,
+  equipment,
+  areaSheets,
+  shifts,
+  denied,
+  leave,
+  inspections,
+  opLogs,
+  exams,
+  mrfs,
+  settings: s,
+});
+/** What the phone would send of the seven kinds after a merge: each change's key, version and base. */
+const waiting = (merged: Merged) =>
+  changesToSend(dataOf(merged), merged.synced, new Set())
+    .filter((c) => (SEVEN as readonly string[]).includes(c.kind))
+    .map(({ key, rev, base }) => ({ key, rev, ...(base ? { base } : null) }));
+
+// ---- Records, made the way the store makes them --------------------------------------------------------------
+
+const GEO = { lat: 40.001, lng: -105.001, accuracyM: 10, distanceM: 120, inside: true, source: 'gps' } as const;
+const here = (time: number): Punch => ({ at: time, geo: GEO });
+
+const clockedIn = (id: string, employeeId: string, time: number): Shift => ({ id, employeeId, clockIn: here(time), lunches: [], breaks: [] });
+const lunched = (shift: Shift, time: number): Shift => ({ ...shift, lunches: [...shift.lunches, startedLunch(here(time))] });
+const clockedOut = (shift: Shift, time: number): Shift => ({ ...shift, clockOut: here(time) });
+/** A supervisor's correction of the end of a shift: set where there was none, or moved. */
+const endSetBy = (shift: Shift, by: string, time: number, when: number): Shift => ({
+  ...shift,
+  clockOut: { at: time },
+  edits: [
+    ...(shift.edits ?? []),
+    { at: when, byEmployeeId: by, field: 'clockOut', ...(shift.clockOut ? { from: shift.clockOut.at } : null), to: time, reason: 'Confirmed with the crew lead.' },
+  ],
+});
+
+const turnedDown = (id: string, employeeId: string, time: number): DeniedPunch => ({
+  id,
+  employeeId,
+  at: time,
+  action: 'clock_in',
+  reason: 'outside',
+  geo: { ...GEO, distanceM: 5200, inside: false },
+});
+
+const paidLeave = (id: string, employeeId: string, day: number, hours = 800): LeaveEntry => ({
+  id,
+  employeeId,
+  day: at(day, 0),
+  type: 'pto',
+  hours,
+  enteredBy: ANA,
+  at: at(day - 1, 15),
+});
+
+/** A checklist with a Bad Order on its lights. */
+const signed = (id: string, employeeId: string, time: number): Inspection => ({
+  id,
+  equipmentId: 'eq_t14',
+  category: 'haul_truck',
+  employeeId,
+  templateId: 'operator_equipment_checklist',
+  templateVersion: 1,
+  startedAt: time - 6 * MIN,
+  submittedAt: time,
+  meter: 1200,
+  answers: [
+    { itemId: 'tires', answer: 'ok' },
+    { itemId: 'lights', answer: 'bo', note: 'Left headlight out.' },
+  ],
+  result: 'defect',
+});
+
+const inUse = (id: string, employeeId: string, time: number): OperatingLog => ({
+  id,
+  equipmentId: 'eq_t14',
+  employeeId,
+  inspectionId: `in_for_${id}`,
+  startAt: time,
+  startMeter: 1200,
+});
+const ended = (log: OperatingLog, time: number): OperatingLog => ({ ...log, endAt: time, endMeter: log.startMeter + 6, parkedSafely: true });
+
+/** An exam of Area A with a Bad Order on Line two. */
+const examined = (id: string, employeeId: string, time: number): AreaExam => ({
+  id,
+  sheetId: 'area-a',
+  area: 'Area A',
+  employeeId,
+  shift: 'day',
+  startedAt: time - 20 * MIN,
+  submittedAt: time,
+  rows: [
+    { id: 'row-1', label: 'Line one', guarding: 'ok', electrical: 'ok', access: 'ok' },
+    { id: 'row-2', label: 'Line two', guarding: 'bo', electrical: 'ok', access: 'ok', note: 'Guard off the belt.' },
+  ],
+  conditions: [{ id: 'ground', answer: 'ok' }],
+});
+
+/** A request about T-14. */
+const requested = (id: string, number: number, requestedBy: string, time: number): Mrf => ({
+  id,
+  number,
+  requestedBy,
+  createdAt: time,
+  equipmentId: 'eq_t14',
+  description: 'Left mirror cracked.',
+  priority: 'routine',
+  items: [{ label: 'Mirrors' }],
+  taggedOut: false,
+  status: 'open',
+  history: [{ at: time, by: requestedBy, status: 'open' }],
+});
+const assigned = (mrf: Mrf, by: string, to: string, time: number): Mrf => ({
+  ...mrf,
+  assignedTo: to,
+  history: [...mrf.history, { at: time, by, status: mrf.status, assignedTo: to }],
+});
+const started = (mrf: Mrf, by: string, time: number): Mrf => ({
+  ...mrf,
+  status: 'in_progress',
+  history: [...mrf.history, { at: time, by, status: 'in_progress' }],
+});
+const completed = (mrf: Mrf, by: string, time: number, remarks: string): Mrf => ({
+  ...mrf,
+  status: 'completed',
+  completedAt: time,
+  completedBy: by,
+  remarks,
+  history: [...mrf.history, { at: time, by, status: 'completed', note: remarks }],
+});
+
+const person = (extra: Partial<Employee> = {}): Employee => ({ id: LEE, firstName: 'Lee', lastName: 'Park', role: 'employee', active: true, ...extra });
+const unit = (extra: Partial<Equipment> = {}): Equipment => ({
+  id: 'eq_t14',
+  unit: 'T-14',
+  category: 'haul_truck',
+  make: 'Made-up',
+  model: 'HX 40',
+  status: 'ready',
+  meter: 1200,
+  meterUnit: 'hrs',
+  ...extra,
+});
+const sheet = (extra: Partial<AreaSheet> = {}): AreaSheet => ({ id: 'area-a', title: 'Area A', rows: [{ id: 'row-1', label: 'Line one' }], active: true, ...extra });
+
+it('makes its records in the strict shape a row must have', () => {
+  const made: [TimedKind, Rec][] = [
+    ['shift', endSetBy(lunched(clockedIn('sh', SAM, at(3, 6)), at(3, 11)), ANA, at(3, 17), at(4, 7))],
+    ['shift', endSetBy(clockedOut(clockedIn('sh', SAM, at(3, 6)), at(3, 16)), ANA, at(3, 17), at(4, 7))],
+    ['denied', turnedDown('dn', SAM, at(3, 5, 58))],
+    ['leave', paidLeave('lv', SAM, 3)],
+    ['inspection', signed('in', SAM, at(3, 6, 10))],
+    ['opLog', ended(inUse('use', SAM, at(3, 6, 15)), at(3, 12))],
+    ['exam', examined('ex', SAM, at(3, 6, 30))],
+    ['mrf', completed(started(assigned(requested('mrf', 1042, SAM, at(3, 8)), ANA, LEE, at(3, 9)), LEE, at(3, 10)), LEE, at(3, 15), 'Replaced the mirror.')],
+  ];
+  for (const [kind, record] of made) expect({ kind, read: readReceived(kind, record.id, record) }).toEqual({ kind, read: record });
+});
+
+// ---- The table of section 4, on a shift, a request and paid leave -------------------------------------------
+
+interface TableCase {
+  name: string;
+  kind: 'shift' | 'mrf' | 'leave';
+  /** The version the phone and the company both had. */
+  base: Rec;
+  /** What the phone made of it since. */
+  here: Rec;
+  /** What the company made of it since. */
+  there: Rec;
+  /** Whose phone it is. */
+  ctx: MergeContext;
+  /** The record as it starts a sentence, and inside one. */
+  What: string;
+  what: string;
+}
+
+// Sam's phone, with no signal since the morning: a lunch at 12:05 PM and a clock-out at 5:02 PM. The next
+// morning Ana, who saw the shift still open after 16 hours, set its end to 5:30 PM.
+const SHIFT_BASE = clockedIn('sh_sam', SAM, at(3, 6));
+// Lee's phone: he started the request Ana assigned to him. Riley, a supervisor, had started it on his own phone.
+const REQUEST_BASE = assigned(requested('mrf_1042', 1042, SAM, at(3, 8)), ANA, LEE, at(3, 9));
+// Ana's phone. Paid leave never changes once it is entered, so a change to it on both sides is made up: the
+// merge is one rule for every kind.
+const LEAVE_BASE = paidLeave('lv_sam', SAM, 3);
+
+const CASES: TableCase[] = [
+  {
+    name: 'a shift',
+    kind: 'shift',
+    base: SHIFT_BASE,
+    here: clockedOut(lunched(SHIFT_BASE, at(3, 12, 5)), at(3, 17, 2)),
+    there: endSetBy(SHIFT_BASE, ANA, at(3, 17, 30), at(4, 7)),
+    ctx: reader(SAM),
+    What: `Sam Ortiz’s shift on ${fmtDate(at(3, 6))}`,
+    what: `Sam Ortiz’s shift on ${fmtDate(at(3, 6))}`,
+  },
+  {
+    name: 'a request',
+    kind: 'mrf',
+    base: REQUEST_BASE,
+    here: started(REQUEST_BASE, LEE, at(3, 10)),
+    there: started(REQUEST_BASE, RILEY, at(3, 9, 30)),
+    ctx: reader(LEE),
+    What: 'Request #1042',
+    what: 'request #1042',
+  },
+  {
+    name: 'paid leave',
+    kind: 'leave',
+    base: LEAVE_BASE,
+    here: paidLeave('lv_sam', SAM, 3, 400),
+    there: paidLeave('lv_sam', SAM, 3, 600),
+    ctx: reader(ANA, true),
+    What: `Sam Ortiz’s paid leave on ${fmtDate(at(3, 0))}`,
+    what: `Sam Ortiz’s paid leave on ${fmtDate(at(3, 0))}`,
+  },
+];
+
+const TAKEN_OFF = (What: string) => `${What} was taken off by a supervisor. Your change to it was not sent.`;
+const BACK = (what: string) => `Taking off ${what} was not sent: it changed after this phone last had it. It is back; take it off again if it should go.`;
+
+it('the three cases are the three things onTop does: the company’s stands with words, the phone’s goes on top, the company’s stands', () => {
+  const [shift, request, leave] = CASES.map((c) => onTop(c.kind, c.there, c.here, c.ctx));
+  expect(shift).toEqual({
+    record: CASES[0].there,
+    words: [
+      `Your clock-out at ${fmtTime(at(3, 17, 2))} on ${fmtDate(at(3, 17, 2))} was not taken: a supervisor had already set your clock-out to ${fmtTime(at(3, 17, 30))}. Ask your supervisor if it is wrong.`,
+      `Your lunch at ${fmtTime(at(3, 12, 5))} on ${fmtDate(at(3, 12, 5))} was not taken: the shift had already been closed at ${fmtTime(at(3, 17, 30))}.`,
+    ],
+  });
+  const riley = CASES[1].there as Mrf;
+  expect(request).toEqual({ record: { ...riley, history: [...riley.history, { at: at(3, 10), by: LEE, status: 'in_progress' }] }, words: [] });
+  expect(leave).toEqual({ record: CASES[2].there, words: [] });
+});
+
+describe.each(CASES)('$name', ({ kind, base, here: mine, there, ctx, What, what }) => {
+  const key = `${kind}:${base.id}`;
+  const list = LIST[kind];
+
+  it('R deleted, L not changed here: L and S go, and nothing is said', () => {
+    const after = mergePage(holding(phone(), kind, base, base), [row(kind, base.id, null)], ctx);
+    expect(after[list]).toEqual([]);
+    expect(after.synced).toEqual({});
+    expect(words(after)).toEqual([]);
+    expect(waiting(after)).toEqual([]);
+  });
+
+  it('R deleted, L changed here: L and S go, and the phone says its change was not sent', () => {
+    const after = mergePage(holding(phone(), kind, mine, base), [row(kind, base.id, null)], ctx);
+    expect(after[list]).toEqual([]);
+    expect(after.synced).toEqual({});
+    expect(words(after)).toEqual([TAKEN_OFF(What)]);
+    expect(waiting(after)).toEqual([]);
+  });
+
+  it('R live, no L, no S: the company’s record is taken', () => {
+    const after = mergePage(phone(), [rowOf(kind, there)], ctx);
+    expect(after[list]).toEqual([there]);
+    expect(after.synced).toEqual({ [key]: revOf(there) });
+    expect(words(after)).toEqual([]);
+    expect(waiting(after)).toEqual([]);
+  });
+
+  it('R live, no L, S there, on a supervisor’s phone with R.rev === S: the removal still goes', () => {
+    const before = phone({ synced: { [key]: revOf(base) } });
+    const after = mergePage(before, [rowOf(kind, base)], reader(ANA, true));
+    expect(after[list]).toEqual([]);
+    expect(after.synced).toEqual({ [key]: revOf(base) });
+    expect(words(after)).toEqual([]);
+    expect(waiting(after)).toEqual([{ key, rev: DELETED, base: revOf(base) }]);
+  });
+
+  it('R live, no L, S there, and R moved: it is back, and the phone says the removal was not sent', () => {
+    const before = phone({ synced: { [key]: revOf(base) } });
+    const after = mergePage(before, [rowOf(kind, there)], reader(ANA, true));
+    expect(after[list]).toEqual([there]);
+    expect(after.synced).toEqual({ [key]: revOf(there) });
+    expect(words(after)).toEqual([BACK(what)]);
+    expect(waiting(after)).toEqual([]);
+  });
+
+  it('R live, no L, S there, on a phone that is not a supervisor’s: it is back, with the same words', () => {
+    const before = phone({ synced: { [key]: revOf(base) } }, { role: 'employee' });
+    const after = mergePage(before, [rowOf(kind, base)], reader(SAM));
+    expect(after[list]).toEqual([base]);
+    expect(after.synced).toEqual({ [key]: revOf(base) });
+    expect(words(after)).toEqual([BACK(what)]);
+    expect(waiting(after)).toEqual([]);
+  });
+
+  it('R live, L not changed here: the company’s version is taken', () => {
+    const after = mergePage(holding(phone(), kind, base, base), [rowOf(kind, there)], ctx);
+    expect(after[list]).toEqual([there]);
+    expect(after.synced).toEqual({ [key]: revOf(there) });
+    expect(words(after)).toEqual([]);
+    expect(waiting(after)).toEqual([]);
+  });
+
+  it('R live, L changed here, R.rev === S: L is kept, and it is sent', () => {
+    const before = holding(phone(), kind, mine, base);
+    const after = mergePage(before, [rowOf(kind, base)], ctx);
+    expect(after[list]).toBe(before[list]);
+    expect(after.synced).toEqual({ [key]: revOf(base) });
+    expect(words(after)).toEqual([]);
+    expect(waiting(after)).toEqual([{ key, rev: revOf(mine), base: revOf(base) }]);
+  });
+
+  it.each([
+    ['changed here, and the company’s moved', true],
+    ['never confirmed', false],
+  ])('R live, L %s: what the phone added goes on top, with its words; S is R’s version; it is sent if it differs from R', (_, confirmed) => {
+    const before = holding(phone(), kind, mine, confirmed ? base : undefined);
+    const after = mergePage(before, [rowOf(kind, there)], ctx);
+    const put = onTop(kind, there, mine, ctx);
+    expect(after[list]).toEqual([put.record]);
+    expect(after.synced).toEqual({ [key]: revOf(there) });
+    expect(words(after)).toEqual(put.words);
+    expect(waiting(after)).toEqual(revOf(put.record) === revOf(there) ? [] : [{ key, rev: revOf(put.record), base: revOf(there) }]);
+  });
+});
+
+it('says what was not taken of one record in onTop’s order, each sentence a notice of its own', () => {
+  const [shift] = CASES;
+  const r = rowOf('shift', shift.there);
+  const after = mergePage(holding(phone(), 'shift', shift.here, shift.base), [r], shift.ctx);
+  expect(after.receiving.notices).toEqual([
+    { id: `shift:sh_sam@${r.rev}`, at: NOW, words: expect.stringMatching(/^Your clock-out at /) },
+    { id: `shift:sh_sam@${r.rev}#2`, at: NOW, words: expect.stringMatching(/^Your lunch at /) },
+  ]);
+});
+
+it('names each kind of record in the paper’s words', () => {
+  const date = fmtDate(at(3, 6));
+  const records: [TimedKind, Rec, string, string][] = [
+    ['shift', clockedIn('sh', SAM, at(3, 6)), `Sam Ortiz’s shift on ${date}`, `Sam Ortiz’s shift on ${date}`],
+    ['denied', turnedDown('dn', SAM, at(3, 17, 2)), `The turned-down punch at ${fmtTime(at(3, 17, 2))} on ${date}`, `the turned-down punch at ${fmtTime(at(3, 17, 2))} on ${date}`],
+    ['leave', paidLeave('lv', BO, 3), `Bo Lark’s paid leave on ${date}`, `Bo Lark’s paid leave on ${date}`],
+    ['inspection', signed('in', SAM, at(3, 6, 10)), `The equipment checklist for T-14 on ${date}`, `the equipment checklist for T-14 on ${date}`],
+    ['opLog', inUse('use', SAM, at(3, 6, 15)), `The use of T-14 on ${date}`, `the use of T-14 on ${date}`],
+    ['exam', examined('ex', SAM, at(3, 6, 30)), `The pre shift exam of Area A on ${date}`, `the pre shift exam of Area A on ${date}`],
+    ['mrf', requested('mrf', 1042, SAM, at(3, 8)), 'Request #1042', 'request #1042'],
+  ];
+  for (const [kind, record, What, what] of records) {
+    // Made here and never confirmed, and the company took it off.
+    expect(words(mergePage(holding(phone(), kind, record), [row(kind, record.id, null)], reader(ANA, true)))).toEqual([TAKEN_OFF(What)]);
+    // Taken off here, and the company's had moved.
+    const removed = phone({ synced: { [`${kind}:${record.id}`]: 'an-older-version' } });
+    expect(words(mergePage(removed, [rowOf(kind, record)], reader(ANA, true)))).toEqual([BACK(what)]);
+  }
+});
+
+// ---- A phone's own write, and what version 11 could not vouch for ---------------------------------------------
+
+it('a phone’s own write that comes back after a lost answer ends in step, and what it added since still goes', () => {
+  // Sam's lunch was sent and the answer lost; then he clocked out. The page brings the shift with the lunch.
+  const sentOnce = lunched(clockedIn('sh_sam', SAM, at(3, 6)), at(3, 11));
+  const now = clockedOut(sentOnce, at(3, 16, 30));
+  const before = holding(phone({}, { sent: { 'shift:sh_sam': revOf(sentOnce) } }), 'shift', now);
+  const after = mergePage(before, [rowOf('shift', sentOnce)], reader(SAM));
+  expect(after.shifts).toBe(before.shifts);
+  expect(after.synced).toEqual({ 'shift:sh_sam': revOf(sentOnce) });
+  expect(after.receiving.sent).toEqual({});
+  expect(words(after)).toEqual([]);
+  expect(waiting(after)).toEqual([{ key: 'shift:sh_sam', rev: revOf(now), base: revOf(sentOnce) }]);
+  expect(after.ownShiftChanged).toBe(false);
+
+  // With nothing added since, nothing waits.
+  const same = mergePage(holding(phone({}, { sent: { 'shift:sh_sam': revOf(sentOnce) } }), 'shift', sentOnce), [rowOf('shift', sentOnce)], reader(SAM));
+  expect(same.synced).toEqual({ 'shift:sh_sam': revOf(sentOnce) });
+  expect(same.receiving.sent).toEqual({});
+  expect(waiting(same)).toEqual([]);
+});
+
+it('an unconfirmed record from before version 11 goes through onTop, keeping a completion the server never took, with its words', () => {
+  // On Ana's phone she assigned her request to Bo and completed it. The company had it assigned to Lee by Riley
+  // first, and turned her send down; the build before version 11 counted that answer as sent.
+  const made = requested('mrf_1042', 1042, ANA, at(3, 8));
+  const hers = completed(assigned(made, ANA, BO, at(3, 9)), ANA, at(3, 15), 'Replaced the mirror.');
+  const theirs = assigned(made, RILEY, LEE, at(3, 8, 30));
+  const key = 'mrf:mrf_1042';
+  const before = holding(phone({}, { unconfirmed: { [key]: true, 'shift:sh_else': true } }), 'mrf', hers, hers);
+
+  const after = mergePage(before, [rowOf('mrf', theirs)], reader(ANA, true));
+  const kept: Mrf = {
+    ...theirs,
+    status: 'completed',
+    completedAt: at(3, 15),
+    completedBy: ANA,
+    remarks: 'Replaced the mirror.',
+    history: [...theirs.history, { at: at(3, 15), by: ANA, status: 'completed', note: 'Replaced the mirror.' }],
+  };
+  expect(after.mrfs).toEqual([kept]);
+  expect(words(after)).toEqual(['Request #1042 was assigned to Lee Park first. Your assignment to Bo Lark was not sent.']);
+  expect(after.synced).toEqual({ [key]: revOf(theirs) });
+  expect(after.receiving.unconfirmed).toEqual({ 'shift:sh_else': true });
+  expect(waiting(after)).toEqual([{ key, rev: revOf(kept), base: revOf(theirs) }]);
+
+  // Were its entry proof, the phone's version would count as not changed here, and the completion would be lost.
+  const trusted = mergePage({ ...before, receiving: { ...before.receiving, unconfirmed: {} } }, [rowOf('mrf', theirs)], reader(ANA, true));
+  expect(trusted.mrfs).toEqual([theirs]);
+});
+
+it('an unconfirmed key leaves unconfirmed when its row is the phone’s version, or deleted', () => {
+  const shift = clockedOut(clockedIn('sh_sam', SAM, at(3, 6)), at(3, 16));
+  const before = holding(phone({}, { unconfirmed: { 'shift:sh_sam': true, 'shift:sh_else': true } }), 'shift', shift, shift);
+
+  const same = mergePage(before, [rowOf('shift', shift)], reader(SAM));
+  expect(same.receiving.unconfirmed).toEqual({ 'shift:sh_else': true });
+  expect(same.shifts).toBe(before.shifts);
+  expect(same.synced).toEqual(before.synced);
+  expect(words(same)).toEqual([]);
+
+  const deleted = mergePage(before, [row('shift', 'sh_sam', null)], reader(SAM));
+  expect(deleted.receiving.unconfirmed).toEqual({ 'shift:sh_else': true });
+  expect(deleted.shifts).toEqual([]);
+  expect(deleted.synced).toEqual({});
+  // Not changed here, by its entry: nothing is said of a change.
+  expect(words(deleted)).toEqual([]);
+});
+
+it('an unconfirmed record changed here goes through onTop even when its row is the version its entry names, and leaves unconfirmed', () => {
+  // Sam's lunch still waits. The company holds the shift as the phone last sent it, so the lunch goes on top of it.
+  const open = clockedIn('sh_sam', SAM, at(20, 6));
+  const lunch = lunched(open, at(20, 11));
+  const before = holding(phone({}, { role: 'employee', unconfirmed: { 'shift:sh_sam': true } }), 'shift', lunch, open);
+  const after = mergePage(before, [rowOf('shift', open)], reader(SAM));
+  expect(after.shifts).toBe(before.shifts);
+  expect(after.synced).toEqual({ 'shift:sh_sam': revOf(open) });
+  expect(after.receiving.unconfirmed).toEqual({});
+  expect(words(after)).toEqual([]);
+  expect(waiting(after)).toEqual([{ key: 'shift:sh_sam', rev: revOf(lunch), base: revOf(open) }]);
+
+  // Ana assigned a request while she was a supervisor, and is one no longer: onTop holds the assignment back and
+  // says so, where a change kept as it is would only be turned down by the company.
+  const made = requested('mrf_1042', 1042, SAM, at(19, 8));
+  const hers = assigned(made, ANA, LEE, at(19, 9));
+  const crewNow = holding(phone({}, { role: 'employee', unconfirmed: { 'mrf:mrf_1042': true } }), 'mrf', hers, made);
+  const held = mergePage(crewNow, [rowOf('mrf', made)], reader(ANA));
+  expect(held.mrfs).toEqual([made]);
+  expect(words(held)).toEqual(['Your assignment of request #1042 to Lee Park was not sent: only a supervisor assigns a request.']);
+  expect(held.receiving.unconfirmed).toEqual({});
+  expect(waiting(held)).toEqual([]);
+});
+
+it('an unconfirmed removal of paid leave still goes from a supervisor’s phone when the company holds that version, and the leave is back when it moved', () => {
+  // Ana took Sam's leave off before version 11, and the removal still waits: its key has no record.
+  const leave = paidLeave('lv_sam', SAM, 3);
+  const key = 'leave:lv_sam';
+  const before = phone({ synced: { [key]: revOf(leave) } }, { unconfirmed: { [key]: true } });
+
+  const goes = mergePage(before, [rowOf('leave', leave)], reader(ANA, true));
+  expect(goes.leave).toEqual([]);
+  expect(goes.synced).toEqual({ [key]: revOf(leave) });
+  expect(goes.receiving.unconfirmed).toEqual({});
+  expect(words(goes)).toEqual([]);
+  expect(waiting(goes)).toEqual([{ key, rev: DELETED, base: revOf(leave) }]);
+
+  const moved = { ...leave, hours: 400 };
+  const back = mergePage(before, [rowOf('leave', moved)], reader(ANA, true));
+  expect(back.leave).toEqual([moved]);
+  expect(back.synced).toEqual({ [key]: revOf(moved) });
+  expect(back.receiving.unconfirmed).toEqual({});
+  expect(words(back)).toEqual([
+    `Taking off Sam Ortiz’s paid leave on ${fmtDate(at(3, 0))} was not sent: it changed after this phone last had it. It is back; take it off again if it should go.`,
+  ]);
+  expect(waiting(back)).toEqual([]);
+});
+
+it('taking or dropping a record clears its sent mark and its hold', () => {
+  const taken = clockedIn('sh_taken', SAM, at(3, 6));
+  const dropped = clockedIn('sh_dropped', BO, at(3, 6));
+  const base = clockedOut(clockedIn('sh_put', AVERY, at(3, 6)), at(3, 16));
+  const kept = clockedIn('sh_kept', LEE, at(3, 6));
+  const keys = ['shift:sh_taken', 'shift:sh_dropped', 'shift:sh_put', 'shift:sh_kept', 'shift:sh_not_on_the_page'];
+  const marks = { sent: Object.fromEntries(keys.map((k) => [k, 'a-version-sent'])), held: Object.fromEntries(keys.map((k) => [k, { rev: 'a-version-refused', reason: 'not_yours' as const }])) };
+  let before = phone({}, marks);
+  before = holding(before, 'shift', taken, taken);
+  before = holding(before, 'shift', dropped, dropped);
+  before = holding(before, 'shift', endSetBy(base, ANA, at(3, 16, 30), at(4, 7)), base);
+  before = holding(before, 'shift', lunched(kept, at(3, 11)), kept);
+
+  const page = [
+    rowOf('shift', clockedOut(taken, at(3, 16))),
+    row('shift', 'sh_dropped', null),
+    // Changed on both sides: through onTop.
+    rowOf('shift', endSetBy(base, RILEY, at(3, 17), at(4, 8))),
+    // Changed here only: it still waits, and so do its marks.
+    rowOf('shift', kept),
+  ];
+  const after = mergePage(before, page, reader(ANA, true));
+  const left = ['shift:sh_kept', 'shift:sh_not_on_the_page'];
+  expect(Object.keys(after.receiving.sent).sort()).toEqual(left);
+  expect(Object.keys(after.receiving.held).sort()).toEqual(left);
+});
+
+// ---- The four kinds, after the seven ------------------------------------------------------------------------
+
+it('a completion and the unit it lowers on one page leave the unit lowered and nothing to send', () => {
+  // Sam's phone holds his open request on T-14, which keeps the unit marked for a defect. Lee completed it on his.
+  const open = requested('mrf_1042', 1042, SAM, at(3, 8));
+  const done = completed(started(assigned(open, ANA, LEE, at(3, 9)), LEE, at(3, 10)), LEE, at(3, 15), 'Replaced the mirror.');
+  const marked = unit({ status: 'defect' });
+  let before = phone({ equipment: [marked], synced: { 'equipment:eq_t14': revOf(marked) } }, { role: 'employee', units: { eq_t14: { status: 'defect', meter: 1200 } } });
+  before = holding(before, 'mrf', open, open);
+  // The unit's row comes first on the page, ahead of the completion that lowers it.
+  const unitRow = rowOf('equipment', unit());
+  const page = [unitRow, rowOf('mrf', done)];
+
+  const after = mergePage(before, page, reader(SAM));
+  expect(after.mrfs).toEqual([done]);
+  expect(after.equipment).toEqual([unit()]);
+  expect(changesToSend(dataOf(after), after.synced, new Set()).filter((c) => c.kind === 'equipment' || c.kind === 'mrf')).toEqual([]);
+
+  // Merged against the requests as they were, the open one would hold the unit at a defect, and a raise would go back.
+  expect(mergeRows(before, [unitRow].filter(isReferenceRow), NOW).equipment).toEqual([marked]);
+});
+
+it('a unit taken out while someone else uses it is not kept in gone', () => {
+  const held = phone({ equipment: [unit()], synced: { 'equipment:eq_t14': revOf(unit()) } }, { role: 'employee' });
+  const takenOut = [row('equipment', 'eq_t14', null)];
+
+  // Bo's use of it came from the company: on Sam's phone there is no use to end.
+  const bos = mergePage({ ...held, opLogs: [inUse('use_bo', BO, at(20, 6))] }, takenOut, reader(SAM));
+  expect(bos.equipment).toEqual([]);
+  expect(bos.receiving.gone).toEqual({});
+
+  // Sam's own use keeps the unit, so he can end it.
+  const sams = inUse('use_sam', SAM, at(20, 6));
+  expect(mergePage({ ...held, opLogs: [sams] }, takenOut, reader(SAM)).receiving.gone).toEqual({ eq_t14: unit() });
+
+  // Ended at the company on the same page, it is no longer a use to end.
+  const endedThere = mergePage(holding(held, 'opLog', sams, sams), [...takenOut, rowOf('opLog', ended(sams, at(20, 8)))], reader(SAM));
+  expect(endedThere.receiving.gone).toEqual({});
+
+  // With nobody known on the phone, no use is its person's.
+  expect(mergePage({ ...held, opLogs: [sams] }, takenOut, reader(null)).receiving.gone).toEqual({});
+});
+
+it('merges the four kinds as mergeRows does', () => {
+  const lee = person();
+  const before = holding(
+    phone({
+      employees: [lee],
+      equipment: [unit({ status: 'defect' })],
+      areaSheets: [sheet({ title: 'Area A north' })],
+      synced: { 'employee:emp_lee': revOf(lee), 'equipment:eq_t14': revOf(unit()), 'areaSheet:area-a': revOf(sheet()) },
+    }),
+    'shift',
+    clockedIn('sh_sam', SAM, at(20, 6)),
+  );
+  const page = [
+    rowOf('employee', person({ title: 'Mechanic', payrollId: '004417' })),
+    row('employee', 'emp_gone', null),
+    // Changed here and at the company: a unit's status is merged.
+    rowOf('equipment', unit({ meter: 1260 })),
+    // Changed here and at the company: the company's sheet stands, and the phone says so.
+    rowOf('areaSheet', sheet({ rows: [{ id: 'row-1', label: 'Line one' }, { id: 'row-2', label: 'Line two' }] })),
+    row('settings', 'company', sharedSettings(settings({ workweekStartsOn: 1 }))),
+    // Not a unit this version can read.
+    row('equipment', 'eq_odd', { id: 'eq_odd', unit: 'X-1' }),
+  ];
+  const four = mergeRows(before, page.filter(isReferenceRow), NOW);
+  const all = mergePage(before, page, reader(ANA, true));
+
+  expect(four.receiving.notices).toHaveLength(1);
+  expect(four.receiving.unreadable).toEqual(['equipment:eq_odd']);
+  const { employees, equipment, areaSheets, settings: merged, synced, receiving } = all;
+  expect({ employees, equipment, areaSheets, settings: merged, synced, receiving }).toEqual(four);
+  // The phone's own settings stay the phone's.
+  expect(merged).toMatchObject({ workweekStartsOn: 1, lunchReminders: true, demoLocation: 'gps' });
+  // And nothing of the seven kinds moved.
+  for (const name of Object.values(LIST)) expect(all[name]).toBe(before[name]);
+  expect(all.mrfSeq).toBe(1001);
+  expect(all.ownShiftChanged).toBe(false);
+});
+
+it('returns the eleven kinds’ lists, synced and receiving, and nothing private that the state it was given holds', () => {
+  const state = {
+    ...phone(),
+    session: { accountId: 'acct_1', employeeId: ANA },
+    accounts: [{ id: 'acct_1', employeeId: ANA, email: '', provider: 'company', createdAt: NOW }],
+    payRates: { [ANA]: 3150 },
+  };
+  const page = [rowOf('shift', clockedIn('sh_sam', SAM, at(20, 6))), row('settings', 'company', sharedSettings(settings()))];
+  expect(Object.keys(mergePage(state, page, reader(ANA, true))).sort()).toEqual([
+    'areaSheets',
+    'denied',
+    'employees',
+    'equipment',
+    'exams',
+    'inspections',
+    'leave',
+    'mrfSeq',
+    'mrfs',
+    'opLogs',
+    'ownShiftChanged',
+    'receiving',
+    'settings',
+    'shifts',
+    'synced',
+  ]);
+});
+
+// ---- The cursor and the catch-up marks ------------------------------------------------------------------------
+
+it('a page of only the seven kinds moves the cursor and does not mark the phone caught up', () => {
+  const page = [
+    { ...rowOf('shift', clockedIn('sh_sam', SAM, at(20, 6))), seq: 140 },
+    { ...rowOf('mrf', requested('mrf_1042', 1042, SAM, at(20, 7))), seq: 180 },
+  ];
+  // A phone that has not caught up yet under this read.
+  const first = mergePage(phone({}, { cursor: 100, caughtUpAt: null, wholeAt: null }), page, reader(ANA, true));
+  expect(first.receiving).toMatchObject({ cursor: 180, caughtUpAt: null, wholeAt: null });
+  // One that had: when it last did stays as it was.
+  const later = mergePage(phone({}, { cursor: 100, caughtUpAt: NOW - DAY, wholeAt: NOW - DAY }), page, reader(ANA, true));
+  expect(later.receiving).toMatchObject({ cursor: 180, caughtUpAt: NOW - DAY, wholeAt: NOW - DAY });
+});
+
+it('moves the cursor to the highest seq of every row of the page, whatever its kind, and never back', () => {
+  const shiftRow = (n: number) => ({ ...rowOf('shift', clockedIn(`sh_${n}`, SAM, at(20, 6))), seq: n });
+  const unitRow = (n: number) => ({ ...rowOf('equipment', unit()), seq: n });
+  const unreadable = (n: number) => ({ ...row('leave', `lv_${n}`, { id: `lv_${n}` }), seq: n });
+  const cursor = (rows: ReceivedRow[]) => mergePage(phone({}, { cursor: 100 }), rows, reader(ANA, true)).receiving.cursor;
+  expect(cursor([unitRow(150), shiftRow(160)])).toBe(160);
+  expect(cursor([shiftRow(170), unitRow(165)])).toBe(170);
+  expect(cursor([shiftRow(120), unreadable(130)])).toBe(130);
+  expect(cursor([shiftRow(40), unitRow(60)])).toBe(100);
+  expect(cursor([])).toBe(100);
+});
+
+it('an empty page sets wholeAt only while the phone reads every kind', () => {
+  const fresh = { caughtUpAt: null, wholeAt: null };
+  // Reading the four kinds: caught up, which opens the account, and not yet whole.
+  expect(mergePage(phone({}, { ...fresh, reads: 1 }), [], reader(ANA, true)).receiving).toMatchObject({ caughtUpAt: NOW, wholeAt: null });
+  // Reading every kind.
+  expect(mergePage(phone({}, { ...fresh, reads: RECEIVE_READS }), [], reader(ANA, true)).receiving).toMatchObject({ caughtUpAt: NOW, wholeAt: NOW });
+  // A page with a row on it is not the end, whatever kinds it holds.
+  for (const page of [[rowOf('equipment', unit())], [rowOf('shift', clockedIn('sh_sam', SAM, at(20, 6)))]]) {
+    expect(mergePage(phone({}, { ...fresh, reads: RECEIVE_READS }), page, reader(ANA, true)).receiving).toMatchObject(fresh);
+  }
+  // Whole is when it first was; caught up is when it last was.
+  const again = mergePage(phone({}, { caughtUpAt: NOW - DAY, wholeAt: NOW - DAY, reads: RECEIVE_READS }), [], reader(ANA, true));
+  expect(again.receiving).toMatchObject({ caughtUpAt: NOW, wholeAt: NOW - DAY });
+});
+
+// ---- Request numbers ------------------------------------------------------------------------------------------
+
+it('moves mrfSeq past received numbers within 10,000 of its own, and not past a forged one', () => {
+  const numbered = (number: number) => rowOf('mrf', requested(`mrf_${number}`, number, SAM, at(20, 7)));
+  const seqAfter = (...numbers: number[]) => mergePage(phone(), numbers.map(numbered), reader(ANA, true)).mrfSeq;
+  expect(phone().mrfSeq).toBe(1001);
+  expect(seqAfter(1500)).toBe(1501);
+  // One it has given out already, or is about to.
+  expect(seqAfter(900)).toBe(1001);
+  expect(seqAfter(1001)).toBe(1002);
+  // Exactly 10,000 on is within; one more is not.
+  expect(seqAfter(11_001)).toBe(11_002);
+  expect(seqAfter(11_002)).toBe(1001);
+  // A forged number never moves it, and what comes after still does.
+  expect(seqAfter(9_000_000)).toBe(1001);
+  expect(seqAfter(9_000_000, 1500, 1200)).toBe(1501);
+
+  // The request is taken all the same, and a row that does not read, or a deletion, moves nothing.
+  const forged = mergePage(phone(), [numbered(9_000_000)], reader(ANA, true));
+  expect(forged.mrfs.map((m) => m.number)).toEqual([9_000_000]);
+  const unread = row('mrf', 'mrf_2000', { ...requested('mrf_2000', 2000, SAM, at(20, 7)), history: null });
+  expect(mergePage(phone(), [unread, row('mrf', 'mrf_3000', null)], reader(ANA, true)).mrfSeq).toBe(1001);
+});
+
+// ---- Rows this version cannot read ----------------------------------------------------------------------------
+
+const FIXTURE = fixtures as unknown as {
+  good: { kind: TimedKind; id: string; data: Record<string, unknown> }[];
+  bad: { kind: TimedKind; id: string; data: Record<string, unknown> }[];
+  lenientOnly: { kind: TimedKind; id: string; data: Record<string, unknown> }[];
+};
+
+describe('readReceived', () => {
+  it('reads a row of the seven kinds only in the strict shape, as the data that came', () => {
+    expect(FIXTURE.good.length).toBeGreaterThan(0);
+    for (const { kind, id, data } of FIXTURE.good) expect(readReceived(kind, id, data)).toBe(data);
+    for (const { kind, id, data } of [...FIXTURE.bad, ...FIXTURE.lenientOnly]) expect({ id, read: readReceived(kind, id, data) }).toEqual({ id, read: null });
+  });
+
+  it('reads no row that names another id, holds a private field or is not a record', () => {
+    const { kind, id, data } = FIXTURE.good[0];
+    expect(readReceived(kind, 'another-id', data)).toBeNull();
+    expect(readReceived(kind, id, { ...data, id: undefined })).toBeNull();
+    expect(readReceived(kind, id, { ...data, clockIn: { ...(data.clockIn as object), hourlyRate: 3150 } })).toBeNull();
+    expect(readReceived(kind, id, { ...data, payRates: {} })).toBeNull();
+    for (const notARecord of [null, undefined, 'a shift', 7, [data]]) expect(readReceived(kind, id, notARecord)).toBeNull();
+  });
+
+  it('reads the four kinds as readRecord does', () => {
+    expect(readReceived('equipment', 'eq_t14', unit())).toEqual(unit());
+    expect(readReceived('equipment', 'eq_t14', { ...unit(), status: 'broken' })).toBeNull();
+    expect(readReceived('employee', LEE, person())).toEqual(readRecord('employee', LEE, person()));
+    expect(readReceived('areaSheet', 'area-a', sheet())).toEqual(sheet());
+    expect(readReceived('settings', 'company', sharedSettings(settings()))).toEqual(sharedSettings(settings()));
+    expect(readReceived('settings', 'company', settings())).toBeNull();
+  });
+
+  it('reads no row of a kind this version does not have', () => {
+    expect(readReceived('timesheet' as SyncKind, 'ts_1', { id: 'ts_1' })).toBeNull();
+  });
+});
+
+it('passes over a row of the seven kinds that is not the strict shape, holds a private field or names another id', () => {
+  const shift = clockedOut(clockedIn('sh_sam', SAM, at(3, 6)), at(3, 16));
+  const request = requested('mrf_1042', 1042, SAM, at(3, 8));
+  const leave = paidLeave('lv_sam', SAM, 3);
+  let before = phone({}, { cursor: 100 });
+  before = holding(before, 'shift', shift, shift);
+  before = holding(before, 'mrf', request, request);
+  before = holding(before, 'leave', leave, leave);
+
+  const { lunches: _, ...noLunches } = endSetBy(shift, ANA, at(3, 17), at(4, 7));
+  const page = [
+    // Not the strict shape: a shift with no list of lunches.
+    { ...row('shift', 'sh_sam', noLunches), seq: 201 },
+    // A private field, deep in it.
+    { ...row('mrf', 'mrf_1042', { ...started(request, LEE, at(3, 10)), items: [{ label: 'Mirrors', rate: 3150 }] }), seq: 202 },
+    // Another record's data under this id.
+    { ...row('leave', 'lv_sam', paidLeave('lv_bo', BO, 3)), seq: 203 },
+    // A kind this version does not have.
+    { ...row('timesheet' as SyncKind, 'ts_1', { id: 'ts_1' }), seq: 204 },
+  ];
+  const after = mergePage(before, page, reader(ANA, true));
+  // The phone's copy and version stay as they were, and nothing goes to the company.
+  for (const name of Object.values(LIST)) expect(after[name]).toBe(before[name]);
+  expect(after.synced).toEqual(before.synced);
+  expect(waiting(after)).toEqual([]);
+  expect(words(after)).toEqual([]);
+  expect(after.receiving.unreadable).toEqual(['shift:sh_sam', 'mrf:mrf_1042', 'leave:lv_sam', 'timesheet:ts_1']);
+  // The cursor still moves past them.
+  expect(after.receiving.cursor).toBe(204);
+
+  // Once a row of it reads, or it is deleted, it is off the list.
+  const read = mergePage({ ...before, ...after }, [rowOf('shift', endSetBy(shift, ANA, at(3, 17), at(4, 7))), row('leave', 'lv_sam', null)], reader(ANA, true));
+  expect(read.receiving.unreadable).toEqual(['mrf:mrf_1042', 'timesheet:ts_1']);
+});
+
+// ---- The open shift of the phone's person ---------------------------------------------------------------------
+
+it('reports when the signed-in person’s open shift changed', () => {
+  const open = clockedIn('sh_sam', SAM, at(20, 6));
+  const mine = holding(phone({}, { role: 'employee' }), 'shift', open, open);
+  const changed = (state: MergeState, rows: ReceivedRow[], ctx = reader(SAM)) => mergePage(state, rows, ctx).ownShiftChanged;
+
+  // Closed by a supervisor, changed at the company, or taken off.
+  expect(changed(mine, [rowOf('shift', endSetBy(open, ANA, at(20, 8), at(20, 8, 30)))])).toBe(true);
+  expect(changed(mine, [rowOf('shift', lunched(open, at(20, 8)))])).toBe(true);
+  expect(changed(mine, [row('shift', 'sh_sam', null)])).toBe(true);
+  // Taken from the company: the phone had none.
+  expect(changed(phone({}, { role: 'employee' }), [rowOf('shift', open)])).toBe(true);
+
+  // The same version, an empty page, or a page about something else.
+  expect(changed(mine, [rowOf('shift', open)])).toBe(false);
+  expect(changed(mine, [])).toBe(false);
+  expect(changed(mine, [rowOf('mrf', requested('mrf_1042', 1042, BO, at(20, 7)))])).toBe(false);
+  // A punch made here that still waits: the shift is as the phone has it.
+  expect(changed(holding(phone({}, { role: 'employee' }), 'shift', lunched(open, at(20, 8)), open), [rowOf('shift', open)])).toBe(false);
+  // Someone else's open shift, taken or closed.
+  const bos = clockedIn('sh_bo', BO, at(20, 6));
+  expect(changed(mine, [rowOf('shift', bos)])).toBe(false);
+  expect(changed(holding(mine, 'shift', bos, bos), [rowOf('shift', endSetBy(bos, ANA, at(20, 8), at(20, 8, 30)))])).toBe(false);
+  // Their own closed shift, corrected.
+  const closed = clockedOut(clockedIn('sh_sam_old', SAM, at(18, 6)), at(18, 16));
+  expect(changed(holding(mine, 'shift', closed, closed), [rowOf('shift', endSetBy(closed, ANA, at(18, 16, 30), at(19, 7)))])).toBe(false);
+  // The phone of someone else, or of nobody known.
+  expect(changed(mine, [rowOf('shift', endSetBy(open, ANA, at(20, 8), at(20, 8, 30)))], reader(BO))).toBe(false);
+  expect(changed(mine, [rowOf('shift', endSetBy(open, ANA, at(20, 8), at(20, 8, 30)))], reader(null))).toBe(false);
+});
+
+// ---- The same page again --------------------------------------------------------------------------------------
+
+it('applying a page twice changes nothing the second time', () => {
+  const ctx = reader(ANA, true);
+  const inStep = clockedIn('sh_in_step', SAM, at(19, 6));
+  const waits = clockedIn('sh_waits', BO, at(19, 6));
+  const both = clockedOut(clockedIn('sh_both', AVERY, at(18, 6)), at(18, 16));
+  const off = clockedOut(clockedIn('sh_off', LEE, at(18, 6)), at(18, 16));
+  const removed = paidLeave('lv_removed', SAM, 10);
+  const overtaken = paidLeave('lv_overtaken', BO, 10);
+  const made = requested('mrf_1042', 1042, ANA, at(3, 8));
+  const hers = completed(assigned(made, ANA, BO, at(3, 9)), ANA, at(3, 15), 'Replaced the mirror.');
+  const exam = examined('ex_off', ANA, at(18, 6, 30));
+  const lee = person();
+
+  let before = phone(
+    {
+      employees: [lee],
+      equipment: [unit({ status: 'defect' })],
+      areaSheets: [sheet({ title: 'Area A north' })],
+      synced: {
+        'employee:emp_lee': revOf(lee),
+        'equipment:eq_t14': revOf(unit()),
+        'areaSheet:area-a': revOf(sheet()),
+        'leave:lv_removed': revOf(removed),
+        'leave:lv_overtaken': revOf(overtaken),
+      },
+    },
+    {
+      cursor: 100,
+      unconfirmed: { 'mrf:mrf_1042': true, 'leave:lv_removed': true },
+      sent: { 'shift:sh_in_step': 'a-version-sent' },
+      held: { 'shift:sh_off': { rev: 'a-version-refused', reason: 'not_yours' } },
+    },
+  );
+  before = holding(before, 'shift', inStep, inStep);
+  before = holding(before, 'shift', lunched(waits, at(19, 11)), waits);
+  before = holding(before, 'shift', endSetBy(both, ANA, at(18, 16, 30), at(19, 7)), both);
+  before = holding(before, 'shift', off, off);
+  before = holding(before, 'mrf', hers, hers);
+  before = holding(before, 'exam', exam);
+
+  const page = [
+    rowOf('shift', lunched(inStep, at(19, 11))),
+    rowOf('shift', waits),
+    rowOf('shift', endSetBy(both, RILEY, at(18, 17), at(19, 8))),
+    row('shift', 'sh_off', null),
+    rowOf('shift', clockedIn('sh_new', RILEY, at(20, 6))),
+    rowOf('leave', removed),
+    rowOf('leave', { ...overtaken, hours: 400 }),
+    rowOf('mrf', assigned(made, RILEY, LEE, at(3, 8, 30))),
+    rowOf('mrf', requested('mrf_1500', 1500, SAM, at(19, 9))),
+    row('exam', 'ex_off', null),
+    row('opLog', 'use_odd', { id: 'use_odd' }),
+    rowOf('employee', person({ title: 'Mechanic' })),
+    rowOf('equipment', unit({ meter: 1260 })),
+    rowOf('areaSheet', sheet({ rows: [{ id: 'row-1', label: 'Line one' }, { id: 'row-2', label: 'Line two' }] })),
+    row('settings', 'company', sharedSettings(settings({ workweekStartsOn: 1 }))),
+  ];
+
+  const given = JSON.stringify([before, page]);
+  const once = mergePage(before, page, ctx);
+  // The merge writes to nothing it is given: not the state, and not the rows.
+  expect(JSON.stringify([before, page])).toBe(given);
+  // The page did what the table says, with a sentence for each thing not sent.
+  expect(words(once)).toHaveLength(5);
+  expect(once.mrfSeq).toBe(1501);
+  expect(once.receiving.unreadable).toEqual(['opLog:use_odd']);
+  expect([once.receiving.unconfirmed, once.receiving.sent, once.receiving.held]).toEqual([{}, {}, {}]);
+  expect(waiting(once).map((c) => c.key).sort()).toEqual(['leave:lv_removed', 'mrf:mrf_1042', 'shift:sh_waits']);
+
+  const twice = mergePage({ ...before, ...once }, page, ctx);
+  expect(twice).toEqual({ ...once, ownShiftChanged: false });
+  // Nothing of the seven kinds was put in a new list, no second notice was made, and the same changes wait.
+  for (const name of Object.values(LIST)) expect(twice[name]).toBe(once[name]);
+  expect(twice.receiving.notices).toEqual(once.receiving.notices);
+  expect(waiting(twice)).toEqual(waiting(once));
+});
