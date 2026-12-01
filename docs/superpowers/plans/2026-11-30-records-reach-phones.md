@@ -191,7 +191,7 @@ export function trimReceived(state: KeepState, ctx: KeepContext): KeepPatch;    
 - Produces:
 
 ```ts
-export interface OnTopContext { me: string | null; supervisor: boolean; nameOf(employeeId: string | undefined): string; unitOf(equipmentId: string | undefined): string }
+export interface OnTopContext { me: string | null; whose: readonly string[]; supervisor: boolean; web: boolean; nameOf(employeeId: string | undefined): string; unitOf(equipmentId: string | undefined): string } // whose and web by later rulings (Task 10's fix, lane f3)
 export function onTop(kind: TimedKind, theirs: object, mine: object, ctx: OnTopContext): { record: object; words: string[] };
 ```
 
@@ -425,7 +425,7 @@ export type MergePage = typeof mergePage;
 
 - `mergePage` runs in this order (spec section 4):
   1. It folds the seven kinds' rows by the table.
-  2. It calls `mergeRows` on the four kinds' rows with the **merged** `mrfs`, and with `opLogs` cut to the phone's person's (`ctx.me`) for `gone`.
+  2. It calls `mergeRows` on the four kinds' rows with the **merged** `mrfs`, and with `opLogs` cut to the phone's own people's (`ctx.whose`) for `gone`.
   3. It sets `receiving.cursor` to the highest `seq` of every row of the page. It sets `caughtUpAt` (and `wholeAt`, only while `receiving.reads >= 2`) only when the page itself is empty, overriding what `mergeRows` set from its share of the rows.
 - A key in `unconfirmed` is merged as never confirmed (`onTop`, with words) and leaves `unconfirmed`. It also leaves it when `R.rev === S`, since the server holds that version, or when `R` is deleted.
 - Every seven-kind key it takes or drops loses its `sent` mark and its `held` entry, as `took()` and `dropped()` do for the four kinds.
@@ -734,7 +734,7 @@ export type MergePage = typeof mergePage;
   - **Dashboard.**
     - `addPeople` writes `employee_id` in a third write, after the person is saved; a failure there leaves **Link to {Name}**.
     - A changed matched pair (`matchRows`) is linked the same way.
-    - A row with an account and no link shows **Link to {Name}** when exactly one person fits.
+    - An unlinked row shows **Link to {Name}** when exactly one person fits and no other active row is written exactly like it (ruled after the first reports: with or without an account, through the one gate every link write goes through; a row written like another says why instead).
     - A claimed crew row shows **Show earlier hours** (`person_from = null`).
   - **Phone.**
     - `Standing` gains `person: string | null` and `personFrom: string | null`. The standing read selects `*`, and reads `employee_id` and `person_from` when they are there, so it works before migration 4.

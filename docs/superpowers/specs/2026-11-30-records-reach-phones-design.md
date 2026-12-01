@@ -82,7 +82,7 @@ The owner signed out of the iPhone app and back in. Signing out empties the phon
 `mergePage(state, rows, ctx)` in `src/domain/merge.ts` (folded) merges in this order:
 
 1. The seven kinds, by the table below.
-2. The four kinds, by `mergeRows` (moved there unchanged), given the **merged** requests, so a completion and the unit it lowers on one page leave the unit lowered, and given only the phone's person's open uses for `gone`.
+2. The four kinds, by `mergeRows` (moved there unchanged), given the **merged** requests, so a completion and the unit it lowers on one page leave the unit lowered, and given the open uses of the phone's own people for `gone` (`whose`: the sign-in's person, and the person signed in when that is someone else, an account left from before one person per phone), so either can still end use of a unit the company took out of the fleet.
 3. The cursor is the highest `seq` of every row of the page. `caughtUpAt` and `wholeAt` are set only when the page itself is empty, and `wholeAt` only while `reads` is 2.
 
 `L` is the phone's record, `S` is `synced[key]` and `R` is the row. Every key it takes or drops loses its `sent` mark and its hold. An unconfirmed key also leaves `unconfirmed` when `R.rev === S` or `R` is deleted.
@@ -109,12 +109,13 @@ The owner signed out of the iPhone app and back in. Signing out empties the phon
 - **Request.**
   - If `R` is completed, `R` stands. With work of `L`'s that `R` lacks: "Request #{n} was completed by {Name} first. Your {start of work | completion} was not taken: “{remarks}”."
   - Otherwise `R`, with `history` being `R`'s followed by the entries of `L`'s it lacks, matched on `at`, `by`, `status` and `assignedTo`. The `status` is the further on (open, in progress, completed). The completion fields come from `L` when `L` completed it.
+  - An entry of `L`'s was made here when its maker is one of the phone's own people (`whose`); entries others made go on as they are, with nothing said.
   - An assignment of `L`'s is put on only on a supervisor's phone, and only where `R` has none. Otherwise: "Request #{n} was assigned to {Name} first. Your assignment to {Name} was not sent."
-  - Work of `L`'s is put on only on a supervisor's phone or for the person `R` is assigned to. Otherwise: "Request #{n} was not taken as {started | completed}: it is assigned to {Name} now. Your remarks are kept here: “{remarks}”."
+  - Work of `L`'s made here is put on only where its maker may work it: a supervisor here (only the sign-in's own person can be), or the person `R` is assigned to. Otherwise: "Request #{n} was not taken as {started | completed}: it is assigned to {Name} now. Your remarks are kept here: “{remarks}”."
 
 `onTop(R, L)` is `L` itself whenever `L` was made from `R` or only adds to it, so a phone's own write that comes back after a lost answer, even after further changes, ends in step with nothing lost, and no list of sent versions is kept. Every case of `src/domain/__tests__/fixtures/onTop.json` has a hand-written result and lists what the server must hold first (`with`: the request that backs a fix, say); the Jest test checks `onTop` gives it, and the database test sends it through `push_records`.
 
-`ctx` carries the phone's person (`me`), whether they act as a supervisor (`supervisorHere`) and names for the words. The words go to `receiving.notices` (at most 20, kept 30 days, listed on More, as today). `applyReceived` answers whether the signed-in person's open shift changed, and then the round hands the reminders over again (`syncReminders` in `src/services/reminders.ts`).
+`ctx` carries the phone's person (`me`), the phone's own people (`whose`), whether the person signed in acts as a supervisor (`supervisorHere`), whether this is a browser (`web`) and names for the words. A person the phone does not have is "another person" (with its capital where a record's name starts a sentence) and a unit it does not have is "a unit no longer in the fleet". The words go to `receiving.notices` (at most 20, kept 30 days, listed on More, as today). `applyReceived` answers whether the open shift of any of the phone's own people (`whose`) changed, and then the round hands the reminders over again (`syncReminders` in `src/services/reminders.ts`).
 
 **Reading a row.** `readRecord` moves to `merge.ts`, and `readReceived(kind, id, data)` there reads every kind. For the seven it requires the strict shape from `problemWith(kind, data, { strict: true })` (`src/domain/recordShape.ts`, moved from `dashboard/src/lib/validate.ts`), `data.id` equal to the row's id, and no private field. The strict shape requires the fields the app's own writers always write and its screens read unchecked:
 - `shift.lunches` and `shift.breaks`; `inspection.answers`; `opLog.inspectionId`; `leave.enteredBy` and `leave.at`;
