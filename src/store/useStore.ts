@@ -1066,31 +1066,43 @@ export const useStore = create<Store>()(
           }),
 
         logDenied: (action, reason, geo) => {
-          const { session, denied, synced, connectedCompany, receiving } = get();
+          const { session, denied, synced, connectedCompany, syncedWith, receiving } = get();
           if (!session) return;
           const me = session.employeeId;
           const entry: DeniedPunch = { id: uid('dn_'), employeeId: me, at: Date.now(), action, reason, geo };
           // The person's own last 200 are kept, this one among them; nobody else's is let go here. On a phone
-          // that sends to its company an older one goes only once the company has it as it is (in step with
-          // `synced`): one that has not reached the company stays, whatever its age. A phone that sends to no
-          // company has nothing waiting to go, and lets the older ones go as it always has.
+          // that has, or has had, a company an older one goes only once it is in step: the company has it as
+          // it is (`synced`), it is not held (the company turned it down) and its key is not unconfirmed (an
+          // older build's note, which is no proof). One the company may not have stays, whatever its age, so
+          // the list can pass 200 meanwhile. A phone never joined to a company has nothing waiting to go, and
+          // lets the older ones go as it always has.
           const older = denied
             .filter((d) => d.employeeId === me)
             .sort((a, b) => a.at - b.at)
             .slice(0, -(DENIED_KEPT - 1));
-          const letGo = connectedCompany ? older.filter((d) => revOf(d) === synced[`denied:${d.id}`]) : older;
+          const inStep = (d: DeniedPunch) => {
+            const key = `denied:${d.id}`;
+            return revOf(d) === synced[key] && receiving?.held[key] === undefined && receiving?.unconfirmed[key] === undefined;
+          };
+          const letGo = connectedCompany || syncedWith ? older.filter(inStep) : older;
           if (!letGo.length) {
             set({ denied: [...denied, entry] });
             return;
           }
-          // What the phone noted of the company's copy goes with the punch, so no deletion is ever sent for it.
+          // Everything the phone noted of the punch goes with it in the one write, so no deletion is ever sent for it.
           const gone = new Set(letGo.map((d) => d.id));
           const keys = letGo.map((d) => `denied:${d.id}`);
-          const marks = receiving ? without(receiving.sent, keys) : null;
+          let noted: Receiving | null = null;
+          if (receiving) {
+            const sent = without(receiving.sent, keys);
+            const held = without(receiving.held, keys);
+            const unconfirmed = without(receiving.unconfirmed, keys);
+            if (sent !== receiving.sent || held !== receiving.held || unconfirmed !== receiving.unconfirmed) noted = { ...receiving, sent, held, unconfirmed };
+          }
           set({
             denied: [...denied.filter((d) => !gone.has(d.id)), entry],
             synced: without(synced, keys),
-            ...(receiving && marks && marks !== receiving.sent ? { receiving: { ...receiving, sent: marks } } : null),
+            ...(noted ? { receiving: noted } : null),
           });
         },
 

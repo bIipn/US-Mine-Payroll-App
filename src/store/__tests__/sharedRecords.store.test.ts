@@ -143,9 +143,121 @@ describe('turned-down punches on a phone that sends to its company', () => {
     for (const punch of anas) expect(s().synced[key(punch)]).toBe(revOf(punch));
     expect(deletions()).toEqual([]);
   });
+
+  it('an older punch whose key is unconfirmed stays', () => {
+    joined(SAM);
+    signedIn(SAM);
+    turnedDown(200);
+    const [oldest, second] = s().denied;
+    taken(s().denied);
+    // What an older build noted as sent is no proof the company holds this version of it.
+    useStore.setState({ receiving: { ...s().receiving!, unconfirmed: { [key(oldest)]: true } } });
+    expect(s().synced[key(oldest)]).toBe(revOf(oldest));
+
+    turnedDown(1);
+    expect(punchesOf(SAM)).toHaveLength(201);
+    expect(s().denied[0]).toBe(oldest);
+    expect(s().synced[key(oldest)]).toBe(revOf(oldest));
+    expect(s().receiving!.unconfirmed).toEqual({ [key(oldest)]: true });
+
+    // The one after it is in step and goes at its turn; this one stays, whatever its age.
+    turnedDown(1);
+    expect(punchesOf(SAM)).toHaveLength(201);
+    expect(s().denied[0]).toBe(oldest);
+    expect(s().denied.map((d) => d.id)).not.toContain(second.id);
+    expect(deletions()).toEqual([]);
+  });
+
+  it('an older punch that is held stays', () => {
+    joined(SAM);
+    signedIn(SAM);
+    turnedDown(200);
+    const [oldest, second] = s().denied;
+    taken(s().denied);
+    // The company turned this one down, whatever the phone noted of it before.
+    const hold = { [key(oldest)]: { rev: revOf(oldest), reason: 'not_yours' as const } };
+    useStore.setState({ receiving: { ...s().receiving!, held: hold } });
+
+    turnedDown(1);
+    expect(punchesOf(SAM)).toHaveLength(201);
+    expect(s().denied[0]).toBe(oldest);
+    expect(s().synced[key(oldest)]).toBe(revOf(oldest));
+    expect(s().receiving!.held).toEqual(hold);
+
+    turnedDown(1);
+    expect(punchesOf(SAM)).toHaveLength(201);
+    expect(s().denied[0]).toBe(oldest);
+    expect(s().denied.map((d) => d.id)).not.toContain(second.id);
+    expect(deletions()).toEqual([]);
+  });
+
+  it('a punch let go takes its hold and its unconfirmed entry with it', () => {
+    joined(SAM);
+    signedIn(SAM);
+    turnedDown(200);
+    const [oldest, second] = s().denied;
+    taken(s().denied);
+    const notesOf = (punch: DeniedPunch) => {
+      const { synced, receiving } = s();
+      return [synced, receiving!.sent, receiving!.held, receiving!.unconfirmed].filter((notes) => key(punch) in notes).length;
+    };
+    // In step when the cut runs: the company has this version, nothing of it is held and its key is not
+    // unconfirmed. The mark of a send never answered is all the phone notes of it beside `synced`.
+    useStore.setState({ receiving: { ...s().receiving!, sent: { [key(oldest)]: revOf(oldest) } } });
+    expect(notesOf(oldest)).toBe(2);
+
+    turnedDown(1);
+    expect(s().denied.map((d) => d.id)).not.toContain(oldest.id);
+    expect(notesOf(oldest)).toBe(0);
+
+    // On a phone that has or has had a company a held or unconfirmed punch is never let go, so the one cut that
+    // can meet such a note is the plain rule's, on a phone with no company: here one whose notes were left behind.
+    useStore.setState({
+      connectedCompany: null,
+      syncedWith: null,
+      receiving: {
+        ...s().receiving!,
+        sent: { [key(second)]: revOf(second) },
+        held: { [key(second)]: { rev: revOf(second), reason: 'not_yours' } },
+        unconfirmed: { [key(second)]: true },
+      },
+    });
+    expect(notesOf(second)).toBe(4);
+
+    turnedDown(1);
+    expect(s().denied.map((d) => d.id)).not.toContain(second.id);
+    expect(notesOf(second)).toBe(0);
+    const { sent, held, unconfirmed } = s().receiving!;
+    expect({ sent, held, unconfirmed }).toEqual({ sent: {}, held: {}, unconfirmed: {} });
+    expect(punchesOf(SAM)).toHaveLength(200);
+  });
 });
 
-describe('turned-down punches on a phone that sends to no company', () => {
+describe('turned-down punches on a phone that was joined and has no company now', () => {
+  it('a phone that was joined and has no company now keeps an older punch the company never got', () => {
+    joined(SAM);
+    signedIn(SAM);
+    turnedDown(201);
+    const [oldest, second] = s().denied;
+    // The company never took the oldest, so it stayed past the 200th. It has every other one.
+    expect(punchesOf(SAM)).toHaveLength(201);
+    taken(s().denied.slice(1));
+    s().disconnectCompany();
+    expect(s().connectedCompany).toBeNull();
+    expect(s().syncedWith).toBe(COMPANY);
+
+    turnedDown(1);
+    expect(s().denied[0]).toBe(oldest);
+    // The next oldest, which the company has, is the one that went, and nothing tells the company to delete it
+    // when the phone joins again.
+    expect(s().denied.map((d) => d.id)).not.toContain(second.id);
+    expect(punchesOf(SAM)).toHaveLength(201);
+    expect(s().synced[key(second)]).toBeUndefined();
+    expect(deletions()).toEqual([]);
+  });
+});
+
+describe('turned-down punches on a phone never joined to a company', () => {
   it('lets the person’s own go past their last 200 as it always has, and still nobody else’s', () => {
     const anas = anasPunches();
     useStore.setState({ denied: anas });
@@ -160,20 +272,18 @@ describe('turned-down punches on a phone that sends to no company', () => {
     expect(punchesOf(ANA)).toEqual(anas);
   });
 
-  it('sends no deletion later for one it let go while it was not joined', () => {
-    joined(SAM);
+  it('a phone never joined to a company lets its older punches go as before', () => {
+    expect(s().connectedCompany).toBeNull();
+    expect(s().syncedWith).toBeNull();
     signedIn(SAM);
-    turnedDown(200);
-    const [oldest, second] = s().denied;
-    // The company has every one but the second, and then the phone is not joined to it any more.
-    taken(s().denied.filter((d) => d.id !== second.id));
-    s().disconnectCompany();
+    turnedDown(203);
+    const kept = punchesOf(SAM);
 
-    turnedDown(2);
-    expect(punchesOf(SAM)).toHaveLength(200);
-    const left = s().denied.map((d) => d.id);
-    for (const gone of [oldest, second]) expect(left).not.toContain(gone.id);
-    expect(deletions()).toEqual([]);
+    // None of them reached a company, and the three oldest went all the same: the newest 200 are kept.
+    expect(kept).toHaveLength(200);
+    expect(kept.map((d) => d.at)).toEqual(Array.from({ length: 200 }, (_, i) => at(6, 15) + (i + 4) * 60_000));
+    expect(s().synced).toEqual({});
+    expect(s().receiving).toBeNull();
   });
 });
 
