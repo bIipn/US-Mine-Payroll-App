@@ -738,7 +738,7 @@ async function readAndTrim(table: readonly Stored[], phone: Phone): Promise<Meas
   const r = state.receiving;
   const trimBegun = performance.now();
   const patch = trimReceived(
-    { ...state, sent: r.sent, held: r.held, unconfirmed: r.unconfirmed },
+    { ...state, sent: r.sent, held: r.held, unconfirmed: r.unconfirmed, keptFrom: r.keptFrom },
     { now: NOW, me: phone.person.id, role: phone.role, budgetBytes: KEEP_BYTES.phone },
   );
   const trimMs = performance.now() - trimBegun;

@@ -117,7 +117,7 @@ export function ownRecord(kind: TimedKind, record: object, me: string): boolean 
   return (kind === 'mrf' ? (record as Mrf).requestedBy : (record as { employeeId?: unknown }).employeeId) === me;
 }
 
-/** What of the store a trim reads. `sent`, `held` and `unconfirmed` are receiving's. */
+/** What of the store a trim reads. `sent`, `held`, `unconfirmed` and `keptFrom` are receiving's. */
 export interface KeepState {
   shifts: readonly Shift[];
   denied: readonly DeniedPunch[];
@@ -130,6 +130,12 @@ export interface KeepState {
   sent: Readonly<Record<string, string>>;
   held: Readonly<Record<string, { rev: string }>>;
   unconfirmed: Readonly<Record<string, true>>;
+  /**
+   * Where the phone's records of other people start, as an earlier trim of this read noted it; null when none has
+   * since the read began from 0. What a trim let go does not come again in the same read, so no trim notes an earlier
+   * start than this one.
+   */
+  keptFrom: number | null;
 }
 
 export interface KeepContext {
@@ -153,7 +159,10 @@ export interface KeepPatch {
   mrfs: Mrf[];
   synced: Synced;
   sent: Record<string, string>;
-  /** Where the phone's records of other people now start: the window's start, or later when the budget cut. */
+  /**
+   * Where the phone's records of other people now start: the window's start, or later when the budget cut; never
+   * earlier than where an earlier trim of this read noted they start (KeepState.keptFrom).
+   */
   keptFrom: number;
   /** How many records were taken off. */
   trimmed: number;
@@ -270,12 +279,14 @@ function budgetCut(newestFirst: readonly Dated[], kept: ReadonlySet<string>, lin
  * window, the oldest go first while they take more than the budget, one moment at
  * a time: records of the same time stay or go together, so the phone holds every
  * one from `keptFrom` on. Open, linked, held and unconfirmed records are never in
- * the budget.
+ * the budget. Where the records start never moves earlier within a read: what an
+ * earlier trim of it let go does not come again, so a trim that cuts less, or
+ * nothing, keeps the start that trim noted (`state.keptFrom`).
  */
 export function trimReceived(state: KeepState, ctx: KeepContext): KeepPatch {
   const from = keepFrom(ctx.now, ctx.role);
   const me = ctx.me;
-  if (me === null) return patchOf(state, new Set(), from);
+  if (me === null) return patchOf(state, new Set(), notBefore(from, state.keptFrom));
 
   const items = new Map<string, Item>();
   /** Keys two records share, which the app never makes: both are kept, since the trim looked at only one. */
@@ -329,8 +340,11 @@ export function trimReceived(state: KeepState, ctx: KeepContext): KeepPatch {
   );
   const keptFrom = cut === null ? from : newer.length ? newer[newer.length - 1].time : cut + 1;
 
-  return patchOf(state, new Set([...items.keys()].filter((key) => !kept.has(key))), keptFrom);
+  return patchOf(state, new Set([...items.keys()].filter((key) => !kept.has(key))), notBefore(keptFrom, state.keptFrom));
 }
+
+/** Where the records start: this trim's start, or the one an earlier trim of the read noted when that is later. */
+const notBefore = (start: number, noted: number | null) => (noted !== null && noted > start ? noted : start);
 
 /** The patch that takes off the records under `gone`, with their synced and sent entries. */
 function patchOf(state: KeepState, gone: ReadonlySet<string>, keptFrom: number): KeepPatch {

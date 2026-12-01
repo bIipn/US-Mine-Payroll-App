@@ -404,7 +404,10 @@ interface Actions {
    * sent for what goes. False when it was for another company, account or reading.
    */
   trimKept: (ctx: ReceiveContext, trim: typeof trimReceived, budgetBytes: number) => boolean;
-  /** Read the company's records again from the start under a new epoch, with this read (`Receiving.reads`): not whole yet. */
+  /**
+   * Read the company's records again from the start under a new epoch, with this read (`Receiving.reads`): not whole
+   * yet, and with no start of the phone's records noted until the trim that ends it.
+   */
   readsChanged: (ctx: ReceiveContext, reads: number) => void;
   /**
    * Who this phone's company sign-in is to the company: its role, name and the person its row is for, or null for
@@ -1865,11 +1868,12 @@ export const useStore = create<Store>()(
           if (!r) return false;
           const { shifts, denied, leave, inspections, opLogs, exams, mrfs, synced } = get();
           const kept = trim(
-            { shifts, denied, leave, inspections, opLogs, exams, mrfs, synced, sent: r.sent, held: r.held, unconfirmed: r.unconfirmed },
+            { shifts, denied, leave, inspections, opLogs, exams, mrfs, synced, sent: r.sent, held: r.held, unconfirmed: r.unconfirmed, keptFrom: r.keptFrom },
             { now: Date.now(), me: trimmedFor(r), role: r.role, budgetBytes },
           );
           // One write: a record goes with its synced entry and its sent mark, so nothing is sent for it. Where the records
-          // now start is noted every time, as the time screens wait for it (src/domain/window.ts).
+          // now start is noted every time, as the time screens wait for it (src/domain/window.ts), and never earlier than
+          // this read noted before: what a trim let go does not come again until the read starts from 0.
           set({
             shifts: kept.shifts,
             denied: kept.denied,
@@ -1886,7 +1890,8 @@ export const useStore = create<Store>()(
 
         readsChanged: (ctx, reads) => {
           const r = receivingFor(ctx);
-          if (r) set({ receiving: { ...r, epoch: r.epoch + 1, cursor: 0, reads, wholeAt: null } });
+          // From 0 again, where the phone's records start is noted anew by the trim that ends the read.
+          if (r) set({ receiving: { ...r, epoch: r.epoch + 1, cursor: 0, reads, wholeAt: null, keptFrom: null } });
         },
 
         applyStanding: (ctx, standing) => {

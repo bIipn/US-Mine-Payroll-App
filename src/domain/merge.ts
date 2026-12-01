@@ -47,9 +47,10 @@ export { KEEP_BYTES, keepFrom, trimReceived } from './keep';
  * - R live, no L, no S: L = R, put in its list after the last record made at or
  *   before it (recordTime; a request's createdAt), so the newest stays last and
  *   the records already there keep their places.
- * - R live, no L, S there (taken off here): on a supervisor's phone with
- *   R.rev === S the removal still goes. Otherwise L = R, put in its list the
- *   same way, and the phone says so: on any other phone, that only a
+ * - R live, no L, S there, or the version this phone sent with no answer yet
+ *   (taken off here): on a supervisor's phone with R.rev equal to that version
+ *   the removal still goes, on R's version. Otherwise L = R, put in its list
+ *   the same way, and the phone says so: on any other phone, that only a
  *   supervisor's company sign-in can take it off; on a supervisor's, that the
  *   record changed after the phone had it.
  * - R live, L not changed here: L = R.
@@ -343,11 +344,18 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
     }
 
     if (!mine) {
-      if (S !== undefined) {
+      // The version the company last confirmed, or else the one this phone sent and has no answer for (the company may
+      // have taken it, its answer lost): a key with either and no record was taken off here.
+      const base = S ?? r.sent[key];
+      if (base !== undefined) {
         // Taken off here. Only a supervisor's company sign-in can take a record off, so on any other phone it is back.
         if (!ctx.supervisor) say([REMOVAL_ONLY_A_SUPERVISOR(namedWithin(kind, theirs, ctx))]);
-        else if (row.rev === S) {
-          // And the company has not moved: the removal goes in the send.
+        else if (row.rev === base) {
+          // And the company has not moved: the removal goes in the send, on the version the company holds.
+          if (S === undefined) {
+            synced[key] = row.rev;
+            delete sent[key];
+          }
           delete unconfirmed[key];
           continue;
         } else say([REMOVAL_OVERTAKEN(namedWithin(kind, theirs, ctx), ctx.web)]);
@@ -737,8 +745,18 @@ export function mergeRows(
     const base = (): UnitBase => ({ status: server.status, meter: server.meter });
     let next: Equipment | undefined;
     if (!mine) {
-      if (S !== undefined && supervisor && row.rev === S) continue; // Taken out here, and the server has not moved: the removal goes.
-      if (S !== undefined) say(supervisor ? UNIT_REMOVAL_OVERTAKEN(server.unit, web) : REMOVAL_NOT_A_SUPERVISOR(server.unit, web));
+      // Taken out here: the server confirmed a version of it, or took the one this phone sent and its answer was lost.
+      const was = S ?? sent[key];
+      if (was !== undefined && supervisor && row.rev === was) {
+        // And the server has not moved: the removal goes, on the version the server holds.
+        if (S === undefined) {
+          synced[key] = row.rev;
+          delete sent[key];
+          units[row.id] = base();
+        }
+        continue;
+      }
+      if (was !== undefined) say(supervisor ? UNIT_REMOVAL_OVERTAKEN(server.unit, web) : REMOVAL_NOT_A_SUPERVISOR(server.unit, web));
       next = server;
       took();
       units[row.id] = base();

@@ -55,7 +55,10 @@ export interface Receiving {
    * of the sign-in's role, person or personFrom reads everything from 0.
    */
   wholeAt: number | null;
-  /** Where the phone's records of other people now start, as the last trim left them (src/domain/keep.ts); null until one has run. */
+  /**
+   * Where the phone's records of other people now start, as the last trim left them (src/domain/keep.ts); null until one
+   * has run since the read last began from 0. It never moves earlier within that read.
+   */
   keptFrom: number | null;
   /** Rows a page asks for: 200 to start, halved after a page that timed out, doubled after a quick one. */
   pageSize: number;
@@ -346,8 +349,9 @@ export function standingChange(state: StandingState, standing: Standing | null, 
   const linkHeld = (key: string, h: { reason: HeldReason }) => h.reason === 'not_yours' && key.startsWith('mrf:');
   const held = person === r.person ? r.held : Object.fromEntries(Object.entries(r.held).filter(([key, h]) => !linkHeld(key, h)));
   const kept: Receiving = { ...r, role, name, person, personFrom, held };
+  // Read again from 0: not whole yet, and where the phone's records start is noted anew by the trim that ends the read.
   const next: Receiving =
-    role === r.role && person === r.person && personFrom === r.personFrom ? kept : { ...kept, epoch: r.epoch + 1, cursor: 0, wholeAt: null };
+    role === r.role && person === r.person && personFrom === r.personFrom ? kept : { ...kept, epoch: r.epoch + 1, cursor: 0, wholeAt: null, keptFrom: null };
   if (role === 'employee') return { ...withoutOthersHours({ ...state, receiving: next }, whose), employees: withoutPayrollIds(employees) };
   return { employees, shifts, denied, leave, synced, receiving: role === r.role ? next : { ...next, held: {} } };
 }

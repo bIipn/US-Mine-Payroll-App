@@ -199,13 +199,20 @@ describe('standingChange', () => {
     for (const [from, to] of [['employee', 'supervisor'], ['supervisor', 'employee'], ['none', 'employee'], ['none', 'supervisor']] as const) {
       const after = standingChange(as(from), { role: to, name: lee, ...UNLINKED }, ['emp_lee']);
       expect(after.receiving).toMatchObject({ role: to, epoch: 5, cursor: 0, wholeAt: null });
-      // The read in use, when the four kinds last came and where the phone's records start are not the role's.
-      expect(after.receiving).toMatchObject({ reads: RECEIVE_READS, caughtUpAt: NOW - DAY, keptFrom: NOW - 30 * DAY });
+      // The read in use and when the four kinds last came are not the role's.
+      expect(after.receiving).toMatchObject({ reads: RECEIVE_READS, caughtUpAt: NOW - DAY });
+      // Where the phone's records start is the read's: read again from 0, it is noted anew by the trim that ends it.
+      expect(after.receiving.keptFrom).toBeNull();
     }
-    // The same role reads on from where it was.
-    expect(standingChange(as('employee'), { role: 'employee', name: lee, ...UNLINKED }, ['emp_lee']).receiving).toMatchObject({ epoch: 4, cursor: 340, wholeAt: NOW - DAY });
+    // The same role reads on from where it was, its records starting where they did.
+    expect(standingChange(as('employee'), { role: 'employee', name: lee, ...UNLINKED }, ['emp_lee']).receiving).toMatchObject({
+      epoch: 4,
+      cursor: 340,
+      wholeAt: NOW - DAY,
+      keptFrom: NOW - 30 * DAY,
+    });
     // Off the roster nothing is read, as before: it is read again from 0 once the sign-in is back.
-    expect(standingChange(as('supervisor'), null, ['emp_lee']).receiving).toMatchObject({ role: 'none', epoch: 4, cursor: 340 });
+    expect(standingChange(as('supervisor'), null, ['emp_lee']).receiving).toMatchObject({ role: 'none', epoch: 4, cursor: 340, keptFrom: NOW - 30 * DAY });
   });
 
   it('a change of the sign-in’s person or person_from reads everything again from 0', () => {
@@ -223,22 +230,26 @@ describe('standingChange', () => {
       for (const [was, now] of [[null, 'emp_lee'], ['emp_ana', 'emp_lee'], ['emp_lee', null]] as const) {
         const after = standingChange(linked(role, was, CLAIMED), answer(now, CLAIMED), ['emp_lee']);
         expect(after.receiving).toMatchObject({ role, person: now, personFrom: CLAIMED, epoch: 5, cursor: 0, wholeAt: null });
-        // The read in use, when the four kinds last came and where the phone's records start are not the person's.
-        expect(after.receiving).toMatchObject({ reads: RECEIVE_READS, caughtUpAt: NOW - DAY, keptFrom: NOW - 30 * DAY });
+        // The read in use and when the four kinds last came are not the person's.
+        expect(after.receiving).toMatchObject({ reads: RECEIVE_READS, caughtUpAt: NOW - DAY });
+        // Where the phone's records start is the read's: read again from 0, it is noted anew by the trim that ends it.
+        expect(after.receiving.keptFrom).toBeNull();
       }
       // person_from alone: a supervisor's Show earlier hours clears it, so the person's earlier hours come; a new claim sets it again.
       for (const [was, now] of [[CLAIMED, null], [null, CLAIMED]] as const) {
         const after = standingChange(linked(role, 'emp_lee', was), answer('emp_lee', now), ['emp_lee']);
         expect(after.receiving).toMatchObject({ role, person: 'emp_lee', personFrom: now, epoch: 5, cursor: 0, wholeAt: null });
-        expect(after.receiving).toMatchObject({ reads: RECEIVE_READS, caughtUpAt: NOW - DAY, keptFrom: NOW - 30 * DAY });
+        expect(after.receiving).toMatchObject({ reads: RECEIVE_READS, caughtUpAt: NOW - DAY });
+        expect(after.receiving.keptFrom).toBeNull();
       }
-      // Neither: it reads on from where it was.
+      // Neither: it reads on from where it was, its records starting where they did.
       expect(standingChange(linked(role, 'emp_lee', CLAIMED), answer('emp_lee', CLAIMED), ['emp_lee']).receiving).toMatchObject({
         person: 'emp_lee',
         personFrom: CLAIMED,
         epoch: 4,
         cursor: 340,
         wholeAt: NOW - DAY,
+        keptFrom: NOW - 30 * DAY,
       });
     }
     // A phone that has kept no link answered by a server that has none (before migration 4): nothing to read again.

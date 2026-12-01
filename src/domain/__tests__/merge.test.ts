@@ -611,6 +611,73 @@ it('a removal a phone cannot send is put back and said so', () => {
   ]);
 });
 
+it('paid leave taken off before its creation’s answer came still goes when the company holds the version sent', () => {
+  // Ana added Sam's paid leave. The company took it, but the answer was lost on its way back, so the phone holds only
+  // the mark of the version it sent, and no version the company confirmed. Then Ana took the leave off.
+  const leave = paidLeave('lv_sam', SAM, 3);
+  const key = 'leave:lv_sam';
+  const before = phone({}, { sent: { [key]: revOf(leave) } });
+
+  // The company's row is the version she sent: it does not come back, and the removal goes on that version.
+  const after = mergePage(before, [rowOf('leave', leave)], reader(ANA, true));
+  expect(after.leave).toEqual([]);
+  expect(after.synced).toEqual({ [key]: revOf(leave) });
+  expect(after.receiving.sent).toEqual({});
+  expect(words(after)).toEqual([]);
+  expect(waiting(after)).toEqual([{ key, rev: DELETED, base: revOf(leave) }]);
+  // Applied again, nothing changes.
+  expect(mergePage({ ...before, ...dataOf(after), synced: after.synced, receiving: after.receiving }, [rowOf('leave', leave)], reader(ANA, true)).leave).toEqual([]);
+});
+
+it('a unit taken out of the fleet before its creation’s answer came still goes when the company holds the version sent', () => {
+  // Ana added T-14 to the fleet, and the answer was lost. Then she took it out again.
+  const key = 'equipment:eq_t14';
+  const before = phone({}, { sent: { [key]: revOf(unit()) } });
+  const after = mergePage(before, [rowOf('equipment', unit())], reader(ANA, true));
+  expect(after.equipment).toEqual([]);
+  expect(after.synced).toEqual({ [key]: revOf(unit()) });
+  expect(after.receiving.sent).toEqual({});
+  expect(words(after)).toEqual([]);
+  // The removal goes in the next send, on the version the company holds.
+  const going = changesToSend(dataOf(after), after.synced, new Set()).filter((c) => c.kind === 'equipment');
+  expect(going.map(({ key: k, rev, base }) => ({ key: k, rev, base }))).toEqual([{ key, rev: DELETED, base: revOf(unit()) }]);
+});
+
+it('a removal made before its creation’s answer came is back, with the notice, once the company moved on or on a phone that cannot send it', () => {
+  const leave = paidLeave('lv_sam', SAM, 3);
+  const moved = { ...leave, hours: 400 };
+  const leaveKey = 'leave:lv_sam';
+  const what = `Sam Ortiz’s paid leave on ${fmtDate(at(3, 0))}`;
+  // The company changed the leave after the version Ana sent: it is back, and the phone says the removal was not sent.
+  const overtaken = mergePage(phone({}, { sent: { [leaveKey]: revOf(leave) } }), [rowOf('leave', moved)], reader(ANA, true));
+  expect(overtaken.leave).toEqual([moved]);
+  expect(overtaken.synced).toEqual({ [leaveKey]: revOf(moved) });
+  expect(overtaken.receiving.sent).toEqual({});
+  expect(words(overtaken)).toEqual([BACK(what)]);
+  expect(waiting(overtaken)).toEqual([]);
+  // On a phone whose sign-in is crew now, it is back whatever the company holds.
+  for (const theirs of [leave, moved]) {
+    const back = mergePage(phone({}, { role: 'employee', sent: { [leaveKey]: revOf(leave) } }), [rowOf('leave', theirs)], reader(ANA));
+    expect(back.leave).toEqual([theirs]);
+    expect(words(back)).toEqual([NOT_SENT_HERE(what)]);
+    expect(waiting(back)).toEqual([]);
+  }
+
+  // A unit, the same: back with the unit's own words.
+  const unitKey = 'equipment:eq_t14';
+  const changed = unit({ status: 'defect' });
+  const unitBack = mergePage(phone({}, { sent: { [unitKey]: revOf(unit()) } }), [rowOf('equipment', changed)], reader(ANA, true));
+  expect(unitBack.equipment).toEqual([changed]);
+  expect(unitBack.synced).toEqual({ [unitKey]: revOf(changed) });
+  expect(unitBack.receiving.sent).toEqual({});
+  expect(words(unitBack)).toEqual([
+    'Taking unit T-14 out was not sent: the unit changed after this phone last had it (a checklist, a request or the office). It is back; take it out again if it should go.',
+  ]);
+  const onCrew = mergePage(phone({}, { role: 'employee', sent: { [unitKey]: revOf(unit()) } }), [rowOf('equipment', unit())], reader(ANA));
+  expect(onCrew.equipment).toEqual([unit()]);
+  expect(words(onCrew)).toEqual(['Taking unit T-14 out was not sent: this phone’s company sign-in is not a supervisor’s. It is back.']);
+});
+
 it('in a browser the merge’s words say this browser', () => {
   const inABrowser = (ctx: MergeContext): MergeContext => ({ ...ctx, web: true });
   const leave = paidLeave('lv_sam', SAM, 3);

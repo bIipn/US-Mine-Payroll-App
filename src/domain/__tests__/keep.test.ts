@@ -162,7 +162,7 @@ function phone(records: readonly Held[], more: Partial<KeepState> = {}): KeepSta
     lists[LIST[held[0]]].push(held[1]);
     synced[keyOf(held)] = revOf(held[1]);
   }
-  return { ...(lists as unknown as Lists), synced, sent: {}, held: {}, unconfirmed: {}, ...more };
+  return { ...(lists as unknown as Lists), synced, sent: {}, held: {}, unconfirmed: {}, keptFrom: null, ...more };
 }
 
 const ids = (patch: KeepPatch, kind: TimedKind) => (patch[LIST[kind]] as readonly { id: string }[]).map((r) => r.id);
@@ -624,6 +624,30 @@ describe('trimReceived', () => {
     expect(ids(none, 'inspection').sort()).toEqual(always);
     expect(ids(none, 'mrf')).toEqual(['mrf_bo_3']);
     expect(none.keptFrom).toBe(ago(0, -2) + 1);
+  });
+
+  it('never moves where the phone’s records start back within a read: trimmed again with the same budget, or with nobody known', () => {
+    // Other people's closed checklists, one a day for six days, and room for the three newest: the three older go.
+    const daily = [1, 2, 3, 4, 5, 6].map((d) => checklist(`in_sam_${d}`, SAM, ago(d)));
+    const room = daily.slice(0, 3).reduce((total, c) => total + JSON.stringify(c).length, 0);
+    const first = trimReceived(phone(daily.map((c): Held => ['inspection', c])), on('supervisor', { budgetBytes: room }));
+    expect(ids(first, 'inspection').sort()).toEqual(['in_sam_1', 'in_sam_2', 'in_sam_3']);
+    expect(first.keptFrom).toBe(ago(3));
+
+    // The phone as that trim left it, with where it said the records start. The three left fit the budget now, but the
+    // three that went are gone from the phone and do not come again: the records still start where the cut left them.
+    const left: KeepState = { ...phone([]), inspections: first.inspections, synced: first.synced, sent: first.sent, keptFrom: first.keptFrom };
+    const again = trimReceived(left, on('supervisor', { budgetBytes: room }));
+    expect(again.trimmed).toBe(0);
+    expect(again.keptFrom).toBe(ago(3));
+    // Nor with nobody known on the phone, when nothing is trimmed.
+    const nobody = trimReceived(left, on('supervisor', { me: null, budgetBytes: room }));
+    expect(nobody.trimmed).toBe(0);
+    expect(nobody.keptFrom).toBe(ago(3));
+    // A later start still wins: the budget cut further.
+    expect(trimReceived(left, on('supervisor', { budgetBytes: 0 })).keptFrom).toBe(ago(1) + 1);
+    // Read again from the start, where the phone notes no start: the records start where the window does, earlier again.
+    expect(trimReceived({ ...left, keptFrom: null }, on('supervisor', { budgetBytes: room })).keptFrom).toBe(keepFrom(NOW, 'supervisor'));
   });
 });
 

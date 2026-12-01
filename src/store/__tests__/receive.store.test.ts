@@ -467,6 +467,27 @@ describe('trimKept', () => {
     expect(s().receiving!.keptFrom).toBe(keepFrom(at(6, 15), 'employee'));
   });
 
+  it('never notes a start earlier than the one this read noted, until the read starts again from 0', () => {
+    withRecords();
+    // An earlier trim of this read cut by the budget: the phone's records of other people start at 5 AM today, later than the window.
+    const cut = at(5);
+    useStore.setState({ receiving: { ...s().receiving!, keptFrom: cut } });
+    expect(s().trimKept(ctx(), trimReceived, 8_388_608)).toBe(true);
+    // The window's own start is earlier, but what the budget cut is gone and does not come again in this read.
+    expect(keepFrom(at(6, 15), 'employee')).toBeLessThan(cut);
+    expect(s().receiving!.keptFrom).toBe(cut);
+    // Nor while someone else is signed in, when nothing is trimmed.
+    useStore.setState({ session: { accountId: 'acct_ana', employeeId: 'emp_ana' } });
+    expect(s().trimKept(ctx(), trimReceived, 8_388_608)).toBe(true);
+    expect(s().receiving!.keptFrom).toBe(cut);
+
+    // Read again from 0: nothing is noted until the trim that ends the read, which may note an earlier start.
+    s().readsChanged(ctx(), RECEIVE_READS);
+    expect(s().receiving!.keptFrom).toBeNull();
+    expect(s().trimKept(ctx(), trimReceived, 8_388_608)).toBe(true);
+    expect(s().receiving!.keptFrom).toBe(keepFrom(at(6, 15), 'employee'));
+  });
+
   it('takes nothing off while someone else is signed in on the phone, and keeps what the person signed in may need', () => {
     // Lee's sign-in, with Ana signed in, an account left from before one person per phone: she may be on the clock here.
     withRecords();
@@ -517,13 +538,14 @@ describe('trimKept', () => {
 describe('readsChanged', () => {
   it('starts reading again from 0 under a new epoch', () => {
     connect('employee');
-    useStore.setState({ receiving: { ...s().receiving!, epoch: 3, cursor: 80, reads: 1, caughtUpAt: at(6), wholeAt: null } });
+    useStore.setState({ receiving: { ...s().receiving!, epoch: 3, cursor: 80, reads: 1, caughtUpAt: at(6), wholeAt: null, keptFrom: at(5) } });
     s().readsChanged(ctx(), RECEIVE_READS);
-    expect(s().receiving).toMatchObject({ epoch: 4, cursor: 0, reads: RECEIVE_READS, wholeAt: null, caughtUpAt: at(6) });
+    // Where the phone's records start is the read's: from 0 again, nothing is noted until the trim that ends it.
+    expect(s().receiving).toMatchObject({ epoch: 4, cursor: 0, reads: RECEIVE_READS, wholeAt: null, caughtUpAt: at(6), keptFrom: null });
     // Back to the four kinds' read, as when the new read is missing: whole no more.
-    useStore.setState({ receiving: { ...s().receiving!, cursor: 120, wholeAt: at(6) } });
+    useStore.setState({ receiving: { ...s().receiving!, cursor: 120, wholeAt: at(6), keptFrom: at(5) } });
     s().readsChanged(ctx(), 1);
-    expect(s().receiving).toMatchObject({ epoch: 5, cursor: 0, reads: 1, wholeAt: null, caughtUpAt: at(6) });
+    expect(s().receiving).toMatchObject({ epoch: 5, cursor: 0, reads: 1, wholeAt: null, caughtUpAt: at(6), keptFrom: null });
     // For another company, another account or an older epoch, nothing.
     const before = s().receiving;
     for (const c of [{ ...ctx(), company: 'c-other' }, { ...ctx(), account: 'u-other' }, { ...ctx(), epoch: 4 }]) s().readsChanged(c, RECEIVE_READS);
