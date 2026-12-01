@@ -310,13 +310,14 @@ Task 5a was added after Task 5 was numbered. It runs here, after Task 3 and befo
 **Interfaces:**
 - Consumes: `record_problem` (Task 4); `sampleRecord` (Task 5a); `fixtures/records.json` (Task 1); `fixtures/onTop.json` (Task 3); `badOrderOpen`'s rule (Task 2); `exam_as_signed` (`20261117000300`); `unit_status_floor` (`20261120000100`).
 - Produces:
-  - `push_records(company_id uuid, changes jsonb)`, re-created from `20261120000100` with four changes, and nothing else:
+  - `push_records(company_id uuid, changes jsonb)`, re-created from `20261120000100` with five changes, and nothing else:
     - a record of the seven kinds that is not removed and has a `record_problem` is `malformed`, with its problem;
     - the stale rule's `not supervisor and` is removed;
+    - a supervisor's change that carries a base, onto a row of the seven kinds that someone else deleted, is answered `deleted` and writes nothing, as the four kinds already are (a re-add with no base, and a change onto the caller's own deletion, are still taken);
     - for a member whose change to an exam or checklist is not their own, `request_backed_change` is asked before `member_change_refusal` answers `not_yours`;
-    - a member's change that raises a unit's `status` above the stored one is taken only when it is backed: `unit_status_floor` is at least the new status, or an open Bad Order checklist on the unit backs it. That is `badOrderOpen`'s rule (Task 2): `bad_order` for out of service, any result but `pass` for a defect, and the request its `mrfId` names not completed with a `completedAt`. `seq` order plays no part, so another write to the unit between the checklist and the raise changes nothing. Otherwise the answer is `open_request`, with `floor` set to `unit_status_floor`. New index: `records_inspection_unit on public.records (company_id, (data ->> 'equipmentId')) where kind = 'inspection'`.
+    - a member's change that raises a unit's `status` above the stored one is taken only when it is backed: `unit_status_floor` is at least the new status, or an open Bad Order checklist on the unit backs it. That is `badOrderOpen`'s rule (Task 2): `bad_order` for out of service, any result but `pass` for a defect, and the request its `mrfId` names not completed with a `completedAt`. `seq` order plays no part, so another write to the unit between the checklist and the raise changes nothing. Otherwise the answer is `open_request`, with `floor` set to `unit_status_floor`. New index: `records_inspection_unit on public.records (company_id, (data ->> 'equipmentId')) where kind = 'inspection' and data ? 'equipmentId'`. Each partial index names its key in its condition, and its query names the same term: with no planner statistics, an index whose condition names only a kind serves every key lookup of that kind.
   - `public.request_backed_change(company_id uuid, kind text, id text, was jsonb, now_is jsonb) returns boolean`. It is stable, with no API role. It is true only when:
-    - for an exam, `exam_as_signed` of both is equal, and each changed line gains a `mrfId`, a `fixed`, or both, and nothing else. The request must name the line (`examId`, and `findingKey` `row:<id>` or `cond:<id>`) and not be deleted. A `fixed` must equal `{ at: completedAt, by: completedBy, note: remarks }` of that request, completed.
+    - for an exam, `exam_as_signed` of both is equal, and each changed line gains a `mrfId`, a `fixed`, or both, and nothing else. The request must name the line (`examId`, and `findingKey` `row:<id>` or `cond:<id>`) and not be deleted. A `fixed` must equal `{ at: completedAt, by: completedBy, note: remarks }` of a completed request that names the line, whichever request the line points to (spec section 5), found through `records_mrf_exam on public.records (company_id, (data ->> 'examId')) where kind = 'mrf' and data ? 'examId'`.
     - for a checklist, `now_is - 'mrfId'` equals `was - 'mrfId'`, `was` has no `mrfId`, and the new one names a request whose `inspectionId` is the checklist.
 
 - [ ] **Step 1: Write the failing tests:**
@@ -332,7 +333,7 @@ Task 5a was added after Task 5 was numbered. It runs here, after Task 3 and befo
   - `refuses a crew raise backed only by a checklist whose request was completed`
   - `takes every onTop fixture result, sent by the reader it names, on top of the version it was made from`: each case's `with` records are pushed first.
 - [ ] **Step 2:** Run `node --test seven_kinds_on_top.db.mjs`. Expected: FAIL.
-- [ ] **Step 3: Write the migration.** Diff `push_records` against `20261120000100`'s definition and read the diff line by line: four hunks only.
+- [ ] **Step 3: Write the migration.** Diff `push_records` against `20261120000100`'s definition and read the diff line by line: five hunks only.
 - [ ] **Step 4:** Run the file and the whole db suite. Expected: PASS. Name each changed `records.db.mjs` and `record_rules.db.mjs` case in the commit message.
 - [ ] **Step 5: Commit** "Server: the seven kinds written only on top of their version; fixes a request backs; backed raises".
 
@@ -839,3 +840,4 @@ The findings are in `.superpowers/sdd/2026-11-30-records-reach-phones/preflight.
 - **N8.** Task 9: a key leaves `unconfirmed` when `R.rev === S` or `R` is deleted. Task 11 lists the seven kinds' refusals counted as sent in `PushAnswer.unconfirmed`, and Task 12a marks them unconfirmed.
 - **N9.** Task 17: the link rule also follows checklists and exams about the caller's person.
 - **W1 (during Task 4).** Spec section 2, Tasks 5 and 12: a closing reaches phones whatever the record's age. The window took only a record's own time, so another person's old exam fixed, use ended or shift closed never reached a phone that held it open, and stayed open there. The server's window also takes a row written since `since`, and a phone reads with no window once its epoch's whole read is done.
+- **W2 (Task 6's review).** Spec section 6 and Task 6: `push_records` gets a fifth change. A supervisor's change that carries a base, onto a row of the seven kinds someone else deleted, is answered `deleted`; before, it was taken and brought the record back. A date fixed is backed by any completed request that names the line (the spec's reading), and each partial index names its key.
