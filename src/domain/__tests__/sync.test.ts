@@ -527,39 +527,75 @@ describe('what a connected phone sends', () => {
 
 describe('what the records row says about the company’s records', () => {
   const at = (ms: number) => String(ms);
-  const base: ReceiveView = { connected: true, online: true, role: 'employee', caughtUpAt: 5, closed: false, unreadable: 0, notTaken: 0, company: 'Test Pit A', email: 'lee@example.test' };
+  /** A phone that reads every kind (`reads` 2), has read them all to the end once (at 4), and last caught up at 5. */
+  const base: ReceiveView = {
+    connected: true,
+    online: true,
+    role: 'employee',
+    reads: 2,
+    caughtUpAt: 5,
+    wholeAt: 4,
+    closed: false,
+    unreadable: 0,
+    notTaken: 0,
+    company: 'Test Pit A',
+    email: 'lee@example.test',
+  };
+  /** The same phone while it reads only the settings, roster, fleet and area sheets (`reads` 1): nothing else has come. */
+  const four: ReceiveView = { ...base, reads: 1, wholeAt: null };
 
   it('says nothing on a phone never connected', () => {
     expect(receiveWords({ ...base, connected: false }, at)).toBeNull();
+    expect(receiveWords({ ...four, connected: false }, at)).toBeNull();
   });
 
   it('says the sign-in is not on the roster, first of all', () => {
-    expect(receiveWords({ ...base, role: 'none', closed: true }, at)).toEqual({
-      line: 'This phone’s company sign-in, lee@example.test, is not on Test Pit A’s roster any more, so nothing done here reaches the company. Records stay on this phone. See your supervisor.',
-      warn: true,
-    });
+    for (const v of [base, four, { ...base, wholeAt: null }]) {
+      expect(receiveWords({ ...v, role: 'none', closed: true, caughtUpAt: null }, at)).toEqual({
+        line: 'This phone’s company sign-in, lee@example.test, is not on Test Pit A’s roster any more, so nothing done here reaches the company. Records stay on this phone. See your supervisor.',
+        warn: true,
+      });
+    }
   });
 
   it('says MineMuster stopped for the company', () => {
-    expect(receiveWords({ ...base, closed: true }, at)).toEqual({ line: 'MineMuster has stopped for Test Pit A. A supervisor can start it again on the dashboard’s Billing page.', warn: true });
+    for (const v of [base, four, { ...base, wholeAt: null }]) {
+      expect(receiveWords({ ...v, closed: true, caughtUpAt: null }, at)).toEqual({ line: 'MineMuster has stopped for Test Pit A. A supervisor can start it again on the dashboard’s Billing page.', warn: true });
+    }
   });
 
   it('says how many records could not be read', () => {
     expect(receiveWords({ ...base, unreadable: 2 }, at)).toEqual({ line: '2 records from the company could not be read on this phone. Update the app; if that does not fix it, tell the office.', warn: true });
     expect(receiveWords({ ...base, unreadable: 1 }, at)?.line).toMatch(/^1 record from the company could not be read/);
+    // Ahead of the words for records still on their way.
+    expect(receiveWords({ ...four, unreadable: 1, caughtUpAt: null }, at)?.line).toMatch(/^1 record from the company could not be read/);
+    expect(receiveWords({ ...base, unreadable: 1, wholeAt: null }, at)?.line).toMatch(/^1 record from the company could not be read/);
   });
 
-  it('says the roster is on its way, or waits for signal', () => {
-    expect(receiveWords({ ...base, caughtUpAt: null }, at)).toEqual({ line: 'Getting your company’s records.', warn: false });
-    expect(receiveWords({ ...base, caughtUpAt: null, online: false }, at)).toEqual({ line: 'No signal. They come when this phone is back in range.', warn: false });
+  it('while only the four kinds are read, says what it said before every kind came', () => {
+    // On their way, or waiting for signal.
+    expect(receiveWords({ ...four, caughtUpAt: null }, at)).toEqual({ line: 'Getting your company’s roster, fleet and area sheets.', warn: false });
+    expect(receiveWords({ ...four, caughtUpAt: null, online: false }, at)).toEqual({ line: 'No signal. They come when this phone is back in range.', warn: false });
+    // Once they came: what the company did not take, else when they last came.
+    expect(receiveWords({ ...four, notTaken: 3 }, at)).toEqual({ line: '3 not taken by the company from this phone’s sign-in.', warn: true });
+    expect(receiveWords(four, at)).toEqual({ line: 'The company’s roster, fleet and sheets last came at 5.', warn: false });
+  });
+
+  it('while every kind is read, says the company’s records are on their way until they have all come once', () => {
+    // The four kinds came at 5 and opened the account; every kind has not been read to the end yet.
+    expect(receiveWords({ ...base, wholeAt: null }, at)).toEqual({ line: 'Getting your company’s records.', warn: false });
+    expect(receiveWords({ ...base, wholeAt: null, online: false }, at)).toEqual({ line: 'No signal. They come when this phone is back in range.', warn: false });
+    // Ahead of what the company did not take, as before.
+    expect(receiveWords({ ...base, wholeAt: null, notTaken: 3 }, at)).toEqual({ line: 'Getting your company’s records.', warn: false });
   });
 
   it('says what the company did not take, apart from what waits', () => {
     expect(receiveWords({ ...base, notTaken: 3 }, at)).toEqual({ line: '3 not taken by the company from this phone’s sign-in.', warn: true });
   });
 
-  it('says when the company’s records last came', () => {
+  it('says when the company’s records last came: the last catch-up, not the first whole read', () => {
     expect(receiveWords(base, at)).toEqual({ line: 'The company’s records last came at 5.', warn: false });
+    expect(receiveWords({ ...base, caughtUpAt: 9, wholeAt: 2 }, at)).toEqual({ line: 'The company’s records last came at 9.', warn: false });
   });
 
   it('says what the records row says, in each state', () => {
@@ -580,8 +616,8 @@ describe('what the records row says about the company’s records', () => {
     expect(syncWords({ ...status, checking: false, waiting: 2 }, at).title).toBe('2 records waiting');
 
     // The company's records: on their way, waiting for signal, and when they last came.
-    expect(receiveWords({ ...base, caughtUpAt: null }, at)).toEqual({ line: 'Getting your company’s records.', warn: false });
-    expect(receiveWords({ ...base, caughtUpAt: null, online: false }, at)).toEqual({ line: 'No signal. They come when this phone is back in range.', warn: false });
+    expect(receiveWords({ ...base, wholeAt: null }, at)).toEqual({ line: 'Getting your company’s records.', warn: false });
+    expect(receiveWords({ ...base, wholeAt: null, online: false }, at)).toEqual({ line: 'No signal. They come when this phone is back in range.', warn: false });
     expect(receiveWords({ ...base, caughtUpAt: 7 }, at)).toEqual({ line: 'The company’s records last came at 7.', warn: false });
   });
 });

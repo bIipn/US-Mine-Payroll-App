@@ -82,6 +82,13 @@ export interface Receiving {
    * change after it. 0 where that is not known: read again from the start.
    */
   unreadableSeq: Readonly<Record<string, number>>;
+  /**
+   * The epoch each row on `unreadable` was last passed over in. Every epoch's read begins at or below each listed
+   * row's place, so at the empty page that ends a read, a row last passed over in an earlier epoch did not come in
+   * this one: this sign-in no longer receives it, or the read's window left it out. It leaves the list then
+   * (src/domain/merge.ts). −1 where it is not known (the version 13 step): lower than any epoch.
+   */
+  unreadableIn: Readonly<Record<string, number>>;
   /** Changes the server would not take from this phone's sign-in: key -> the rev it refused and why; `seen` once Done was tapped. */
   held: Readonly<Record<string, { rev: string; reason: HeldReason; seen?: true }>>;
   /**
@@ -114,6 +121,7 @@ export function freshReceiving(company: string, role: Role | null = null): Recei
     units: {},
     unreadable: [],
     unreadableSeq: {},
+    unreadableIn: {},
     held: {},
     unconfirmed: {},
     gone: {},

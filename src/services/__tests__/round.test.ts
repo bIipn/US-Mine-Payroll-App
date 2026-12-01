@@ -4,7 +4,7 @@
 // no request leaves the test.
 import type { TimedKind } from '../../domain/keep';
 import type { PushAnswer, ReceivedRow, Standing } from '../../domain/sync';
-import type { Mrf } from '../../domain/types';
+import type { AreaExam, AreaSheet, DeniedPunch, Equipment, Inspection, LeaveEntry, Mrf, OperatingLog } from '../../domain/types';
 
 jest.mock('expo-network', () => ({
   getNetworkStateAsync: async () => ({ isConnected: true }),
@@ -391,15 +391,75 @@ describe('the company’s records, every kind within the window', () => {
     const { app, useStore, stop } = phone();
     // 130 shifts made on this phone, besides the roster and the rest: more than a chunk of 50.
     const made = Array.from({ length: 130 }, (_, i) => ({ ...shift, id: `sh-${i + 1}` }));
-    useStore.setState({ shifts: made });
+    // And one record of every other kind, Bo Lark's where it is someone's: a unit and a sheet the company has too, and
+    // a turned-down punch, paid leave, a checklist, a use of the unit, an exam and a request made here.
+    const unit: Equipment = { id: 'eq-test', unit: 'L-1', category: 'loader', make: 'Made-up', model: 'L 1', status: 'ready', meter: 12, meterUnit: 'hrs' };
+    const bench: AreaSheet = sheet();
+    const denied: DeniedPunch = { id: 'dn-1', employeeId: 'emp-bo', at: NOW - HOUR, action: 'clock_in', reason: 'outside' };
+    const leave: LeaveEntry = { id: 'lv-1', employeeId: 'emp-bo', day: NOW - DAY, type: 'pto', hours: 800, enteredBy: 'emp-ana', at: NOW - DAY };
+    const signed: Inspection = {
+      id: 'in-1',
+      equipmentId: unit.id,
+      category: 'loader',
+      employeeId: 'emp-bo',
+      templateId: 'operator_equipment_checklist',
+      templateVersion: 1,
+      startedAt: NOW - HOUR - 10 * MINUTE,
+      submittedAt: NOW - HOUR,
+      meter: 12,
+      answers: [{ itemId: 'tires', answer: 'ok' }],
+      result: 'pass',
+    };
+    const use: OperatingLog = { id: 'op-1', equipmentId: unit.id, employeeId: 'emp-bo', inspectionId: signed.id, startAt: NOW - HOUR, startMeter: 12 };
+    const exam: AreaExam = {
+      id: 'ex-1',
+      sheetId: bench.id,
+      area: bench.title,
+      employeeId: 'emp-bo',
+      shift: 'day',
+      startedAt: NOW - 2 * HOUR,
+      submittedAt: NOW - HOUR,
+      rows: [{ id: 'r1', label: 'Walkways', guarding: 'ok', electrical: 'ok', access: 'ok' }],
+      conditions: [],
+    };
+    const request: Mrf = {
+      id: 'mr-1',
+      number: 1001,
+      requestedBy: 'emp-bo',
+      createdAt: NOW - HOUR,
+      equipmentId: unit.id,
+      description: 'Left mirror cracked.',
+      priority: 'routine',
+      items: [],
+      taggedOut: false,
+      status: 'open',
+      history: [{ at: NOW - HOUR, by: 'emp-bo', status: 'open' }],
+    };
+    useStore.setState({ shifts: made, equipment: [unit], areaSheets: [bench], denied: [denied], leave: [leave], inspections: [signed], opLogs: [use], exams: [exam], mrfs: [request] });
     const status = () => app.sync.useSyncStatus.getState();
     const server = company(app);
+    // The company's own copies, so the phone's records are worked out by nothing but the phone: a version is kept with the object.
+    server.hold('equipment', { ...unit });
+    server.hold('areaSheet', { ...bench });
     /** The shifts whose version has been worked out, once for each time it was. */
     const hashed = () => mockHashed.filter((text) => text.includes('"employeeId":"emp-test"')).map((text) => /"id":"([^"]+)"/.exec(text)![1]);
     /** Each change of what the records row says, with how many calls the company had had by then. */
     const said: { checking?: boolean; waiting: number; calls: number }[] = [];
-    const unwatch = app.sync.useSyncStatus.subscribe((s) => said.push({ checking: s.checking, waiting: s.waiting, calls: server.calls.length }));
+    /** What had been worked out when the warm-up ended, and when the first count was said. */
+    let warmed: string[] | null = null;
+    let firstCount: string[] | null = null;
+    const unwatch = app.sync.useSyncStatus.subscribe((s) => {
+      said.push({ checking: s.checking, waiting: s.waiting, calls: server.calls.length });
+      if (s.checking === false && firstCount === null) firstCount = [...mockHashed];
+    });
+    const warmRevs = app.domain.warmRevs;
+    const warming = jest.spyOn(app.domain, 'warmRevs').mockImplementation(async (...args) => {
+      await warmRevs(...args);
+      warmed = [...mockHashed];
+    });
     mockHashed.length = 0;
+    /** Every record the phone held as the warm-up started: the roster the build names and one of every kind. */
+    const every: { id: string }[] = [...useStore.getState().employees, unit, bench, ...made, denied, leave, signed, use, exam, request];
 
     server.connect();
     // Nothing has counted what waits: the records row says the phone is checking, and nothing has gone.
@@ -415,12 +475,25 @@ describe('the company’s records, every kind within the window', () => {
 
     await run();
     unwatch();
-    // The first count came once every version was worked out, ahead of the first send: every record made here.
-    expect(said.find((s) => !s.checking)).toEqual({ checking: false, waiting: 131, calls: 0 });
-    expect(server.calls.slice(0, 2)).toEqual(['push shift', 'push shift']);
+    warming.mockRestore();
+    // The first count came once every version was worked out, ahead of the first send: every record made here. The
+    // unit and the sheet the company has not read out yet are not counted until it has.
+    expect(said.find((s) => !s.checking)).toEqual({ checking: false, waiting: 137, calls: 0 });
+    expect(server.calls.slice(0, 2)).toEqual(['push shift', 'push shift,denied,leave,inspection,opLog,exam,mrf']);
     expect(status()).toMatchObject({ checking: false, waiting: 0 });
     // Each version was worked out once: the counts and the round after the warm-up found them done.
     expect(hashed().sort()).toEqual(ids([...made, extra]));
+    // Every kind: the warm-up worked out each record's version exactly once, and the first count none of them again.
+    // The settings are worked out by the warm-up too; each count makes the record of the shared settings anew (Task
+    // 12's concern 3, accepted), so they are not held to one.
+    const times = (hashes: readonly string[], record: object) => hashes.filter((text) => text === app.domain.stableJson(record)).length;
+    expect(warmed).not.toBeNull();
+    expect(firstCount).not.toBeNull();
+    const byFirstCount = firstCount!.slice(warmed!.length);
+    for (const record of every) {
+      expect({ id: record.id, warmUp: times(warmed!, record), firstCount: times(byFirstCount, record) }).toEqual({ id: record.id, warmUp: 1, firstCount: 0 });
+    }
+    expect(times(warmed!, app.domain.sharedSettings(useStore.getState().settings))).toBe(1);
 
     // Once per start of the app: connected again, it counts at once.
     app.sync.setSyncTransport(null);
@@ -510,6 +583,37 @@ describe('the company’s records, every kind within the window', () => {
     await run();
     expect(again.reads[0]).toBe(`all, since ${later.app.keep.keepFrom(Date.now(), 'supervisor')}`);
     later.stop();
+  });
+
+  it('counts the 30 minutes after a missing read on the steady clock: a clock set back does not hold the read of every kind off for longer', async () => {
+    const { app, useStore, stop } = phone();
+    const server = company(app);
+    /** Whether the server has the read of every kind. */
+    let live = false;
+    server.pullWith(async (after, max, since, which) => {
+      if (which === 'all' && !live) throw Object.assign(app.domain.sendError('server', 'The company server is not ready to take records yet.'), { missingRead: true as const });
+      return server.serve(after, max, since, which);
+    });
+    server.connect();
+    await run();
+    expect(useStore.getState().receiving).toMatchObject({ reads: 1 });
+
+    // The phone's clock is set back two hours (by hand, or by the network), and the server's migration goes live.
+    jest.setSystemTime(Date.now() - 2 * HOUR);
+    live = true;
+    const everyKind = () => server.reads.filter((read) => read.startsWith('all'));
+    server.reads.length = 0;
+    // For 30 minutes the read every five minutes is the four kinds'.
+    await jest.advanceTimersByTimeAsync(29 * MINUTE);
+    expect(server.reads.length).toBeGreaterThan(0);
+    expect(everyKind()).toEqual([]);
+    // Then the read of every kind is asked for again, whatever the phone's clock says: two hours behind, it would wait
+    // two and a half.
+    await jest.advanceTimersByTimeAsync(6 * MINUTE);
+    expect(everyKind()).not.toEqual([]);
+    expect(useStore.getState().receiving).toMatchObject({ reads: 2 });
+    expect(useStore.getState().receiving?.wholeAt).not.toBeNull();
+    stop();
   });
 
   it('reads with the window of the sign-in’s role, and trims after a catch-up', async () => {
@@ -746,6 +850,113 @@ describe('the company’s records, every kind within the window', () => {
     expect([...came]).toEqual(['in-newer']);
     expect(useStore.getState().receiving?.unreadable).toEqual([]);
     expect(ids(useStore.getState().inspections)).toEqual([]);
+    stop();
+  });
+
+  /** What the records row says of the company's records on this phone (More and Company account build it so). */
+  const recordsRow = (app: Loaded, useStore: ReturnType<typeof phone>['useStore']) => {
+    const r = useStore.getState().receiving!;
+    return app.domain.receiveWords(
+      {
+        connected: true,
+        online: true,
+        role: r.role,
+        reads: r.reads,
+        caughtUpAt: r.caughtUpAt,
+        wholeAt: r.wholeAt,
+        closed: false,
+        unreadable: r.unreadable.length,
+        notTaken: 0,
+        company: COMPANY.name,
+        email: COMPANY.email,
+      },
+      String,
+    );
+  };
+  const NOT_READ_ONE = '1 record from the company could not be read on this phone. Update the app; if that does not fix it, tell the office.';
+
+  it('a supervisor’s phone made crew lets go of another person’s passed-over shift at the next catch-up', async () => {
+    const { app, useStore, stop } = phone();
+    /** Who the company says the phone's sign-in is: Avery, a supervisor, until the office makes the sign-in crew. */
+    const said: { standing: Standing } = { standing: { role: 'supervisor', name: AVERY, person: null, personFrom: null } };
+    const server = company(app, said);
+    // Bo Lark's shift from yesterday, closed by a newer build with a meal note this version does not have.
+    const bos = { id: 'sh-bo', employeeId: 'emp-bo', clockIn: { at: NOW - DAY }, clockOut: { at: NOW - DAY + 8 * HOUR }, mealNote: 'on_duty_meal', lunches: [], breaks: [] };
+    server.hold('shift', bos, { at: NOW - DAY });
+    // A crew sign-in reads only the shifts its own account sent: never Bo's.
+    server.pullWith(async (after, max, since, which) => {
+      const rows = await server.serve(after, max, since, which);
+      return said.standing.role === 'supervisor' ? rows : rows.filter((row) => !(row.kind === 'shift' && row.id === 'sh-bo'));
+    });
+    server.connect();
+    await run();
+    // A supervisor's sign-in reads it, and the phone passes it over: the records row says so.
+    expect(useStore.getState().receiving?.unreadable).toEqual(['shift:sh-bo']);
+    expect(recordsRow(app, useStore)).toEqual({ line: NOT_READ_ONE, warn: true });
+
+    // The office makes the sign-in crew. The next round reads everything again from 0, and Bo's shift does not come: this
+    // sign-in no longer receives it. At the end of that read it leaves the list, and the records row no longer warns.
+    said.standing = { role: 'employee', name: AVERY, person: null, personFrom: null };
+    await app.sync.syncNow();
+    await run();
+    expect(useStore.getState().receiving).toMatchObject({ role: 'employee', unreadable: [], unreadableSeq: {}, unreadableIn: {} });
+    expect(useStore.getState().receiving?.wholeAt).not.toBeNull();
+    expect(recordsRow(app, useStore)).toMatchObject({ warn: false });
+    expect(recordsRow(app, useStore)?.line).toMatch(/^The company’s records last came at /);
+
+    // The next start reads nothing again: the read goes on from where it was.
+    const { epoch, cursor } = useStore.getState().receiving!;
+    useStore.getState().readUnreadableAgain();
+    expect(useStore.getState().receiving).toMatchObject({ epoch, cursor });
+    server.calls.length = 0;
+    await app.sync.syncNow();
+    await run();
+    expect(server.calls.filter((call) => call.startsWith('pull'))).toEqual([`pull ${cursor}`]);
+    stop();
+  });
+
+  it('a passed-over row the company still sends stays on the list, start after start, until it is read', async () => {
+    const { app, useStore, stop } = phone();
+    const said: { standing: Standing } = { standing: { role: 'supervisor', name: AVERY, person: null, personFrom: null } };
+    const server = company(app, said);
+    // A checklist of Bo Lark's with a Bad Order on it, written by a newer build with a result this version does not have.
+    // Open, it comes to every sign-in, whatever the window.
+    const open = { ...checklist('in-open', 'emp-bo', NOW - DAY), answers: [{ itemId: 'tires', answer: 'bo', note: 'Flat on the left rear.' }], result: 'held_for_parts' };
+    const passed = server.hold('inspection', open, { at: NOW - DAY });
+    server.connect();
+    await run();
+    const r = () => useStore.getState().receiving!;
+    expect(r()).toMatchObject({ unreadable: ['inspection:in-open'], unreadableSeq: { 'inspection:in-open': passed.seq } });
+    expect(r().unreadableIn).toEqual({ 'inspection:in-open': r().epoch });
+
+    // The office makes the sign-in crew: everything is read again from 0, the checklist with it. Still unread, it stays on
+    // the list, passed over in the new read.
+    said.standing = { role: 'employee', name: AVERY, person: null, personFrom: null };
+    const supervisors = r().epoch;
+    await app.sync.syncNow();
+    await run();
+    expect(r()).toMatchObject({ role: 'employee', epoch: supervisors + 1, unreadable: ['inspection:in-open'], unreadableIn: { 'inspection:in-open': supervisors + 1 } });
+    expect(r().wholeAt).not.toBeNull();
+    expect(recordsRow(app, useStore)).toEqual({ line: NOT_READ_ONE, warn: true });
+
+    // Start after start it is read again from just below it, still cannot be read, and stays, of each start's read.
+    for (let start = 0; start < 2; start += 1) {
+      const { epoch } = r();
+      useStore.getState().readUnreadableAgain();
+      await app.sync.syncNow();
+      await run();
+      expect(r()).toMatchObject({ epoch: epoch + 1, unreadable: ['inspection:in-open'], unreadableSeq: { 'inspection:in-open': passed.seq }, unreadableIn: { 'inspection:in-open': epoch + 1 } });
+      expect(recordsRow(app, useStore)).toEqual({ line: NOT_READ_ONE, warn: true });
+    }
+
+    // Updated, the app reads it at its next start: off the list, and on the phone, open.
+    mockUpdated.now = true;
+    useStore.getState().readUnreadableAgain();
+    await app.sync.syncNow();
+    await run();
+    expect(r()).toMatchObject({ unreadable: [], unreadableSeq: {}, unreadableIn: {} });
+    expect(ids(useStore.getState().inspections)).toEqual(['in-open']);
+    expect(recordsRow(app, useStore)).toMatchObject({ warn: false });
     stop();
   });
 

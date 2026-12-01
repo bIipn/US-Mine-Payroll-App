@@ -673,6 +673,69 @@ describe('reading the company’s records', () => {
     expect(mockReads[0].table).toBe('companies');
     expect(mockReads[0].calls).toEqual([['select', ['name,state,pay_period']], ['eq', ['id', 'c-a']], ['maybeSingle', []]]);
   });
+
+  describe('through supabase-js itself', () => {
+    const KEY = 'minemuster-server-session';
+    const clients: SupabaseClient[] = [];
+    let warned: jest.SpyInstance;
+    beforeEach(async () => {
+      warned = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      jest.useFakeTimers({ now: Date.parse('2026-11-20T06:00:00Z') });
+      mockCreateClient.mockImplementation((...args: unknown[]) => {
+        const made = actual.createClient(...(args as Parameters<typeof actual.createClient>));
+        clients.push(made);
+        return made;
+      });
+      // Sam is signed in on this phone.
+      const now = Math.floor(Date.now() / 1000);
+      await safeStorage.setItem(KEY, JSON.stringify({ access_token: token('u-sam', now + 3600), refresh_token: 'r-1', token_type: 'bearer', expires_in: 3600, expires_at: now + 3600, user: SAM_USER }));
+    });
+    afterEach(async () => {
+      for (const made of clients.splice(0)) await made.auth.stopAutoRefresh();
+      jest.useRealTimers();
+      mockCreateClient.mockImplementation(fakeClient);
+      warned.mockRestore();
+      await safeStorage.removeItem(KEY);
+    });
+
+    it('a server without read_company_records answers with PostgREST’s PGRST202, which the round knows as a missing read; no other answer is one', async () => {
+      const failure = (asked: Promise<unknown>) => settled(asked.then(() => null, (error: unknown) => error));
+      // PostgREST's own answer for a function its schema cache does not have: 404, with the code PGRST202.
+      mockFetch.mockImplementation(async () =>
+        reply(404, {
+          code: 'PGRST202',
+          details: 'Searched for the function public.read_company_records with parameters after, company_id, max, since or with a single unnamed json/jsonb parameter, but no matches were found in the schema cache.',
+          hint: null,
+          message: 'Could not find the function public.read_company_records(after, company_id, max, since) in the schema cache',
+        }),
+      );
+      const app = restartedApp();
+      const missing = await failure(app.companyTransport('c-a').pull!(0, 200, null, 'all'));
+      expect(missing).toMatchObject({ trouble: 'server' });
+      expect(missingRead(missing)).toBe(true);
+      // It asked the new read, as the round does.
+      const [url, init] = mockFetch.mock.calls[mockFetch.mock.calls.length - 1];
+      expect(url).toBe('https://example.supabase.co/rest/v1/rpc/read_company_records');
+      expect(JSON.parse(String(init.body))).toEqual({ company_id: 'c-a', after: 0, max: 200, since: null });
+
+      // Any other code is not a missing read: a company the sign-in is not in, answered 404 too, among them.
+      const others: [number, Record<string, unknown>, string][] = [
+        [404, { code: 'PT404', details: null, hint: null, message: 'No such company.' }, 'not_member'],
+        [402, { code: 'PT402', details: null, hint: null, message: 'MineMuster is not active for this company.' }, 'closed'],
+        [401, { code: 'PGRST301', details: null, hint: null, message: 'JWT expired' }, 'signed_out'],
+        [500, { code: 'XX000', details: null, hint: null, message: 'internal error' }, 'unreachable'],
+      ];
+      for (const [status, body, trouble] of others) {
+        mockFetch.mockImplementation(async () => reply(status, body));
+        const failed = await failure(app.companyTransport('c-a').pull!(0, 200, null, 'all'));
+        expect({ code: body.code, failed }).toMatchObject({ code: body.code, failed: { trouble } });
+        expect({ code: body.code, missing: missingRead(failed) }).toEqual({ code: body.code, missing: false });
+      }
+      // And the read of the four kinds, on every server, is never one, whatever it is answered.
+      mockFetch.mockImplementation(async () => reply(404, { code: 'PGRST202', details: null, hint: null, message: 'Could not find the function public.read_shared_records(after, company_id, max) in the schema cache' }));
+      expect(missingRead(await failure(app.companyTransport('c-a').pull!(0, 200, null, 'reference')))).toBe(false);
+    });
+  });
 });
 
 describe('deleting the company sign-in', () => {

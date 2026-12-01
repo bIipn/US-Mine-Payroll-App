@@ -276,6 +276,7 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
   const unconfirmed: Record<string, true> = { ...r.unconfirmed };
   const unreadable = new Set(r.unreadable);
   const unreadableSeq: Record<string, number> = { ...r.unreadableSeq };
+  const unreadableIn: Record<string, number> = { ...r.unreadableIn };
   const fresh: ReceiveNotice[] = [];
   let mrfSeq = state.mrfSeq;
   let cursor = r.cursor;
@@ -290,10 +291,12 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
     if (!isTimed(kind) || (!row.deleted && theirs === null)) {
       unreadable.add(key);
       unreadableSeq[key] = row.seq;
+      unreadableIn[key] = r.epoch;
       continue;
     }
     unreadable.delete(key);
     delete unreadableSeq[key];
+    delete unreadableIn[key];
     const S = synced[key];
     const unproven = unconfirmed[key] === true;
     const mine = recordsOf(kind).get(id);
@@ -367,7 +370,9 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
     say(merged.words);
   }
 
-  // 2. The four kinds, with the requests and the uses as the page left them.
+  // 2. The four kinds, with the requests and the uses as the page left them. Only an empty page is the end of a read,
+  // whatever share of it is of the four kinds: mergeRows lets go of the rows passed over that did not come at it.
+  const end = rows.length === 0;
   const shifts = listOf<Shift>('shift');
   const opLogs = listOf<OperatingLog>('opLog');
   const mrfs = listOf<Mrf>('mrf');
@@ -380,15 +385,15 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
       mrfs,
       opLogs: opLogs.filter((use) => ctx.whose.includes(use.employeeId)),
       synced,
-      receiving: { ...r, sent, held, unconfirmed, unreadable: [...unreadable], unreadableSeq, notices: withNotices(r.notices, fresh, ctx.now) },
+      receiving: { ...r, sent, held, unconfirmed, unreadable: [...unreadable], unreadableSeq, unreadableIn, notices: withNotices(r.notices, fresh, ctx.now) },
     },
     rows.filter(isReferenceRow),
     ctx.now,
     ctx.web,
+    end,
   );
 
   // 3. The cursor, and the catch-up marks: only an empty page is the end of a read.
-  const end = rows.length === 0;
   return {
     employees: four.employees,
     equipment: four.equipment,
@@ -568,6 +573,10 @@ const REMOVAL_NOT_A_SUPERVISOR = (unit: string, web: boolean) => `Taking unit ${
  * page marks the phone caught up. A row this version cannot read is passed
  * over: its key goes on the unreadable list, and the phone's copy and version
  * stay as they were. Applying the same page twice changes nothing the second time.
+ * At the end of a read (`end`: an empty page), a row passed over in an earlier
+ * epoch that did not come in this one leaves the list: every epoch's read
+ * begins at or below each listed row's place, so this sign-in no longer
+ * receives it, or the read's window left it out.
  *
  * The rule in one sentence: a person is always the company's version; what the
  * phone has not changed takes the server's version; what it has changed is
@@ -578,7 +587,14 @@ const REMOVAL_NOT_A_SUPERVISOR = (unit: string, web: boolean) => `Taking unit ${
  * on it. In a browser (`web`) the notices say "this browser" wherever they say
  * "this phone".
  */
-export function mergeRows(state: ReceiveState, rows: readonly ReferenceRow[], now: number, web = false): Received {
+export function mergeRows(
+  state: ReceiveState,
+  rows: readonly ReferenceRow[],
+  now: number,
+  web = false,
+  /** The page is empty, so the read is at its end. mergePage says it of its whole page, which may hold rows of the seven kinds only. */
+  end = rows.length === 0,
+): Received {
   const r = state.receiving;
   const supervisor = r.role === 'supervisor';
   const people = new Map(state.employees.map((e) => [e.id, e]));
@@ -592,6 +608,7 @@ export function mergeRows(state: ReceiveState, rows: readonly ReferenceRow[], no
   const gone = { ...r.gone };
   const unreadable = new Set(r.unreadable);
   const unreadableSeq: Record<string, number> = { ...r.unreadableSeq };
+  const unreadableIn: Record<string, number> = { ...r.unreadableIn };
   const fresh: ReceiveNotice[] = [];
   let cursor = r.cursor;
 
@@ -602,10 +619,12 @@ export function mergeRows(state: ReceiveState, rows: readonly ReferenceRow[], no
     if (!row.deleted && theirs === null) {
       unreadable.add(key);
       unreadableSeq[key] = row.seq;
+      unreadableIn[key] = r.epoch;
       continue;
     }
     unreadable.delete(key);
     delete unreadableSeq[key];
+    delete unreadableIn[key];
     const S = synced[key];
     const took = () => {
       synced[key] = row.rev;
@@ -734,6 +753,17 @@ export function mergeRows(state: ReceiveState, rows: readonly ReferenceRow[], no
     fleet.set(row.id, next);
   }
 
+  // At the end of a read, what was last passed over in an earlier epoch did not come in this one: it leaves the list,
+  // with its place and its epoch. One with no epoch noted counts as lower than any.
+  if (end) {
+    for (const key of [...unreadable]) {
+      if ((unreadableIn[key] ?? -1) >= r.epoch) continue;
+      unreadable.delete(key);
+      delete unreadableSeq[key];
+      delete unreadableIn[key];
+    }
+  }
+
   // A page with no row of these kinds changes none of their lists: the same arrays, so nothing redraws for them.
   const none = rows.length === 0;
   return {
@@ -745,13 +775,14 @@ export function mergeRows(state: ReceiveState, rows: readonly ReferenceRow[], no
     receiving: {
       ...r,
       cursor,
-      caughtUpAt: rows.length === 0 ? now : r.caughtUpAt,
+      caughtUpAt: end ? now : r.caughtUpAt,
       sent,
       units,
       held,
       gone,
       unreadable: [...unreadable],
       unreadableSeq,
+      unreadableIn,
       notices: withNotices(r.notices, fresh, now),
     },
   };

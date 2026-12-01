@@ -937,22 +937,66 @@ it('passes over a row of the seven kinds that is not the strict shape, holds a p
   expect(after.synced).toEqual(before.synced);
   expect(after.synced['shift:sh_sam']).toBe(revOf(open));
   expect(words(after)).toEqual([]);
-  // The merge lists each key, with where its row was on the company's list, and that is all it does about them.
+  // The merge lists each key, with where its row was on the company's list and the epoch it was passed over in, and
+  // that is all it does about them.
   expect(after.receiving.unreadable).toEqual(['shift:sh_sam', 'mrf:mrf_1042', 'leave:lv_sam', 'timesheet:ts_1']);
   expect(after.receiving.unreadableSeq).toEqual({ 'shift:sh_sam': 201, 'mrf:mrf_1042': 202, 'leave:lv_sam': 203, 'timesheet:ts_1': 204 });
+  expect(after.receiving.unreadableIn).toEqual({ 'shift:sh_sam': 1, 'mrf:mrf_1042': 1, 'leave:lv_sam': 1, 'timesheet:ts_1': 1 });
   // The cursor still moves past them.
   expect(after.receiving.cursor).toBe(204);
 
-  // Once a row of it reads, or it is deleted, it is off the list.
+  // Once a row of it reads, or it is deleted, it is off the list, its place and its epoch with it.
   const read = mergePage({ ...before, ...after }, [rowOf('shift', endSetBy(shift, ANA, at(3, 17), at(4, 7))), row('leave', 'lv_sam', null)], reader(SAM));
   expect(read.receiving.unreadable).toEqual(['mrf:mrf_1042', 'timesheet:ts_1']);
   expect(read.receiving.unreadableSeq).toEqual({ 'mrf:mrf_1042': 202, 'timesheet:ts_1': 204 });
+  expect(read.receiving.unreadableIn).toEqual({ 'mrf:mrf_1042': 1, 'timesheet:ts_1': 1 });
 
-  // A later version passed over too: its row is where the company's list has it now.
+  // A later version passed over too, in a later epoch: its row is where the company's list has it now, and the epoch
+  // is the one it was last passed over in.
   const later = { ...row('mrf', 'mrf_1042', { ...started(request, LEE, at(3, 12)), items: [{ label: 'Mirrors', rate: 3150 }] }), seq: 300 };
-  const again = mergePage({ ...before, ...read }, [later], reader(SAM));
+  const again = mergePage({ ...before, ...read, receiving: { ...read.receiving, epoch: 2 } }, [later], reader(SAM));
   expect(again.receiving.unreadable).toEqual(['mrf:mrf_1042', 'timesheet:ts_1']);
   expect(again.receiving.unreadableSeq).toEqual({ 'mrf:mrf_1042': 300, 'timesheet:ts_1': 204 });
+  expect(again.receiving.unreadableIn).toEqual({ 'mrf:mrf_1042': 2, 'timesheet:ts_1': 1 });
+});
+
+it('at the end of a read lets go of a row passed over in an earlier epoch that did not come in this one, and keeps the rest', () => {
+  // A supervisor's phone reading under epoch 4, from 0. It passed three rows over: Bo's shift and a request in epoch 3,
+  // and Sam's paid leave in this one. Every epoch's read begins at or below each listed row's place.
+  const listed = {
+    epoch: 4,
+    cursor: 170,
+    unreadable: ['shift:sh_bo', 'mrf:mrf_1042', 'leave:lv_sam'],
+    unreadableSeq: { 'shift:sh_bo': 150, 'mrf:mrf_1042': 160, 'leave:lv_sam': 170 },
+    unreadableIn: { 'shift:sh_bo': 3, 'mrf:mrf_1042': 3, 'leave:lv_sam': 4 },
+  };
+  const before = phone({}, listed);
+  // The request comes again, and this version still cannot read it: it is of this epoch now, at its new place.
+  const again = { ...row('mrf', 'mrf_1042', { ...requested('mrf_1042', 1042, SAM, at(19, 7)), history: null }), seq: 180 };
+  const page = mergePage(before, [again], reader(ANA, true));
+  expect(page.receiving.unreadable).toEqual(listed.unreadable);
+  expect(page.receiving.unreadableSeq).toEqual({ ...listed.unreadableSeq, 'mrf:mrf_1042': 180 });
+  expect(page.receiving.unreadableIn).toEqual({ ...listed.unreadableIn, 'mrf:mrf_1042': 4 });
+  const read = { ...before, ...page };
+
+  // A page with a row on it is not the end of the read, whatever kinds it holds: nothing leaves the list.
+  for (const rows of [[rowOf('shift', clockedIn('sh_sam', SAM, at(20, 6)))], [rowOf('equipment', unit())]]) {
+    expect(mergePage(read, rows, reader(ANA, true)).receiving).toMatchObject({ unreadable: listed.unreadable, unreadableIn: page.receiving.unreadableIn });
+  }
+
+  // The empty page ends it. Bo's shift did not come in this epoch: this sign-in no longer receives it, or the read's
+  // window left it out. It leaves the list with its place and its epoch. The request that came again and the leave
+  // passed over in this epoch stay.
+  const end = mergePage(read, [], reader(ANA, true));
+  expect(end.receiving.unreadable).toEqual(['mrf:mrf_1042', 'leave:lv_sam']);
+  expect(end.receiving.unreadableSeq).toEqual({ 'mrf:mrf_1042': 180, 'leave:lv_sam': 170 });
+  expect(end.receiving.unreadableIn).toEqual({ 'mrf:mrf_1042': 4, 'leave:lv_sam': 4 });
+  expect(end.receiving.caughtUpAt).toBe(NOW);
+  // Nothing else on the phone goes with it: it never had the shift.
+  for (const name of Object.values(LIST)) expect(end[name]).toBe(read[name]);
+  expect(end.synced).toEqual(read.synced);
+  // And the next empty page of the same epoch lets nothing more go.
+  expect(mergePage({ ...read, ...end }, [], reader(ANA, true)).receiving.unreadable).toEqual(['mrf:mrf_1042', 'leave:lv_sam']);
 });
 
 // ---- The open shift of the phone's person ---------------------------------------------------------------------
@@ -1564,11 +1608,13 @@ describe('the four kinds, by mergeRows', () => {
       expect(after.synced).toEqual(before.synced);
       expect(after.receiving.unreadable).toEqual(['areaSheet:wash-bay']);
       expect(after.receiving.unreadableSeq).toEqual({ 'areaSheet:wash-bay': unreadable.seq });
+      expect(after.receiving.unreadableIn).toEqual({ 'areaSheet:wash-bay': before.receiving.epoch });
       expect(after.receiving.cursor).toBe(unreadable.seq);
-      // Read again once it can be: the key comes off the list.
+      // Read again once it can be: the key comes off the list, with its place and its epoch.
       const fixed = mergeRows({ ...before, ...after }, [row('areaSheet', 'wash-bay', sheet({ title: 'Wash bay north' }))], NOW);
       expect(fixed.receiving.unreadable).toEqual([]);
       expect(fixed.receiving.unreadableSeq).toEqual({});
+      expect(fixed.receiving.unreadableIn).toEqual({});
     });
   });
 
@@ -1583,6 +1629,29 @@ describe('the four kinds, by mergeRows', () => {
       expect(after.receiving.cursor).toBe(b.seq);
       expect(after.receiving.caughtUpAt).toBeNull();
       expect(mergeRows({ ...fresh, ...after }, [], NOW + 5).receiving.caughtUpAt).toBe(NOW + 5);
+    });
+
+    it('at its end lets go of a row passed over in an earlier epoch that did not come in this one', () => {
+      // Epoch 5. A sheet passed over in epoch 4, a unit in this one, and a sheet listed before the phone kept epochs (the
+      // version 13 step gives it −1, lower than any).
+      const at5 = phone('supervisor');
+      const listed = {
+        ...at5,
+        receiving: {
+          ...at5.receiving,
+          epoch: 5,
+          unreadable: ['areaSheet:old', 'equipment:eq_now', 'areaSheet:before'],
+          unreadableSeq: { 'areaSheet:old': 120, 'equipment:eq_now': 130, 'areaSheet:before': 0 },
+          unreadableIn: { 'areaSheet:old': 4, 'equipment:eq_now': 5, 'areaSheet:before': -1 },
+        },
+      };
+      // A page with a row on it ends nothing.
+      expect(mergeRows(listed, [row('employee', 'emp_lee', person())], NOW).receiving.unreadable).toEqual(listed.receiving.unreadable);
+      // The empty page does: what did not come in this epoch leaves the list, with its place and its epoch.
+      const end = mergeRows(listed, [], NOW);
+      expect(end.receiving).toMatchObject({ unreadable: ['equipment:eq_now'], unreadableSeq: { 'equipment:eq_now': 130 }, unreadableIn: { 'equipment:eq_now': 5 } });
+      // Given no row of the four kinds from a page that holds rows of the seven (mergePage's call), it is not the end: nothing goes.
+      expect(mergeRows(listed, [], NOW, false, false).receiving).toMatchObject({ unreadable: listed.receiving.unreadable, caughtUpAt: listed.receiving.caughtUpAt });
     });
 
     it('changes nothing when it is applied a second time', () => {

@@ -74,8 +74,11 @@ type SavedMrf = { status?: string; completedAt?: number; completedBy?: string; r
  * again from just below the first of them, with every change after it, and no
  * window once the phone has read every kind. An older build did not keep it,
  * so the next start reads the rows it passed over again from the start, once.
- * Nothing else changes, and a phone that keeps nothing about receiving still
- * keeps nothing.
+ * It also keeps the epoch each was last passed over in (`unreadableIn`): one
+ * that does not come in a read to its end, which begins at or below it, leaves
+ * the list. An older build did not keep that either: −1, lower than any epoch,
+ * so the first read to the end after it judges every row it lists. Nothing else
+ * changes, and a phone that keeps nothing about receiving still keeps nothing.
  *
  * A build keeps every record that people entered. A preview that holds the
  * sample crew (`samples`) clears its "sample data loaded" marker instead, so
@@ -193,7 +196,11 @@ export function migratePersisted(
   }
   if (fromVersion < 13 && isSaved(state.receiving)) {
     const passed: unknown[] = Array.isArray(state.receiving.unreadable) ? state.receiving.unreadable : [];
-    state.receiving = { ...state.receiving, unreadableSeq: Object.fromEntries(passed.map((key) => [String(key), 0])) };
+    state.receiving = {
+      ...state.receiving,
+      unreadableSeq: Object.fromEntries(passed.map((key) => [String(key), 0])),
+      unreadableIn: Object.fromEntries(passed.map((key) => [String(key), -1])),
+    };
   }
   if (fromVersion < STATE_VERSION && samples && 'seededAt' in state) {
     state.seededAt = null;

@@ -375,7 +375,11 @@ async function round(): Promise<void> {
 
 /** How long after the server said it has no read of every kind (its migration not live yet) that read is asked for again. */
 const READ_ALL_AGAIN_MS = 30 * 60_000;
-/** When the read of every kind may be asked for again. In memory only: a new start of the app asks at once. */
+/**
+ * When the read of every kind may be asked for again, on the steady clock (performance.now), which never jumps: a
+ * phone's clock set back, by hand or by the network, does not hold it off for longer. In memory only: a new start
+ * of the app asks at once.
+ */
 let readAllFrom = 0;
 
 /**
@@ -398,7 +402,7 @@ async function receive(target: SyncTransport, company: string, account: string, 
   const { mergePage, trimReceived, keepFrom, KEEP_BYTES } = receiver;
   // A browser keeps about 5 MB for a site.
   const budgetBytes = Platform.OS === 'web' ? KEEP_BYTES.web : KEEP_BYTES.phone;
-  const mayReadAll = () => Date.now() >= readAllFrom;
+  const mayReadAll = () => performance.now() >= readAllFrom;
   const store = useStore.getState;
   const started = Date.now();
   // The four kinds read to the end before: every kind now, from the start, unless the server was found without that read.
@@ -418,7 +422,7 @@ async function receive(target: SyncTransport, company: string, account: string, 
     } catch (error) {
       if (which === 'all' && missingRead(error) && current()) {
         // The server has no read of every kind yet: the four kinds, as before, and every kind again in 30 minutes.
-        readAllFrom = Date.now() + READ_ALL_AGAIN_MS;
+        readAllFrom = performance.now() + READ_ALL_AGAIN_MS;
         if (r.reads !== 1) store().readsChanged(ctx, 1);
         continue;
       }

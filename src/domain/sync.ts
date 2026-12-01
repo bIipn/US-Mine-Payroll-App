@@ -633,7 +633,15 @@ export interface ReceiveView {
   connected: boolean;
   online: boolean;
   role: Role | 'none' | null;
+  /**
+   * Which read the phone's cursor belongs to, as `Receiving.reads` numbers it: 1 reads the settings, roster, fleet and
+   * area sheets alone; 2 (`RECEIVE_READS`) every kind.
+   */
+  reads: number;
+  /** The last time a read reached an empty page. */
   caughtUpAt: number | null;
+  /** When the phone first read every kind to an empty page (`Receiving.wholeAt`); null before. */
+  wholeAt: number | null;
   /** The company does not have MineMuster. */
   closed: boolean;
   /** Records from the company this version could not read. */
@@ -648,7 +656,10 @@ export interface ReceiveView {
 /**
  * The records row's second line about what comes from the company, or null on
  * a phone never connected. `time` writes a clock time. `warn` marks something
- * only a person can put right.
+ * only a person can put right. It says what has come: while the phone reads
+ * the settings, roster, fleet and area sheets alone (`reads` 1), those; once it
+ * reads every kind, the company's records, which are on their way until the
+ * phone has read them all to the end once (`wholeAt`).
  */
 export function receiveWords(v: ReceiveView, time: (ms: number) => string): { line: string; warn: boolean } | null {
   if (!v.connected) return null;
@@ -663,7 +674,12 @@ export function receiveWords(v: ReceiveView, time: (ms: number) => string): { li
   if (v.unreadable) {
     return warn(`${records(v.unreadable)} from the company could not be read on this phone. Update the app; if that does not fix it, tell the office.`);
   }
-  if (v.caughtUpAt === null) return plain(v.online ? 'Getting your company’s records.' : 'No signal. They come when this phone is back in range.');
+  // 1 is the read of the four kinds alone; every kind's comes after it (RECEIVE_READS).
+  const everyKind = v.reads > 1;
+  if (v.caughtUpAt === null || (everyKind && v.wholeAt === null)) {
+    if (!v.online) return plain('No signal. They come when this phone is back in range.');
+    return plain(everyKind ? 'Getting your company’s records.' : 'Getting your company’s roster, fleet and area sheets.');
+  }
   if (v.notTaken) return warn(`${v.notTaken} not taken by the company from this phone’s sign-in.`);
-  return plain(`The company’s records last came at ${time(v.caughtUpAt)}.`);
+  return plain(everyKind ? `The company’s records last came at ${time(v.caughtUpAt)}.` : `The company’s roster, fleet and sheets last came at ${time(v.caughtUpAt)}.`);
 }

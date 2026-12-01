@@ -1907,10 +1907,11 @@ export const useStore = create<Store>()(
         readUnreadableAgain: () => {
           const r = get().receiving;
           if (!r?.unreadable.length) return;
-          // Just below the first row passed over (0 where its place is not known). wholeAt stays, so a phone that has read
-          // every kind reads on with no window: a close written while it was away comes, and so does a row passed over
-          // that is now outside the window. The list stays until the merge reads each row.
-          const first = r.unreadable.reduce((low, key) => Math.min(low, r.unreadableSeq[key] ?? 0), Infinity);
+          // Just below the first row passed over (0 where its place is not known, and with no places kept at all: read from
+          // the start, never a failed read of the records). wholeAt stays, so a phone that has read every kind reads on
+          // with no window: a close written while it was away comes, and so does a row passed over that is now outside the
+          // window. The list stays until the merge reads each row, or a read to its end finds it no longer comes.
+          const first = r.unreadable.reduce((low, key) => Math.min(low, r.unreadableSeq?.[key] ?? 0), Infinity);
           const from = Math.max(0, first - 1);
           if (from >= r.cursor) return;
           set({ receiving: { ...r, epoch: r.epoch + 1, cursor: from } });

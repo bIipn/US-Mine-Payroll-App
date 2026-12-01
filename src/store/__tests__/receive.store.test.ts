@@ -862,6 +862,11 @@ describe('at each start', () => {
       s().readUnreadableAgain();
       expect(s().receiving).toEqual({ ...passed, unreadableSeq: unknown, epoch: 4, cursor: 0 });
     }
+    // With no places kept at all, from the start: never a failed read of the records.
+    const { unreadableSeq: _places, ...noPlaces } = passed;
+    useStore.setState({ receiving: noPlaces as typeof passed });
+    expect(() => s().readUnreadableAgain()).not.toThrow();
+    expect(s().receiving).toEqual({ ...noPlaces, epoch: 4, cursor: 0 });
     // With nothing passed over, nothing moves.
     const none = { ...passed, unreadable: [], unreadableSeq: {} };
     useStore.setState({ receiving: none });
@@ -897,15 +902,12 @@ describe('at each start', () => {
     useStore.setState({
       receiving: { ...s().receiving!, reads: RECEIVE_READS, cursor: 80, caughtUpAt: at(6), wholeAt: at(5), keptFrom, unreadable: ['inspection:in-x'], unreadableSeq: { 'inspection:in-x': 61 } },
     });
-    // A span inside the window, whose files are made, and one before it.
+    // A span inside the window, whose time files are made, and one before it. The checklist passed over keeps the safety
+    // log's files back for either: the phone does not hold the crew's checklists whole.
     const said = () => [at(0), keptFrom - 30 * DAY].flatMap((start) => [windowWords(s(), start, false), safetyWindowWords(s(), start, false)]);
     const before = said();
-    expect(before).toEqual([
-      null,
-      null,
-      'This phone holds the crew’s time from Sun, Sep 6. Older hours are on the office dashboard.',
-      'This phone holds the crew’s checklists and exams from Sun, Sep 6. Older ones are on the office dashboard.',
-    ]);
+    const notRead = 'Some of the crew’s records could not be read on this phone. Update the app; until then, the office dashboard has them all.';
+    expect(before).toEqual([null, notRead, 'This phone holds the crew’s time from Sun, Sep 6. Older hours are on the office dashboard.', notRead]);
     s().readUnreadableAgain();
     expect(said()).toEqual(before);
     // The start did read again: from just below the row passed over.

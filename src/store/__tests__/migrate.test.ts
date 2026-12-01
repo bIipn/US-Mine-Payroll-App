@@ -269,8 +269,10 @@ describe('migratePersisted', () => {
         // Version 12: no link to the sign-in's person known yet.
         person: null,
         personFrom: null,
-        // Version 13: an older build did not keep where the row passed over is, so the next start reads from the start.
+        // Version 13: an older build did not keep where the row passed over is, so the next start reads from the start,
+        // nor the epoch it was passed over in, so the first catch-up after it judges it (−1, lower than any epoch).
         unreadableSeq: { 'areaSheet:a9': 0 },
+        unreadableIn: { 'areaSheet:a9': -1 },
       });
       // The cut punch's entry is gone, so no deletion is sent for it. Paid leave taken off still goes as one.
       expect(next.synced).toEqual(syncedLeft);
@@ -379,8 +381,8 @@ describe('migratePersisted', () => {
 
     it('version 12 gives a saved receiving person and personFrom null and changes nothing else', () => {
       // The next standing read gives them, and reads everything again once the company links the sign-in to its person.
-      // Version 13's step runs after it and notes the row passed over at 0 (see the next describe).
-      const after = { ...receiving11, person: null, personFrom: null, unreadableSeq: { 'areaSheet:a9': 0 } };
+      // Version 13's step runs after it and notes the row passed over at 0, in epoch −1 (see the next describe).
+      const after = { ...receiving11, person: null, personFrom: null, unreadableSeq: { 'areaSheet:a9': 0 }, unreadableIn: { 'areaSheet:a9': -1 } };
       expect(migratePersisted(v11, 11, false, COMPANY)).toEqual({ ...v11, receiving: after });
       // A phone that left its company and kept what it knew of receiving from it: the same.
       const left = { ...v11, connectedCompany: null };
@@ -437,13 +439,18 @@ describe('migratePersisted', () => {
       receiving: receiving12,
     };
 
-    it('version 13 reads each row passed over again from the start, once, and changes nothing else', () => {
+    it('version 13 reads each row passed over again from the start, once, judges each at the first catch-up after it, and changes nothing else', () => {
       // An older build did not keep where each is on the company's list: 0, so the next start reads from the start, with
       // no window where the phone has read every kind (wholeAt stays), and notes where each is as it passes them over again.
-      expect(migratePersisted(v12, 12, false, COMPANY)).toEqual({ ...v12, receiving: { ...receiving12, unreadableSeq: { 'areaSheet:a9': 0, 'inspection:i9': 0 } } });
+      // Nor the epoch each was last passed over in: −1, lower than any, so a row that does not come again in the first
+      // read to the end after it leaves the list, and one that comes is of that read's epoch from then on.
+      expect(migratePersisted(v12, 12, false, COMPANY)).toEqual({
+        ...v12,
+        receiving: { ...receiving12, unreadableSeq: { 'areaSheet:a9': 0, 'inspection:i9': 0 }, unreadableIn: { 'areaSheet:a9': -1, 'inspection:i9': -1 } },
+      });
       // A phone that passed nothing over has nothing to read again.
       const none = { ...v12, receiving: { ...receiving12, unreadable: [] } };
-      expect(migratePersisted(none, 12, false, COMPANY)).toEqual({ ...none, receiving: { ...none.receiving, unreadableSeq: {} } });
+      expect(migratePersisted(none, 12, false, COMPANY)).toEqual({ ...none, receiving: { ...none.receiving, unreadableSeq: {}, unreadableIn: {} } });
     });
 
     it('changes nothing on a phone that keeps nothing about receiving', () => {
@@ -452,7 +459,7 @@ describe('migratePersisted', () => {
     });
 
     it('leaves a state already at version 13 alone', () => {
-      const at13 = { ...v12, receiving: { ...receiving12, unreadableSeq: { 'areaSheet:a9': 52, 'inspection:i9': 0 } } };
+      const at13 = { ...v12, receiving: { ...receiving12, unreadableSeq: { 'areaSheet:a9': 52, 'inspection:i9': 0 }, unreadableIn: { 'areaSheet:a9': 6, 'inspection:i9': -1 } } };
       expect(migratePersisted(at13, 13, false, COMPANY)).toEqual(at13);
       expect(STATE_VERSION).toBe(13);
     });

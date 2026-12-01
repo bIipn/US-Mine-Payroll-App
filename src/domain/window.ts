@@ -29,7 +29,7 @@ export function beforeWindow(spanStart: number, weekStartsOn: number, keptFrom: 
 /** What the window is read from: the store, or any part of it that has these. */
 export interface WindowState {
   connectedCompany: { id: string } | null;
-  receiving: Pick<Receiving, 'company' | 'keptFrom' | 'wholeAt'> | null;
+  receiving: Pick<Receiving, 'company' | 'keptFrom' | 'wholeAt' | 'unreadable'> | null;
   settings: Pick<Settings, 'workweekStartsOn'>;
 }
 
@@ -41,10 +41,27 @@ export interface WindowState {
  * that company; with none, the phone has read nothing of the crew's records yet, and knows neither where
  * they start nor that it has them all.
  */
-function joinedNow({ connectedCompany, receiving }: WindowState): Pick<Receiving, 'keptFrom' | 'wholeAt'> | null {
+function joinedNow({ connectedCompany, receiving }: WindowState): Pick<Receiving, 'keptFrom' | 'wholeAt' | 'unreadable'> | null {
   if (!connectedCompany) return null;
-  return receiving?.company === connectedCompany.id ? receiving : { keptFrom: null, wholeAt: null };
+  return receiving?.company === connectedCompany.id ? receiving : { keptFrom: null, wholeAt: null, unreadable: [] };
 }
+
+/** The crew's time, which the time screens make their files of. */
+const TIME_KINDS: readonly string[] = ['shift', 'denied', 'leave'];
+/** The crew's checklists, uses of units, exams and requests, which the safety log makes its files of. */
+const SAFETY_KINDS: readonly string[] = ['inspection', 'opLog', 'exam', 'mrf'];
+
+/**
+ * Whether the phone passed over a row of one of these kinds (`Receiving.unreadable`): a record of the crew's that
+ * this version of the app could not read, so it does not hold them all, whatever the window. A key is `kind:id`.
+ */
+const passedOver = (unreadable: readonly string[], kinds: readonly string[]) => unreadable.some((key) => kinds.includes(key.split(':', 1)[0]));
+
+/** Said while a record of those kinds could not be read here. In a browser the words speak of the browser, never the phone. */
+const notReadWords = (web: boolean) =>
+  web
+    ? 'Some of the crew’s records could not be read in this browser. Reload the page; until then, the office dashboard has them all.'
+    : 'Some of the crew’s records could not be read on this phone. Update the app; until then, the office dashboard has them all.';
 
 /**
  * What a time screen says of a span whose hours the phone does not hold whole, or null where it does. While
@@ -53,13 +70,15 @@ function joinedNow({ connectedCompany, receiving }: WindowState): Pick<Receiving
  *
  * On a joined phone a null `keptFrom` is not known yet, never everything: the first full read brings other
  * people's closed hours only from the window on, and the trim that writes `keptFrom` comes after it. Until
- * both are known the phone is still getting the crew's records, and holds no span whole.
+ * both are known the phone is still getting the crew's records, and holds no span whole. Nor does it while it
+ * holds a shift, a turned-down punch or paid leave it could not read: the office dashboard has them all.
  */
 export function windowWords(state: WindowState, spanStart: number, web: boolean): string | null {
   const receiving = joinedNow(state);
   if (!receiving) return null;
-  const { keptFrom, wholeAt } = receiving;
+  const { keptFrom, wholeAt, unreadable } = receiving;
   if (wholeAt == null || keptFrom == null) return GETTING_RECORDS;
+  if (passedOver(unreadable, TIME_KINDS)) return notReadWords(web);
   return beforeWindow(spanStart, state.settings.workweekStartsOn, keptFrom) ? heldFromWords(keptFrom, web) : null;
 }
 
@@ -69,7 +88,8 @@ export function windowWords(state: WindowState, spanStart: number, web: boolean)
  * something to say the safety log makes neither of its files: the PDF for an MSHA inspector says of itself
  * that it holds the records of its period, and the Excel safety log lists them all, so one made from part of
  * them would be handed over as the whole. Whether the company keeps time has nothing to do with it. The
- * office dashboard makes both files from the whole record.
+ * office dashboard makes both files from the whole record. The same holds while the phone holds a checklist, a
+ * use of a unit, an exam or a request it could not read.
  *
  * These are the safety log's own words, written here and nowhere else. In a browser they speak of the browser,
  * never the phone.
@@ -77,8 +97,9 @@ export function windowWords(state: WindowState, spanStart: number, web: boolean)
 export function safetyWindowWords(state: WindowState, spanStart: number, web: boolean): string | null {
   const receiving = joinedNow(state);
   if (!receiving) return null;
-  const { keptFrom, wholeAt } = receiving;
+  const { keptFrom, wholeAt, unreadable } = receiving;
   if (wholeAt == null || keptFrom == null) return 'Getting the crew’s records. Checklists and exams may be missing until they come.';
+  if (passedOver(unreadable, SAFETY_KINDS)) return notReadWords(web);
   if (!beforeWindow(spanStart, state.settings.workweekStartsOn, keptFrom)) return null;
   return `This ${web ? 'browser' : 'phone'} holds the crew’s checklists and exams from ${fmtDate(keptFrom)}. Older ones are on the office dashboard.`;
 }

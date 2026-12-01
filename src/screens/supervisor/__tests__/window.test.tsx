@@ -875,3 +875,84 @@ it('makes no file from a tap that lands as the window moves', async () => {
   expect(filesMade()).toBe(0);
   expect(shown(r)).toContain(SAFETY_GETTING);
 });
+
+/** What the time screens and the safety log say while a record of their own kinds could not be read here. */
+const NOT_READ = 'Some of the crew’s records could not be read on this phone. Update the app; until then, the office dashboard has them all.';
+const NOT_READ_BROWSER = 'Some of the crew’s records could not be read in this browser. Reload the page; until then, the office dashboard has them all.';
+/** The phone passed these rows over (receiving.unreadable): this version of the app could not read them. */
+const passedOver = (...unreadable: string[]) => useStore.setState({ receiving: { ...useStore.getState().receiving!, unreadable } });
+
+it('says some of the crew’s records could not be read while a row of their kinds is passed over, and the other kinds say nothing', () => {
+  const { windowWords, safetyWindowWords } = require('../../../domain/window') as typeof import('../../../domain/window');
+  /** What each says of a span from `start`: the time screens', and the safety log's. */
+  const said = (start: number, web = false) => ({ time: windowWords(useStore.getState(), start, web), safety: safetyWindowWords(useStore.getState(), start, web) });
+  // Sam's phone has read every kind, and holds the crew's records from Tuesday, September 29.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  expect(said(NOV_1)).toEqual({ time: null, safety: null });
+
+  // A shift, a turned-down punch or paid leave: the crew's time. Inside the window and before it, ahead of how far back
+  // the phone holds the crew's time. The safety log goes on as before.
+  for (const key of ['shift:sh-x', 'denied:dn-x', 'leave:lv-x']) {
+    passedOver(key);
+    expect({ key, ...said(NOV_1) }).toEqual({ key, time: NOT_READ, safety: null });
+    expect({ key, ...said(OCT_1) }).toEqual({ key, time: NOT_READ, safety: SAFETY_FROM_SEP_29 });
+    expect({ key, ...said(NOV_1, true) }).toEqual({ key, time: NOT_READ_BROWSER, safety: null });
+  }
+  // A checklist, a use of a unit, an exam or a request: the safety log's. The time screens go on as before.
+  for (const key of ['inspection:in-x', 'opLog:op-x', 'exam:ex-x', 'mrf:mr-x']) {
+    passedOver(key);
+    expect({ key, ...said(NOV_1) }).toEqual({ key, time: null, safety: NOT_READ });
+    expect({ key, ...said(OCT_1) }).toEqual({ key, time: HELD_FROM_SEP_29, safety: NOT_READ });
+    expect({ key, ...said(NOV_1, true) }).toEqual({ key, time: null, safety: NOT_READ_BROWSER });
+  }
+  // A row of the four kinds every phone works from is neither's.
+  passedOver('settings:company', 'employee:emp-x', 'equipment:eq-x', 'areaSheet:as-x');
+  expect(said(NOV_1)).toEqual({ time: null, safety: null });
+  expect(said(OCT_1)).toEqual({ time: HELD_FROM_SEP_29, safety: SAFETY_FROM_SEP_29 });
+  // One of each: both say it.
+  passedOver('exam:ex-x', 'areaSheet:as-x', 'leave:lv-x');
+  expect(said(NOV_1)).toEqual({ time: NOT_READ, safety: NOT_READ });
+
+  // While the crew's records are still coming, that is said first.
+  useStore.setState({ receiving: { ...useStore.getState().receiving!, wholeAt: null } });
+  expect(said(NOV_1)).toEqual({ time: GETTING, safety: SAFETY_GETTING });
+  // A phone that left its company says neither, whatever it passed over.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  passedOver('exam:ex-x', 'leave:lv-x');
+  leavesItsCompany();
+  expect(said(NOV_1)).toEqual({ time: null, safety: null });
+});
+
+it('makes no file of the crew’s time, or of their checklists and exams, while a record of those kinds could not be read', async () => {
+  // Paid leave passed over: Payroll and the Time log say so where their buttons were, and the safety log makes its files.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  passedOver('leave:lv-x');
+  let r = await open(PayrollScreen);
+  expect(shown(r)).toContain(NOT_READ);
+  expect(byId(r, 'export-payroll')).toHaveLength(0);
+  expect(byId(r, 'export-hours-file')).toHaveLength(0);
+  await close();
+  r = await open(TimeLogsScreen);
+  expect(shown(r)).toContain(NOT_READ);
+  expect(byId(r, 'export-week')).toHaveLength(0);
+  await close();
+  r = await open(SafetyLogScreen);
+  expect(shown(r)).not.toContain(NOT_READ);
+  await tap(r, 'export-inspector-pdf');
+  await tap(r, 'export-safety');
+  expect(filesMade()).toBe(2);
+  await close();
+
+  // An exam passed over: the safety log makes neither of its files, and Payroll makes its.
+  for (const fn of [exports.exportReport, exports.exportPdf, exports.exportCsv]) fn.mockClear();
+  passedOver('exam:ex-x');
+  r = await open(SafetyLogScreen);
+  expect(shown(r)).toContain(NOT_READ);
+  expect(byId(r, 'export-inspector-pdf')).toHaveLength(0);
+  expect(byId(r, 'export-safety')).toHaveLength(0);
+  await close();
+  r = await open(PayrollScreen);
+  expect(shown(r)).not.toContain(NOT_READ);
+  await tap(r, 'export-payroll');
+  expect(filesMade()).toBe(1);
+});
