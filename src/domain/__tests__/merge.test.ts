@@ -37,9 +37,10 @@ const NAMES: Record<string, string> = {
 };
 const UNITS: Record<string, string> = { eq_t14: 'T-14' };
 
-/** The phone of `me`. An id it has no name for shows as ?<id>, so a gap is a word that differs. */
+/** The phone of `me`, with nobody else signed in on it. An id it has no name for shows as ?<id>, so a gap is a word that differs. */
 const reader = (me: string | null, supervisor = false): MergeContext => ({
   me,
+  whose: me === null ? [] : [me],
   supervisor,
   now: NOW,
   nameOf: (id) => (id !== undefined && NAMES[id]) || `?${id}`,
@@ -639,6 +640,20 @@ it('a unit taken out while someone else uses it is not kept in gone', () => {
 
   // With nobody known on the phone, no use is its person's.
   expect(mergePage({ ...held, opLogs: [sams] }, takenOut, reader(null)).receiving.gone).toEqual({});
+});
+
+it('a unit taken out while the person signed in uses it is kept in gone, though the phone’s sign-in is someone else’s', () => {
+  // Sam's sign-in, with Ana signed in to the app (an account left from before one person per phone): she checked the unit out here.
+  const held = phone({ equipment: [unit()], synced: { 'equipment:eq_t14': revOf(unit()) } }, { role: 'employee' });
+  const takenOut = [row('equipment', 'eq_t14', null)];
+  const samsPhone: MergeContext = { ...reader(SAM), whose: [SAM, ANA] };
+
+  const anas = mergePage({ ...held, opLogs: [inUse('use_ana', ANA, at(20, 6))] }, takenOut, samsPhone);
+  expect(anas.equipment).toEqual([]);
+  expect(anas.receiving.gone).toEqual({ eq_t14: unit() });
+
+  // Bo's use came from the company: still no use to end on this phone.
+  expect(mergePage({ ...held, opLogs: [inUse('use_bo', BO, at(20, 6))] }, takenOut, samsPhone).receiving.gone).toEqual({});
 });
 
 it('merges the four kinds as mergeRows does', () => {

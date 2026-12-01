@@ -693,7 +693,8 @@ export const useStore = create<Store>()(
       /**
        * Whose hours stay when the phone's sign-in may no longer read other people's: its person's, and those of
        * the person signed in when that is someone else (an account left from before one person per phone), who
-       * may be on the clock here. Nobody while neither is known, and then nothing comes off.
+       * may be on the clock here. Nobody while neither is known, and then nothing comes off. A page is merged by
+       * the same people: a unit the company takes out of the fleet is kept while one of them has it checked out here.
        */
       const hoursStay = (r: Receiving): string[] => {
         const me = phonesPerson(r);
@@ -1780,6 +1781,8 @@ export const useStore = create<Store>()(
             rows,
             {
               me: phonesPerson(r),
+              // A unit taken out of the fleet stays in gone while one of the phone's own people has it checked out here.
+              whose: hoursStay(r),
               supervisor: isSupervisor(),
               nameOf: (id) => employeeName(employees, id),
               // A unit taken out of the fleet while it was checked out here is still in gone.

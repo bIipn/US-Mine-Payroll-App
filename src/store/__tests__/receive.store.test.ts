@@ -4,6 +4,7 @@
 // company's own row for a company that never sent its settings, and the sent, held and floored marks
 // of a send. The rules themselves are src/domain/receive.ts, merge.ts and keep.ts; these hold the store
 // to applying them. Made-up company and people.
+import { unitsCheckedOut } from '../../domain/fleet';
 import { keepFrom, trimReceived } from '../../domain/keep';
 import { mergePage, type MergePage, type Merged } from '../../domain/merge';
 import { freshReceiving, RECEIVE_READS } from '../../domain/receive';
@@ -156,6 +157,32 @@ describe('applyReceived', () => {
     expect(meOf()).toBe('emp_ana');
     useStore.setState({ session: null });
     expect(meOf()).toBeNull();
+  });
+
+  it('keeps a unit the company took out of the fleet while the person signed in has it checked out, so they can end its use', () => {
+    // Lee's sign-in, with Ana signed in, an account left from before one person per phone: she checked a unit out here.
+    leesPhone();
+    const [first] = s().equipment;
+    const hers: Equipment = { ...first, id: 'eq_anas', unit: 'T-14' };
+    const bos: Equipment = { ...first, id: 'eq_bos', unit: 'T-15' };
+    const useOf = (id: string, unit: Equipment, employeeId: string): OperatingLog => ({ id, equipmentId: unit.id, employeeId, inspectionId: `in_${id}`, startAt: at(5, 30), startMeter: unit.meter });
+    const anas = useOf('use_ana', hers, 'emp_ana');
+    useStore.setState({
+      session: { accountId: 'acct_ana', employeeId: 'emp_ana' },
+      employees: [...s().employees, { id: 'emp_bo', firstName: 'Bo', lastName: 'Lark', role: 'employee', active: true }],
+      equipment: [...s().equipment, hers, bos],
+      // Bo's use came from the company: it is not one to end on this phone.
+      opLogs: [...s().opLogs, anas, useOf('use_bo', bos, 'emp_bo')],
+      synced: { 'equipment:eq_anas': revOf(hers), 'equipment:eq_bos': revOf(bos) },
+    });
+    expect(unitsCheckedOut('emp_ana', s().opLogs, s().equipment, s().receiving!.gone)).toEqual([{ log: anas, unit: hers, takenOut: false }]);
+
+    // The office takes both units out of the fleet.
+    expect(s().applyReceived(ctx(), [row('equipment', hers.id, null), row('equipment', bos.id, null)], mergePage)).toEqual({ ownShiftChanged: false });
+    expect(s().equipment.filter((e) => e.id === hers.id || e.id === bos.id)).toEqual([]);
+    // Ana's is kept, so the Clock screen and the checked-out list still offer to end its use.
+    expect(s().receiving!.gone).toEqual({ [hers.id]: hers });
+    expect(unitsCheckedOut('emp_ana', s().opLogs, s().equipment, s().receiving!.gone)).toEqual([{ log: anas, unit: hers, takenOut: true }]);
   });
 
   it('merges every row of a page: a page of only the seven kinds is taken in and moves the cursor past its rows', () => {

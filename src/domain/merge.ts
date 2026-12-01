@@ -34,8 +34,9 @@ export { KEEP_BYTES, keepFrom, trimReceived } from './keep';
  *    checklists, equipment use, exams and requests), by the table below.
  * 2. The four kinds every phone works from, by mergeRows, given the requests as
  *    the page left them, so a completion and the unit it lowers on one page leave
- *    the unit lowered, and given only the open uses of the phone's person, so a
- *    unit taken out of the fleet is kept to end a use only when the use is theirs.
+ *    the unit lowered, and given only the open uses of the phone's own people
+ *    (`whose`: its person, and someone else signed in on it), so a unit taken out
+ *    of the fleet is kept to end a use only when the use is theirs.
  * 3. The cursor is the highest seq of every row of the page. Only an empty page
  *    marks the phone caught up, and whole only while it reads every kind.
  *
@@ -70,6 +71,13 @@ export { KEEP_BYTES, keepFrom, trimReceived } from './keep';
 
 /** Whose phone it is and how it names people and units (onTop's), and the time of the merge. */
 export interface MergeContext extends OnTopContext {
+  /**
+   * The phone's own people: `me`, and the person signed in on it when that is someone else (an account left
+   * from before one person per phone), who may have a unit checked out here. None while `me` is not known. A
+   * unit the company takes out of the fleet stays in `gone` while one of them has it checked out, so the use
+   * can be ended.
+   */
+  whose: readonly string[];
   now: number;
 }
 
@@ -306,7 +314,7 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
       areaSheets: state.areaSheets,
       settings: state.settings,
       mrfs,
-      opLogs: ctx.me === null ? [] : opLogs.filter((use) => use.employeeId === ctx.me),
+      opLogs: opLogs.filter((use) => ctx.whose.includes(use.employeeId)),
       synced,
       receiving: { ...r, sent, held, unconfirmed, unreadable: [...unreadable], notices: withNotices(r.notices, fresh, ctx.now) },
     },
