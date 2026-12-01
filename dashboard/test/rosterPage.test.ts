@@ -18,12 +18,93 @@ import { rosterRow } from './fixtures';
 
 const page = vi.hoisted(() => ({ ctx: null as unknown }));
 
+/**
+ * The roster table of the stand-in server. `linked` says whether it has the two columns that link a row to its
+ * person, `employee_id` and `person_from` (migration 20261130000400): the dashboard is deployed by itself, and
+ * can reach a server from before them.
+ */
+const db = vi.hoisted(() => ({
+  linked: false,
+  roster: [] as Record<string, unknown>[],
+  /** The ids of the company's live people, which the server checks a link against. */
+  people: [] as string[],
+}));
+
 vi.mock('../src/lib/supabase', () => {
   const answer = (value: unknown) => Object.assign(Promise.resolve(value), { abortSignal: () => Promise.resolve(value) });
   const none: Record<string, unknown> = {};
   for (const step of ['select', 'eq', 'order', 'range', 'gt', 'in']) none[step] = () => none;
   none.maybeSingle = () => Promise.resolve({ data: null, error: null });
-  return { supabase: { rpc: () => answer({ data: null, error: null }), from: () => none } };
+
+  // The roster table as PostgREST answers for it. A column the server does not have is refused by name:
+  // 42703 when it is asked for, PGRST204 when it is written. `*` gives the columns there are.
+  const LINK = ['employee_id', 'person_from'];
+  type Row = Record<string, unknown>;
+  const roster = () => {
+    let op: 'select' | 'insert' | 'update' = 'select';
+    let body: Row = {};
+    let added: Row[] = [];
+    let columns: string | null = null;
+    const where: [string, unknown][] = [];
+    const unknown = (names: string[]) => (db.linked ? undefined : names.find((n) => LINK.includes(n)));
+    const run = (): { data: unknown; error: unknown } => {
+      const named = unknown([...(columns && columns !== '*' ? columns.split(',') : []), ...where.map(([column]) => column)]);
+      if (named) return { data: null, error: { code: '42703', message: `column roster.${named} does not exist` } };
+      const back = (rows: Row[]) => (columns === null ? null : rows.map((row) => (columns === '*' ? { ...row } : Object.fromEntries((columns as string).split(',').map((c) => [c, row[c]])))));
+      const found = db.roster.filter((row) => where.every(([column, value]) => row[column] === value));
+      if (op === 'select') return { data: back(found), error: null };
+      const written = unknown(Object.keys(op === 'insert' ? added[0] ?? {} : body));
+      if (written) return { data: null, error: { code: 'PGRST204', message: `Could not find the '${written}' column of 'roster' in the schema cache` } };
+      if (op === 'insert') {
+        const rows = added.map((row, i) => ({
+          id: `row-new-${db.roster.length + i + 1}`, title: null, role: 'employee', active: true, user_id: null, claimed_at: null, created_at: '2026-11-20T18:00:00.000Z',
+          ...(db.linked ? { employee_id: null, person_from: null } : null),
+          ...row,
+        }));
+        db.roster.push(...rows);
+        return { data: back(rows), error: null };
+      }
+      const to = body.employee_id;
+      for (const row of found) {
+        if (typeof to !== 'string') continue;
+        // One row for a person in a company (roster_one_row_per_person), then the trigger: a live person of the company.
+        if (db.roster.some((r) => r !== row && r.company_id === row.company_id && r.employee_id === to)) {
+          return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "roster_one_row_per_person"' } };
+        }
+        if (!db.people.includes(to)) return { data: null, error: { code: '22023', message: 'No such person in this company.', hint: 'Link a roster row to a person the company has in the app.' } };
+      }
+      for (const row of found) Object.assign(row, body);
+      return { data: back(found), error: null };
+    };
+    const q = {
+      select: (asked = '*') => {
+        columns = asked;
+        return q;
+      },
+      insert: (rows: Row[]) => {
+        op = 'insert';
+        added = rows;
+        return q;
+      },
+      update: (patch: Row) => {
+        op = 'update';
+        body = patch;
+        return q;
+      },
+      eq: (column: string, value: unknown) => {
+        where.push([column, value]);
+        return q;
+      },
+      is: (column: string, value: unknown) => {
+        where.push([column, value]);
+        return q;
+      },
+      order: () => q,
+      then: (done: (answer: unknown) => unknown, failed?: (reason: unknown) => unknown) => Promise.resolve().then(run).then(done, failed),
+    };
+    return q;
+  };
+  return { supabase: { rpc: () => answer({ data: null, error: null }), from: (table: string) => (table === 'roster' ? roster() : none) } };
 });
 
 vi.mock('../src/lib/company', async (actual) => ({
@@ -35,7 +116,8 @@ vi.stubGlobal('window', globalThis);
 
 const { shapeRecords } = await import('../src/lib/records');
 const { BillingProvider } = await import('../src/lib/billingState');
-const { AccountCell, InviteForm, ResetCode, RosterPage, SignInTools, TakenOffAsk } = await import('../src/screens/RosterPage');
+const { addToRoster, linkRosterRow, loadRoster, showEarlierHours } = await import('../src/lib/api');
+const { AccountCell, EarlierHours, InviteForm, ResetCode, RosterPage, SignInTools, TakenOffAsk } = await import('../src/screens/RosterPage');
 
 const NOW = Date.UTC(2026, 10, 20, 18);
 const PIT: Company = { name: 'Test Pit A', state: 'NV', pay: null };
@@ -277,5 +359,111 @@ describe('requests turned down and kept out', () => {
     expect(text).toContain(
       'One turned down with “keep them out” cannot be made again from that sign-in until a supervisor lets it, but anyone with the company code can make a new sign-in and ask again: Make a new code stops that.',
     );
+  });
+});
+
+const JOINED = '2026-11-02T15:00:00.000Z';
+
+/** Put the stand-in server's roster in place: with the link's two columns, or as a server from before them. */
+function serve(linked: boolean, rows: RosterRow[], people: string[] = []) {
+  db.linked = linked;
+  db.roster = rows.map((row) => ({ ...row }));
+  db.people = people;
+}
+
+describe('the roster on a server with the link’s two columns, and on one from before them', () => {
+  const row = rosterRow({ first_name: 'Sam', last_name: 'Ortiz', user_id: 'user-ortiz', claimed_at: JOINED });
+  const linked = { ...row, employee_id: 'emp_ortiz', person_from: JOINED };
+
+  it('reads the roster from both, with the two columns only where the server has them', async () => {
+    serve(false, [row]);
+    const before = await loadRoster('company-a');
+    expect(before).toEqual([row]);
+    expect('employee_id' in before[0] || 'person_from' in before[0]).toBe(false);
+    serve(true, [linked]);
+    expect(await loadRoster('company-a')).toEqual([linked]);
+  });
+
+  it('adds rows on both, and has them back as the server holds them', async () => {
+    serve(false, []);
+    const before = await addToRoster('company-a', [{ firstName: 'Lee', lastName: 'Park', role: 'employee' }]);
+    expect(before).toMatchObject([{ first_name: 'Lee', last_name: 'Park', role: 'employee' }]);
+    expect('employee_id' in before[0]).toBe(false);
+    serve(true, []);
+    expect(await addToRoster('company-a', [{ firstName: 'Lee', lastName: 'Park', role: 'employee' }])).toMatchObject([{ first_name: 'Lee', last_name: 'Park', employee_id: null, person_from: null }]);
+  });
+
+  it('writes a row’s link where the server has the column, and nothing where it does not', async () => {
+    serve(true, [{ ...row, employee_id: null, person_from: JOINED }], ['emp_ortiz']);
+    expect(await linkRosterRow(row.id, 'emp_ortiz')).toBe('linked');
+    expect(db.roster).toEqual([linked]);
+    // The server refuses a column it does not know: that is a server from before it, not a failure to say.
+    serve(false, [row], ['emp_ortiz']);
+    expect(await linkRosterRow(row.id, 'emp_ortiz')).toBe('no_column');
+    expect(db.roster).toEqual([row]);
+  });
+
+  it('says which of the server’s two refusals a link met, and words any other failure as a failed write', async () => {
+    const other = { ...rosterRow({ first_name: 'Sam J', last_name: 'Ortiz', active: false }), employee_id: 'emp_ortiz', person_from: null };
+    serve(true, [{ ...row, employee_id: null, person_from: JOINED }, other], ['emp_ortiz']);
+    expect(await linkRosterRow(row.id, 'emp_ortiz')).toBe('taken');
+    serve(true, [{ ...row, employee_id: null, person_from: JOINED }], []);
+    expect(await linkRosterRow(row.id, 'emp_ortiz')).toBe('no_person');
+    expect(db.roster[0].employee_id).toBeNull();
+    // A row that is not there any more changes nothing, and is not said to be linked.
+    await expect(linkRosterRow('row-gone', 'emp_ortiz')).rejects.toThrow('Changing the roster did not work: it was not found. Someone may have changed it. Reload the page.');
+    // Nor is a link someone else made since the page loaded written over.
+    serve(true, [{ ...row, employee_id: 'emp_park', person_from: JOINED }], ['emp_ortiz', 'emp_park']);
+    await expect(linkRosterRow(row.id, 'emp_ortiz')).rejects.toThrow('Someone may have changed it. Reload the page.');
+    expect(db.roster[0].employee_id).toBe('emp_park');
+  });
+
+  it('clears person_from for Show earlier hours, and nothing else on the row', async () => {
+    serve(true, [linked], ['emp_ortiz']);
+    await showEarlierHours(row.id);
+    expect(db.roster).toEqual([{ ...linked, person_from: null }]);
+    await expect(showEarlierHours('row-gone')).rejects.toThrow('Changing the roster did not work: it was not found. Someone may have changed it. Reload the page.');
+  });
+});
+
+describe('the Roster page and the link from a row to its person', () => {
+  const sam = person('emp_ortiz', 'Sam', 'Ortiz');
+  const joined = rosterRow({ first_name: 'Sam', last_name: 'Ortiz', user_id: 'user-ortiz', claimed_at: JOINED });
+  const unlinked = { ...joined, employee_id: null, person_from: JOINED };
+
+  it('offers Link to beside a row someone joined on that names nobody yet, when one person fits', () => {
+    const { html, text } = draw([sam], [unlinked]);
+    expect(text).toContain('Link to Sam Ortiz');
+    // One of the page's own small buttons, in the row.
+    expect(html).toMatch(/<button[^>]*class="[^"]*btn-small[^"]*"[^>]*>Link to Sam Ortiz/);
+    expect(text).not.toContain('Show earlier hours');
+  });
+
+  it('offers no Link to where the row is linked, nobody joined on it, or not exactly one person fits', () => {
+    expect(draw([sam], [{ ...unlinked, employee_id: 'emp_ortiz' }]).text).not.toContain('Link to');
+    expect(draw([sam], [{ ...unlinked, user_id: null, claimed_at: null, person_from: null }]).text).not.toContain('Link to');
+    expect(draw([sam, person('emp_twin', 'Sam', 'Ortiz')], [unlinked]).text).not.toContain('Link to');
+    expect(draw([person('emp_park', 'Lee', 'Park')], [unlinked]).text).not.toContain('Link to');
+    // Another row of the company names the person already.
+    const theirs = { ...rosterRow({ first_name: 'Sam J', last_name: 'Ortiz', active: false }), employee_id: 'emp_ortiz', person_from: null };
+    expect(draw([sam], [unlinked, theirs]).text).not.toContain('Link to');
+  });
+
+  it('shows neither action, and no word of linking, against a server that does not have the columns yet', () => {
+    const { text } = draw([sam], [joined]);
+    expect(text).toContain('Ortiz, Sam');
+    expect(text).not.toMatch(/Link to|earlier hours|linked/i);
+  });
+
+  it('offers Show earlier hours among the changes of a claimed crew row that is linked, and on no other', () => {
+    draw([], []);
+    const claimed = { ...joined, employee_id: 'emp_ortiz', person_from: JOINED };
+    const shown = (row: RosterRow) => renderToStaticMarkup(createElement(EarlierHours, { row, people: [sam], onYes: () => {} })).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    expect(shown(claimed)).toBe('Show earlier hours');
+    // A supervisor's row reads everything already; a row with nothing held back has nothing to show; nor has a server without the columns.
+    expect(shown({ ...claimed, role: 'supervisor' })).toBe('');
+    expect(shown({ ...claimed, person_from: null })).toBe('');
+    expect(shown(unlinked)).toBe('');
+    expect(shown(joined)).toBe('');
   });
 });

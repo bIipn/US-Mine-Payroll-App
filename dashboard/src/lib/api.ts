@@ -215,10 +215,18 @@ export async function companyBilling(companyId: string): Promise<BillingView> {
 
 // ---- The sign-in roster -------------------------------------------------------------------
 
+/**
+ * The roster's columns are asked for with `*`, never by name: the dashboard is deployed by itself, and can reach a
+ * server from before the two columns that link a row to its person (`employee_id` and `person_from`, migration
+ * 20261130000400). Asked for by name there, they would fail the whole read; with `*` a row carries the two keys
+ * when the server has them and comes without them when it does not, which is how the page tells the two servers apart.
+ */
+const ROSTER_COLUMNS = '*';
+
 export async function loadRoster(companyId: string): Promise<RosterRow[]> {
   const { data, error } = await supabase
     .from('roster')
-    .select('id,company_id,first_name,last_name,title,role,active,user_id,claimed_at,created_at')
+    .select(ROSTER_COLUMNS)
     .eq('company_id', companyId)
     .order('last_name')
     .order('first_name');
@@ -238,7 +246,7 @@ export async function addToRoster(companyId: string, people: NewRosterRow[]): Pr
   const { data, error } = await supabase
     .from('roster')
     .insert(people.map((p) => ({ company_id: companyId, first_name: p.firstName, last_name: p.lastName, title: p.title || null, role: p.role })))
-    .select('id,company_id,first_name,last_name,title,role,active,user_id,claimed_at,created_at');
+    .select(ROSTER_COLUMNS);
   if (error) throw dataProblem(error, people.length === 1 ? 'Adding the person' : 'Adding the list');
   return (data ?? []) as RosterRow[];
 }
@@ -251,6 +259,49 @@ export async function updateRosterRow(id: string, patch: Partial<Pick<RosterRow,
 export async function deleteRosterRow(id: string): Promise<void> {
   const { error } = await supabase.from('roster').delete().eq('id', id);
   if (error) throw dataProblem(error, 'Removing the person');
+}
+
+/**
+ * What writing which person a roster row is for came to. `no_column`: the server does not have the column yet,
+ * so nothing was written and there is nothing to say. `taken`: another row of the company names the person
+ * already, and a person has one row (`roster_one_row_per_person`, 23505). `no_person`: the id names no live
+ * person of the company (the trigger `roster_person_link`). Any other failure is thrown, as every call here throws it.
+ */
+export type Linked = 'linked' | 'no_column' | 'taken' | 'no_person';
+
+/** A column the table does not have: PostgREST's answer to one written, and Postgres's own to one asked for. */
+const noSuchColumn = (code: unknown) => code === 'PGRST204' || code === '42703';
+
+/** A change the server's rules let through no row changes nothing and says nothing: no row back is a row not found. */
+const noRowChanged = (data: unknown) => !Array.isArray(data) || data.length === 0;
+
+/**
+ * Say which person in the app a roster row is for (`employee_id`), in a write of its own. Only a supervisor
+ * writes it; the server keeps one row to a person and refuses an id that names no live person of the company.
+ * It is written only onto a row that names nobody: a link someone else made since the page loaded is never
+ * written over, and the row then counts as changed.
+ */
+export async function linkRosterRow(id: string, employeeId: string): Promise<Linked> {
+  const { data, error } = await supabase.from('roster').update({ employee_id: employeeId }).eq('id', id).is('employee_id', null).select('id');
+  if (error) {
+    const { code, message } = error as { code?: unknown; message?: unknown };
+    if (noSuchColumn(code)) return 'no_column';
+    if (code === '23505') return 'taken';
+    if (code === '22023' && typeof message === 'string' && message.includes('No such person in this company')) return 'no_person';
+    throw dataProblem(error, 'Changing the roster');
+  }
+  if (noRowChanged(data)) throw dataProblem({ code: 'PT404' }, 'Changing the roster');
+  return 'linked';
+}
+
+/**
+ * Let a row's account read the time and leave recorded for its person before the account joined: `person_from`,
+ * which the server sets at every claim, is cleared. Nothing else on the row changes.
+ */
+export async function showEarlierHours(id: string): Promise<void> {
+  const { data, error } = await supabase.from('roster').update({ person_from: null }).eq('id', id).select('id');
+  if (error) throw dataProblem(error, 'Changing the roster');
+  if (noRowChanged(data)) throw dataProblem({ code: 'PT404' }, 'Changing the roster');
 }
 
 export async function releaseClaim(rosterId: string): Promise<void> {

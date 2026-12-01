@@ -37,6 +37,16 @@ export interface RosterRow {
   user_id: string | null;
   claimed_at: string | null;
   created_at: string;
+  /**
+   * The app's id of the person the row is for, null while it names nobody (migration 20261130000400). A server
+   * from before that migration has no such column, and its rows come without the key.
+   */
+  employee_id?: string | null;
+  /**
+   * From when the row's account reads the time and leave about that person: null for all of it. Left out, as
+   * `employee_id` is, by a server that does not have the column yet.
+   */
+  person_from?: string | null;
 }
 
 /** How a roster row is held, as `roster_sign_ins` says it. */

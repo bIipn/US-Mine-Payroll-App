@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
 import { keepsTime } from '@app/domain/company';
 import { cleanText, titleCase, type PersonName } from '@app/domain/roster';
@@ -14,11 +14,13 @@ import {
   denyRequest,
   inviteSupervisor,
   liftBar,
+  linkRosterRow,
   makeResetCode,
   releaseClaim,
   resendInvitation,
   rosterSignIns,
   rotateJoinCode,
+  showEarlierHours,
   updateRosterRow,
 } from '../lib/api';
 import { useCompany } from '../lib/company';
@@ -31,11 +33,18 @@ import {
   changeRow,
   CLOCK_ANSWERS,
   clockQuestion,
+  EARLIER_ANSWERS,
+  earlierHours,
+  earlierQuestion,
   finishAccepting,
   finishAdding,
   inAppWords,
   keptIds,
   letInOnNewRow,
+  linkLabel,
+  linkNewRows,
+  linkOffer,
+  linkTo,
   makeBoth,
   notInApp,
   offAppQuestion,
@@ -49,6 +58,8 @@ import {
   ROSTER_LEDE_SAFETY_ONLY,
   rowPerson,
   savePayrollId,
+  SHOW_EARLIER,
+  showEarlier,
   takeOff,
   takeOffApp,
   takenOffQuestion,
@@ -113,8 +124,9 @@ function useAct() {
  * The company's people: the sign-in roster on the server (who may join the
  * company with their own account), and the roster in the app, the employee
  * records every phone receives. People are added, changed and taken off here,
- * and both are written together (`src/lib/rosterPeople.ts`). Also the join
- * code, the requests waiting for a supervisor, and payroll IDs.
+ * and both are written together (`src/lib/rosterPeople.ts`), with the link
+ * that says which person a sign-in row is for. Also the join code, the
+ * requests waiting for a supervisor, and payroll IDs.
  */
 export function RosterPage() {
   const ctx = useCompany();
@@ -214,6 +226,8 @@ function PendingRequest({ request, tell }: { request: JoinRequestRow; tell: Tell
         const row: RosterRow = {
           id, company_id: ctx.choice.id, first_name: request.first_name, last_name: request.last_name, title: typedTitle || null, role, active: true,
           user_id: request.user_id, claimed_at: at, created_at: at,
+          // On a server whose rows say which person they are for, the new row names nobody yet.
+          ...(ctx.roster.some((r) => r.employee_id !== undefined) ? { employee_id: null, person_from: at } : null),
         };
         return letInOnNewRow(app.io, app.rosters && { ...app.rosters, rows: [...app.rosters.rows.filter((r) => r.id !== id), row] }, row, app.ids);
       });
@@ -285,6 +299,8 @@ function useAppRoster() {
     addRows: (rows) => addToRoster(ctx.choice.id, rows),
     updateRow: (id, patch) => updateRosterRow(id, patch),
     deleteRow: (id) => deleteRosterRow(id),
+    linkRow: (id, personId) => linkRosterRow(id, personId),
+    clearFrom: (id) => showEarlierHours(id),
   };
   const people = appPeople(employees, placeholders);
   /** People a page names only from the sign-in row of the account that sent their hours. */
@@ -312,6 +328,17 @@ function idsOf(companyId: string): Ids {
   return ids;
 }
 
+/**
+ * The rows whose link to their person a change on this page could not write (`Told.linkLeft`), kept for each
+ * company while the page is open: Link to shows beside them though nobody has joined on them yet.
+ */
+const LINKS_LEFT = new Map<string, Set<string>>();
+function linksLeft(companyId: string): Set<string> {
+  let left = LINKS_LEFT.get(companyId);
+  if (!left) LINKS_LEFT.set(companyId, (left = new Set()));
+  return left;
+}
+
 /** A button's work one run at a time (`oneAtATime`), and whether a run is under way, for the button to say. */
 function useBusy() {
   const [busy, setBusy] = useState(false);
@@ -330,18 +357,23 @@ function useBusy() {
 
 type AppRoster = ReturnType<typeof useAppRoster>;
 
-/** A change of people, said when it is done, with the roster loaded again and this account's role asked again after it. */
+/**
+ * A change of people, said when it is done, with the roster loaded again and this account's role asked again after
+ * it. Work that comes to null has nothing to say.
+ */
 function useTell() {
   const ctx = useCompany();
   const [told, setTold] = useState<Told | null>(null);
-  const tell = async (work: () => Promise<Told>): Promise<boolean> => {
+  const tell = async (work: () => Promise<Told | null>): Promise<boolean> => {
     setTold(null);
-    let result: Told;
+    let result: Told | null;
     try {
       result = await work();
     } catch (e) {
       result = { tone: 'bo', text: messageOf(e) };
     }
+    // Kept before the roster loads again, so Link to is beside each row when it does.
+    for (const rowId of result?.linkLeft ?? []) linksLeft(ctx.choice.id).add(rowId);
     try {
       await ctx.reloadRoster();
     } catch {
@@ -350,7 +382,7 @@ function useTell() {
     // A change to the roster can change this account's own role: ask the server what it is now.
     void ctx.recheckRole();
     setTold(result);
-    return result.tone === 'ok';
+    return !result || result.tone === 'ok';
   };
   return { told, tell, say: setTold };
 }
@@ -450,6 +482,7 @@ function RosterTable() {
   const active = ctx.roster.filter((r) => r.active);
   const off = ctx.roster.filter((r) => !r.active);
   const rows = showOff ? [...active, ...off] : active;
+  const left = linksLeft(ctx.choice.id);
   const joined = active.filter((r) => r.user_id).length;
   // A company keeps at least one supervisor who can sign in; the server turns down anything that would leave it none.
   const signInSupervisors = active.filter((r) => r.role === 'supervisor' && r.user_id);
@@ -481,6 +514,8 @@ function RosterTable() {
               const match = row.active ? app.matches.get(row.id) : undefined;
               const person = match?.kind === 'person' ? match.person : undefined;
               const differs = roleMismatch(row, person);
+              // The one person the row can be linked to, while it names nobody.
+              const link = linkOffer(ctx.roster, row, match, left);
               const out = [
                 <tr key={row.id} style={row.active ? undefined : { color: 'var(--silica)' }}>
                   <th scope="row" className="nowrap">
@@ -512,7 +547,15 @@ function RosterTable() {
                       </span>
                     ) : null}
                   </td>
-                  <AccountCell signIn={signIns.get(row.id)} claimedAt={row.claimed_at} now={ctx.now} />
+                  <AccountCell signIn={signIns.get(row.id)} claimedAt={row.claimed_at} now={ctx.now}>
+                    {link ? (
+                      <span className="under">
+                        <Button kind="quiet" small className="btn-flush" busy={busy} onClick={() => void once(() => tell(() => linkTo(app.io, row, link)))}>
+                          {linkLabel(personName(link))}<span className="sr-only">: {rowName(row)}</span>
+                        </Button>
+                      </span>
+                    ) : null}
+                  </AccountCell>
                   <td className="r">
                     {row.active ? (
                       <Button kind="line" small aria-expanded={isOpen} aria-controls={`change-${row.id}`} onClick={() => setOpen(isOpen ? null : row.id)}>
@@ -640,6 +683,7 @@ function RowChanges({ row, me, lastSupervisor, app, person, signIn, reloadSignIn
             />
           )
         ) : null}
+        <EarlierHours row={row} people={app.people} onYes={() => tell(() => showEarlier(app.io, row))} />
         {lastSupervisor ? (
           <Button kind="danger" small disabled>Take off</Button>
         ) : (
@@ -691,15 +735,27 @@ function useSignIns() {
   return { signIns, trouble, reload };
 }
 
-/** The Account column: how the row is held, and where an open invitation went. */
-export function AccountCell({ signIn, claimedAt, now }: { signIn: RosterSignIn | undefined; claimedAt: string | null; now: number }) {
+/** The Account column: how the row is held, and where an open invitation went. Under them, what the row offers about its sign-in (`children`). */
+export function AccountCell({ signIn, claimedAt, now, children }: { signIn: RosterSignIn | undefined; claimedAt: string | null; now: number; children?: ReactNode }) {
   const words = accountWords(signIn, claimedAt, now);
   return (
     <td className="small">
       {words === 'Not joined yet' ? <span className="muted">{words}</span> : words}
       {signIn?.invitation_id && signIn.invited_email ? <span className="under">Sent to {signIn.invited_email}{signIn.invited_at ? `, ${when(signIn.invited_at)}` : ''}</span> : null}
+      {children}
     </td>
   );
+}
+
+/**
+ * Show earlier hours, among a row's changes: on a crew row an account holds that is linked to its person and reads
+ * their hours and leave only from the day it joined (`earlierHours`). It lets that account read what was recorded
+ * for the person before then, so the page asks first.
+ */
+export function EarlierHours({ row, people, onYes }: { row: RosterRow; people: readonly Employee[]; onYes: () => unknown }) {
+  const earlier = earlierHours(people, row);
+  if (!earlier) return null;
+  return <Confirm small label={SHOW_EARLIER} question={earlierQuestion(earlier.name, earlier.from)} yes={EARLIER_ANSWERS.yes} no={EARLIER_ANSWERS.no} onYes={onYes} />;
 }
 
 /** A reset code, shown once: large, in groups, and read digit by digit by a screen reader. */
@@ -1061,12 +1117,17 @@ function FromThePhones() {
   const missing = phonesNotOnRoster(ctx.shaped.data.employees, ctx.roster, ctx.shaped.placeholders);
   if (missing.length === 0 && !told) return null;
   const put = (people: typeof missing) =>
-    once(() =>
-      act(
-        () => addToRoster(ctx.choice.id, people.map((e) => ({ firstName: e.firstName, lastName: e.lastName, title: e.title, role: e.role }))),
+    once(async () => {
+      let rows: RosterRow[] = [];
+      const added = await act(
+        async () => {
+          rows = await addToRoster(ctx.choice.id, people.map((e) => ({ firstName: e.firstName, lastName: e.lastName, title: e.title, role: e.role })));
+        },
         `${count(people.length, 'person', 'people')} put on the sign-in roster.`,
-      ),
-    );
+      );
+      // Each row was made from its person, so the page knows whose it is: its link is written after it, where the server keeps one.
+      if (added && app.rosters && rows.some((r) => r.employee_id === null)) await tell(() => linkNewRows(app.io, app.rosters!, rows, people));
+    });
   return (
     <section className="section" aria-labelledby="phones-title">
       <div className="section-head">

@@ -53,11 +53,25 @@ import {
   twoNotChangedWords,
   twoOffWords,
   twoPeopleWords,
+  EARLIER_ANSWERS,
+  earlierHours,
+  earlierQuestion,
+  linkedElsewhereWords,
+  linkLabel,
+  linkNewRows,
+  linkOffer,
+  linkTo,
+  notLinkedWords,
+  personGoneWords,
+  SHOW_EARLIER,
+  showEarlier,
   type Ids,
   type PeopleWrites,
   type PersonSaved,
   type Rosters,
 } from '../src/lib/rosterPeople';
+import type { Linked } from '../src/lib/api';
+import { matchRows } from '../src/lib/rosterTools';
 import type { RosterRow } from '../src/lib/server';
 import { rosterRow } from './fixtures';
 
@@ -79,8 +93,22 @@ const park = person('emp_park', 'Lee', 'Park');
 const ortizRow = rosterRow({ first_name: 'Sam', last_name: 'Ortiz', title: 'Crusher' });
 const NO_SIGNAL = 'Could not reach the MineMuster server. Check this computer’s connection, then try again.';
 
-/** A stand-in for the page's writes: each says what it did, in the order it did it, and any of them can be made to fail. */
-function writes(fail: { person?: (p: Employee) => PersonSaved | undefined; rows?: Error; update?: Error; remove?: Error } = {}) {
+/**
+ * A stand-in for the page's writes: each says what it did, in the order it did it, and any of them can be made to fail.
+ * The server behind it is one from before the columns that link a row to its person, unless `server.linked`: the
+ * rows it hands back for an addition carry the link's key, empty, only when it has the column.
+ */
+function writes(
+  fail: {
+    person?: (p: Employee) => PersonSaved | undefined;
+    rows?: Error;
+    update?: Error;
+    remove?: Error;
+    link?: (rowId: string, personId: string) => Linked | Error | undefined;
+    earlier?: Error;
+  } = {},
+  server: { linked?: boolean } = {},
+) {
   const log: string[] = [];
   const saved: Employee[] = [];
   const io: PeopleWrites = {
@@ -94,7 +122,7 @@ function writes(fail: { person?: (p: Employee) => PersonSaved | undefined; rows?
     addRows: async (rows) => {
       log.push(`add rows ${rows.map((r) => `${r.firstName} ${r.lastName}`).join(', ')}`);
       if (fail.rows) throw fail.rows;
-      return [];
+      return rows.map((r) => rosterRow({ first_name: r.firstName, last_name: r.lastName, title: r.title ?? null, role: r.role, ...(server.linked ? { employee_id: null, person_from: null } : null) }));
     },
     updateRow: async (id, patch) => {
       log.push(`update row ${id} ${JSON.stringify(patch)}`);
@@ -103,6 +131,16 @@ function writes(fail: { person?: (p: Employee) => PersonSaved | undefined; rows?
     deleteRow: async (id) => {
       log.push(`delete row ${id}`);
       if (fail.remove) throw fail.remove;
+    },
+    linkRow: async (rowId, personId) => {
+      log.push(`link ${rowId} ${personId}`);
+      const said = fail.link?.(rowId, personId);
+      if (said instanceof Error) throw said;
+      return said ?? 'linked';
+    },
+    clearFrom: async (rowId) => {
+      log.push(`earlier ${rowId}`);
+      if (fail.earlier) throw fail.earlier;
     },
   };
   return { io, log, saved };
@@ -807,5 +845,354 @@ describe('the loose ends of the final check', () => {
     expect(notLoadedOffWords('Sam Ortiz')).toBe(
       'The app’s roster is not loaded, so it was not changed. Once the records load, look for Sam Ortiz below the sign-in roster: anyone still on the app’s roster is listed there, with Take off the app’s roster.',
     );
+  });
+});
+
+/**
+ * A roster row says which person in the app it is for (`employee_id`), and from when its account reads that
+ * person's time and leave (`person_from`): the server goes by the account, so without the link a crew member's
+ * phone does not get their own paid leave. The page writes the link wherever it knows it, and offers it where it
+ * is missing. A server from before the two columns sends rows without them, and the page then does none of it.
+ */
+
+/** A sign-in row as a server with the link's columns sends it: not linked, unless `over` says so. */
+const unlinked = (over: Partial<RosterRow> & Pick<RosterRow, 'first_name' | 'last_name'>) => rosterRow({ employee_id: null, person_from: null, ...over });
+const LINKED = { linked: true };
+/** Why a write with no signal failed, as it reads inside a sentence: without its last full stop. */
+const WHY = NO_SIGNAL.replace(/\.$/, '');
+const JOINED = '2026-11-02T15:00:00.000Z';
+const sam = { firstName: 'Sam', lastName: 'Ortiz', role: 'employee' as const, plan: { kind: 'new' as const } };
+
+describe('linking a sign-in row to its person', () => {
+  it('writes the link after the person, in a write of its own', async () => {
+    const w = writes({}, LINKED);
+    const told = await addPeople(w.io, both([quinn]), [sam], ids('emp_new1'));
+    expect(w.log).toEqual(['add rows Sam Ortiz', 'person emp_new1', 'link row-sam-ortiz emp_new1']);
+    expect(told).toEqual({ tone: 'ok', text: `Sam Ortiz is on the roster. ${PEOPLE_SAVED}` });
+  });
+
+  it('links each person of a pasted list once they are saved', async () => {
+    const w = writes({}, LINKED);
+    const list = [sam, { firstName: 'Lee', lastName: 'Park', role: 'supervisor' as const, plan: { kind: 'new' as const } }];
+    const told = await addPeople(w.io, both([]), list, ids('emp_1', 'emp_2'));
+    expect(w.log).toEqual(['add rows Sam Ortiz, Lee Park', 'person emp_1', 'link row-sam-ortiz emp_1', 'person emp_2', 'link row-lee-park emp_2']);
+    expect(told).toEqual({ tone: 'ok', text: `2 people are on the roster. ${PEOPLE_SAVED}` });
+  });
+
+  it('links a new row to someone the app has already: the page knows whose it is', async () => {
+    const w = writes({}, LINKED);
+    const told = await addPeople(w.io, both([ortiz]), [{ ...sam, plan: { kind: 'in_app', person: ortiz } }], ids());
+    expect(w.log).toEqual(['add rows Sam Ortiz', 'link row-sam-ortiz emp_ortiz']);
+    // Nobody has joined on the row, so no phone has anything new: the words are as they were.
+    expect(told).toEqual({ tone: 'ok', text: 'Sam Ortiz is on the roster. In the app already.' });
+  });
+
+  it('says the person was added and the link was not when the third write fails, and leaves Link to beside their name', async () => {
+    const w = writes({ link: () => new Error(NO_SIGNAL) }, LINKED);
+    const told = await addPeople(w.io, both([]), [sam], ids('emp_new1'));
+    // The row and the person are in: the failed link undoes neither, and the add is not said to have failed.
+    expect(w.log).toEqual(['add rows Sam Ortiz', 'person emp_new1', 'link row-sam-ortiz emp_new1']);
+    expect(w.saved.map((p) => p.id)).toEqual(['emp_new1']);
+    expect(told).toEqual({
+      tone: 'warn',
+      text: 'Sam Ortiz was added. The sign-in was not linked to them: Could not reach the MineMuster server. Check this computer’s connection, then try again. Use Link to Sam Ortiz beside their name.',
+      linkLeft: ['row-sam-ortiz'],
+    });
+    expect(notLinkedWords('Sam Ortiz', WHY)).toBe(told.text);
+    expect(told.finish).toBeUndefined();
+
+    // The row as the page loads it again: nobody has joined on it, and it names nobody. Link to Sam Ortiz is beside it.
+    const row = unlinked({ first_name: 'Sam', last_name: 'Ortiz' });
+    const added = w.saved[0];
+    const match = matchRows([row], [added]).get(row.id);
+    expect(linkOffer([row], row, match, new Set(told.linkLeft))).toEqual(added);
+    expect(linkLabel('Sam Ortiz')).toBe('Link to Sam Ortiz');
+    // Only the row an addition left half done: any other row nobody has joined on offers nothing.
+    expect(linkOffer([row], row, match)).toBeNull();
+
+    // Pressed, it writes the link alone.
+    const again = writes({}, LINKED);
+    expect(await linkTo(again.io, row, added)).toEqual({ tone: 'ok', text: PEOPLE_SAVED });
+    expect(again.log).toEqual(['link row-sam-ortiz emp_new1']);
+  });
+
+  it('says when another row names the person already, or the person is gone from the app’s roster', async () => {
+    const taken = writes({ link: () => 'taken' }, LINKED);
+    expect(await addPeople(taken.io, both([ortiz]), [{ ...sam, plan: { kind: 'in_app', person: ortiz } }], ids())).toEqual({
+      tone: 'warn',
+      text: 'Sam Ortiz is on the roster. In the app already. Sam Ortiz is already linked to another row on the sign-in roster. A person has one row.',
+    });
+    const gone = writes({ link: () => 'no_person' }, LINKED);
+    expect(await addPeople(gone.io, both([]), [sam], ids('emp_new1'))).toEqual({
+      tone: 'warn',
+      text: `Sam Ortiz is on the roster. ${PEOPLE_SAVED} Sam Ortiz is no longer on the app’s roster, so the sign-in was not linked. Load the page again.`,
+    });
+    expect(linkedElsewhereWords('Sam Ortiz')).toBe('Sam Ortiz is already linked to another row on the sign-in roster. A person has one row.');
+    expect(personGoneWords('Sam Ortiz')).toBe('Sam Ortiz is no longer on the app’s roster, so the sign-in was not linked. Load the page again.');
+  });
+
+  it('writes no link, and says nothing of one, against a server that does not have the columns yet', async () => {
+    // The rows it hands back for an addition carry no link, so nothing is written after the person.
+    const before = writes();
+    const told = await addPeople(before.io, both([]), [sam], ids('emp_new1'));
+    expect(before.log).toEqual(['add rows Sam Ortiz', 'person emp_new1']);
+    expect(told).toEqual({ tone: 'ok', text: `Sam Ortiz is on the roster. ${PEOPLE_SAVED}` });
+    // A server that answers the link write with no such column is the same server: nothing is said of it.
+    const stale = writes({ link: () => 'no_column' }, LINKED);
+    expect(await addPeople(stale.io, both([]), [sam], ids('emp_new1'))).toEqual(told);
+    expect(await linkTo(stale.io, unlinked({ first_name: 'Sam', last_name: 'Ortiz', user_id: 'user-ortiz', claimed_at: JOINED }), ortiz)).toBeNull();
+
+    // A row of that server, joined on and with its one person in the app: no Link to, no Show earlier hours.
+    const row = rosterRow({ first_name: 'Sam', last_name: 'Ortiz', title: 'Crusher', user_id: 'user-ortiz', claimed_at: JOINED });
+    expect(linkOffer([row], row, matchRows([row], [ortiz]).get(row.id), new Set([row.id]))).toBeNull();
+    expect(earlierHours([ortiz], row)).toBeNull();
+    // A changed pair, an addition finished from its row and a request let in on a new row write what they wrote before.
+    const change = writes();
+    expect(await changeRow(change.io, both([ortiz], [row]), row, { role: 'supervisor' }, 'Sam Ortiz is now a supervisor.')).toEqual({ tone: 'ok', text: `Sam Ortiz is now a supervisor. ${PEOPLE_SAVED}` });
+    expect(change.log).toEqual(['person emp_ortiz', `update row ${row.id} {"role":"supervisor"}`]);
+    const finish = writes();
+    await addToApp(finish.io, both([], [row]), row, planAdd(both([], [row]), rowPerson(row), row.id), undefined, ids('emp_new2'));
+    expect(finish.log).toEqual(['person emp_new2']);
+    const letIn = writes();
+    expect(await letInOnNewRow(letIn.io, both([ortiz], [row]), row, ids())).toEqual({ tone: 'ok', text: 'Sam Ortiz is let in. In the app already.' });
+    expect(letIn.log).toEqual([]);
+    expect(await linkNewRows(letIn.io, both([ortiz]), [row], [ortiz])).toBeNull();
+    expect(letIn.log).toEqual([]);
+  });
+
+  it('never links a person whose save failed', async () => {
+    const w = writes({ person: (p) => (p.id === 'emp_1' ? undefined : { ok: false, changed: false, words: NO_SIGNAL }) }, LINKED);
+    const list = [sam, { firstName: 'Lee', lastName: 'Park', role: 'employee' as const, plan: { kind: 'new' as const } }];
+    const told = await addPeople(w.io, both([]), list, ids('emp_1', 'emp_2'));
+    expect(w.log).toEqual(['add rows Sam Ortiz, Lee Park', 'person emp_1', 'link row-sam-ortiz emp_1', 'person emp_2']);
+    expect(told).toEqual({ tone: 'warn', text: notInAppWords(['Lee Park']), why: NO_SIGNAL, finish: { label: ADD_TO_APP, adds: [{ firstName: 'Lee', lastName: 'Park' }] } });
+  });
+
+  it('says both when one person of a list was not saved and another was not linked', async () => {
+    const w = writes({ person: (p) => (p.id === 'emp_1' ? undefined : { ok: false, changed: false, words: NO_SIGNAL }), link: () => new Error(NO_SIGNAL) }, LINKED);
+    const list = [sam, { firstName: 'Lee', lastName: 'Park', role: 'employee' as const, plan: { kind: 'new' as const } }];
+    expect(await addPeople(w.io, both([]), list, ids('emp_1', 'emp_2'))).toEqual({
+      tone: 'warn',
+      text: notInAppWords(['Lee Park']),
+      why: `${NO_SIGNAL} ${notLinkedWords('Sam Ortiz', WHY)}`,
+      finish: { label: ADD_TO_APP, adds: [{ firstName: 'Lee', lastName: 'Park' }] },
+      linkLeft: ['row-sam-ortiz'],
+    });
+  });
+
+  it('links a row put back on for someone brought back, and leaves one that names them already', async () => {
+    const off = person('emp_quinn', 'Riley J', 'Quinn', { active: false, payrollId: '2001' });
+    const theirs = unlinked({ first_name: 'Riley J', last_name: 'Quinn', active: false, user_id: 'user-quinn', claimed_at: JOINED, person_from: JOINED });
+    const typed = { firstName: 'Riley', lastName: 'Quinn', role: 'employee' as const };
+    const w = writes({}, LINKED);
+    const told = await addPeople(w.io, both([off], [theirs]), [{ ...typed, plan: planAdd(both([off], [theirs]), typed), answer: 'back' }], ids());
+    expect(w.log).toEqual([`update row ${theirs.id} {"active":true,"role":"employee","title":null}`, 'person emp_quinn', `link ${theirs.id} emp_quinn`]);
+    expect(told).toEqual({ tone: 'ok', text: `Riley J Quinn is back on the roster. ${PEOPLE_SAVED}` });
+    const named = { ...theirs, employee_id: 'emp_quinn' };
+    const again = writes({}, LINKED);
+    await addPeople(again.io, both([off], [named]), [{ ...typed, plan: planAdd(both([off], [named]), typed), answer: 'back' }], ids());
+    expect(again.log).toEqual([`update row ${named.id} {"active":true,"role":"employee","title":null}`, 'person emp_quinn']);
+  });
+
+  it('links after the person when an addition is finished from its row, or a request is let in on a new row', async () => {
+    const row = unlinked({ first_name: 'Sam', last_name: 'Ortiz', title: 'Crusher' });
+    const w = writes({}, LINKED);
+    const told = await addToApp(w.io, both([], [row]), row, planAdd(both([], [row]), rowPerson(row), row.id), undefined, ids('emp_new2'));
+    expect(w.log).toEqual(['person emp_new2', 'link row-sam-ortiz emp_new2']);
+    expect(told).toEqual({ tone: 'ok', text: `Sam Ortiz is on the app’s roster. ${PEOPLE_SAVED}` });
+
+    const finish = writes({}, LINKED);
+    expect(await finishAdding(finish.io, both([], [row]), [{ firstName: 'Sam', lastName: 'Ortiz' }], ids('emp_new3'))).toEqual({ tone: 'ok', text: `Sam Ortiz is on the app’s roster. ${PEOPLE_SAVED}` });
+    expect(finish.log).toEqual(['person emp_new3', 'link row-sam-ortiz emp_new3']);
+
+    const joined = unlinked({ first_name: 'Lee', last_name: 'Park', user_id: 'user-park', claimed_at: JOINED, person_from: JOINED });
+    const letIn = writes({}, LINKED);
+    expect(await letInOnNewRow(letIn.io, both([ortiz], [ortizRow, joined]), joined, ids('emp_park'))).toEqual({ tone: 'ok', text: `Lee Park is let in, and on the app’s roster. ${PEOPLE_SAVED}` });
+    expect(letIn.log).toEqual(['person emp_park', 'link row-lee-park emp_park']);
+    // The app had them already: the link is all there is to write, and the phone that joined on the row gets it.
+    const had = writes({}, LINKED);
+    expect(await letInOnNewRow(had.io, both([park], [joined]), joined, ids())).toEqual({ tone: 'ok', text: `Lee Park is let in. In the app already. ${PEOPLE_SAVED}` });
+    expect(had.log).toEqual(['link row-lee-park emp_park']);
+  });
+
+  it('says a link left undone the same way from each of them', async () => {
+    const row = unlinked({ first_name: 'Sam', last_name: 'Ortiz', title: 'Crusher' });
+    const failing = () => writes({ link: () => new Error(NO_SIGNAL) }, LINKED);
+    const half = { tone: 'warn', text: notLinkedWords('Sam Ortiz', WHY), linkLeft: [row.id] };
+    expect(await addToApp(failing().io, both([], [row]), row, planAdd(both([], [row]), rowPerson(row), row.id), undefined, ids('emp_new2'))).toEqual(half);
+    expect(await finishAdding(failing().io, both([], [row]), [{ firstName: 'Sam', lastName: 'Ortiz' }], ids('emp_new3'))).toEqual(half);
+    const joined = unlinked({ first_name: 'Lee', last_name: 'Park', user_id: 'user-park', claimed_at: JOINED, person_from: JOINED });
+    expect(await letInOnNewRow(failing().io, both([], [joined]), joined, ids('emp_park'))).toEqual({
+      tone: 'warn',
+      text: `Lee Park is let in. ${notLinkedWords('Lee Park', WHY)}`,
+      linkLeft: [joined.id],
+    });
+    expect(await letInOnNewRow(failing().io, both([park], [joined]), joined, ids())).toEqual({
+      tone: 'warn',
+      text: `Lee Park is let in. In the app already. The sign-in was not linked to them: ${WHY}. Use Link to Lee Park beside their name.`,
+      linkLeft: [joined.id],
+    });
+    // Finished for a list: who was saved is said, and who was added but not linked.
+    const lark = unlinked({ first_name: 'Bo', last_name: 'Lark' });
+    const some = writes({ link: (rowId) => (rowId === lark.id ? new Error(NO_SIGNAL) : undefined) }, LINKED);
+    expect(await finishAdding(some.io, both([], [row, lark]), [{ firstName: 'Sam', lastName: 'Ortiz' }, { firstName: 'Bo', lastName: 'Lark' }], ids('emp_a', 'emp_b'))).toEqual({
+      tone: 'warn',
+      text: `Sam Ortiz is on the app’s roster. ${PEOPLE_SAVED} ${notLinkedWords('Bo Lark', WHY)}`,
+      linkLeft: [lark.id],
+    });
+  });
+
+  it('links a changed matched pair the same way: the person, the row, then the link', async () => {
+    const row = unlinked({ first_name: 'Sam', last_name: 'Ortiz', title: 'Crusher' });
+    const w = writes({}, LINKED);
+    const told = await changeRow(w.io, both([ortiz], [row]), row, { role: 'supervisor' }, 'Sam Ortiz is now a supervisor.');
+    expect(w.log).toEqual(['person emp_ortiz', `update row ${row.id} {"role":"supervisor"}`, `link ${row.id} emp_ortiz`]);
+    expect(told).toEqual({ tone: 'ok', text: `Sam Ortiz is now a supervisor. ${PEOPLE_SAVED}` });
+
+    // A change that writes nothing of the person still links their row. Nobody has joined on it, so no phone has anything new.
+    const title = writes({}, LINKED);
+    expect(await changeRow(title.io, both([ortiz], [row]), row, { title: 'Crusher' }, 'Sam Ortiz’s job title is Crusher now.')).toEqual({ tone: 'ok', text: 'Sam Ortiz’s job title is Crusher now.' });
+    expect(title.log).toEqual([`update row ${row.id} {"title":"Crusher"}`, `link ${row.id} emp_ortiz`]);
+    // With an account on the row, that account's phone gets the link.
+    const joined = { ...row, user_id: 'user-ortiz', claimed_at: JOINED, person_from: JOINED };
+    expect(await changeRow(writes({}, LINKED).io, both([ortiz], [joined]), joined, { title: 'Crusher' }, 'Sam Ortiz’s job title is Crusher now.')).toEqual({
+      tone: 'ok',
+      text: `Sam Ortiz’s job title is Crusher now. ${PEOPLE_SAVED}`,
+    });
+
+    // A row put back on is linked to the person it brings back.
+    const off = person('emp_old', 'Lee', 'Park', { active: false });
+    const offRow = unlinked({ first_name: 'Lee', last_name: 'Park', active: false, user_id: 'user-park', claimed_at: JOINED, person_from: JOINED });
+    const back = writes({}, LINKED);
+    await changeRow(back.io, both([off], [offRow]), offRow, { active: true }, 'Lee Park is back on the roster.');
+    expect(back.log).toEqual(['person emp_old', `update row ${offRow.id} {"active":true}`, `link ${offRow.id} emp_old`]);
+  });
+
+  it('links no changed row whose person the page cannot be sure of, and never writes over a link', async () => {
+    const row = unlinked({ first_name: 'Sam', last_name: 'Ortiz', title: 'Crusher' });
+    const links = async (rosters: Rosters, changed: RosterRow) => {
+      const w = writes({}, LINKED);
+      await changeRow(w.io, rosters, changed, { title: 'Loader operator' }, 'Done.');
+      return w.log.filter((l) => l.startsWith('link'));
+    };
+    expect(await links(both([ortiz], [row]), row)).toEqual([`link ${row.id} emp_ortiz`]);
+    // Linked already, to them or to anyone else.
+    for (const employee_id of ['emp_ortiz', 'emp_park']) expect(await links(both([ortiz, park], [{ ...row, employee_id }]), { ...row, employee_id })).toEqual([]);
+    // Another row of the company names the person, a row taken off included.
+    const theirs = unlinked({ id: 'row-old', first_name: 'Sam J', last_name: 'Ortiz', active: false, employee_id: 'emp_ortiz' });
+    expect(await links(both([ortiz], [row, theirs]), row)).toEqual([]);
+    // Two rows written alike are both the person's: which one is their one row is for a supervisor to say.
+    expect(await links(both([ortiz], [row, { ...row, id: 'row-twin' }]), row)).toEqual([]);
+    // Nobody in the app is the row's.
+    expect(await links(both([park], [row]), row)).toEqual([]);
+  });
+
+  it('says what was not linked after a change, beside the change that was made', async () => {
+    const row = unlinked({ first_name: 'Sam', last_name: 'Ortiz', title: 'Crusher' });
+    const failing = writes({ link: () => new Error(NO_SIGNAL) }, LINKED);
+    expect(await changeRow(failing.io, both([ortiz], [row]), row, { role: 'supervisor' }, 'Sam Ortiz is now a supervisor.')).toEqual({
+      tone: 'warn',
+      text: `Sam Ortiz is now a supervisor. ${PEOPLE_SAVED} The sign-in was not linked to them: ${WHY}. Use Link to Sam Ortiz beside their name.`,
+      linkLeft: [row.id],
+    });
+    const gone = writes({ link: () => 'no_person' }, LINKED);
+    expect(await changeRow(gone.io, both([ortiz], [row]), row, { title: 'Crusher' }, 'Sam Ortiz’s job title is Crusher now.')).toEqual({
+      tone: 'warn',
+      text: `Sam Ortiz’s job title is Crusher now. ${personGoneWords('Sam Ortiz')}`,
+    });
+  });
+
+  it('offers Link to only on a row with an account and no link, when exactly one person fits', () => {
+    const offer = (rows: RosterRow[], people: Employee[], row: RosterRow) => linkOffer(rows, row, matchRows(rows, people).get(row.id));
+    const joined = unlinked({ first_name: 'Sam', last_name: 'Ortiz', user_id: 'user-ortiz', claimed_at: JOINED, person_from: JOINED });
+    expect(offer([joined], [ortiz, park], joined)).toEqual(ortiz);
+    // The page's own matching, which is the phone's: a row that leaves off the middle initial is theirs.
+    const loose = unlinked({ first_name: 'Riley', last_name: 'Quinn', user_id: 'user-quinn', claimed_at: JOINED, person_from: JOINED });
+    expect(offer([loose], [quinn], loose)).toEqual(quinn);
+    // Nobody has joined on the row.
+    const open = { ...joined, user_id: null, claimed_at: null, person_from: null };
+    expect(offer([open], [ortiz], open)).toBeNull();
+    // It is linked already.
+    const done = { ...joined, employee_id: 'emp_ortiz' };
+    expect(offer([done], [ortiz], done)).toBeNull();
+    // Nobody fits, or two people do.
+    expect(offer([joined], [park], joined)).toBeNull();
+    expect(offer([joined], [ortiz, person('emp_twin', 'Sam', 'Ortiz')], joined)).toBeNull();
+    // A name that only fits someone who has a row of their own is not theirs: the father's row is not the son's.
+    const son = person('emp_son', 'Sam', 'Ortiz Jr');
+    const sonRow = unlinked({ first_name: 'Sam', last_name: 'Ortiz Jr', user_id: 'user-son', claimed_at: JOINED, person_from: JOINED });
+    expect(offer([sonRow, joined], [son], joined)).toBeNull();
+    expect(offer([sonRow, joined], [son], sonRow)).toEqual(son);
+    // A person another row of the company is linked to does not fit, a row taken off included.
+    const theirs = unlinked({ id: 'row-old', first_name: 'Sam J', last_name: 'Ortiz', active: false, employee_id: 'emp_ortiz' });
+    expect(offer([joined, theirs], [ortiz], joined)).toBeNull();
+    // A row taken off offers nothing.
+    const off = { ...joined, active: false };
+    expect(offer([off], [ortiz], off)).toBeNull();
+  });
+
+  it('writes only the link from Link to, and says so in the page’s own words', async () => {
+    const row = unlinked({ first_name: 'Sam', last_name: 'Ortiz', user_id: 'user-ortiz', claimed_at: JOINED, person_from: JOINED });
+    const w = writes({}, LINKED);
+    expect(await linkTo(w.io, row, ortiz)).toEqual({ tone: 'ok', text: PEOPLE_SAVED });
+    expect(w.log).toEqual([`link ${row.id} emp_ortiz`]);
+    expect(await linkTo(writes({ link: () => 'taken' }, LINKED).io, row, ortiz)).toEqual({ tone: 'bo', text: linkedElsewhereWords('Sam Ortiz') });
+    expect(await linkTo(writes({ link: () => 'no_person' }, LINKED).io, row, ortiz)).toEqual({ tone: 'bo', text: personGoneWords('Sam Ortiz') });
+    // Any other failure, as the page words a failed write.
+    expect(await linkTo(writes({ link: () => new Error(NO_SIGNAL) }, LINKED).io, row, ortiz)).toEqual({ tone: 'bo', text: NO_SIGNAL });
+  });
+
+  it('links the rows made for people the app has already, each to its own person', async () => {
+    const rows = [unlinked({ first_name: 'Sam', last_name: 'Ortiz' }), unlinked({ first_name: 'Lee', last_name: 'Park' })];
+    const w = writes({}, LINKED);
+    expect(await linkNewRows(w.io, both([ortiz, park]), rows, [ortiz, park])).toBeNull();
+    expect(w.log).toEqual(['link row-sam-ortiz emp_ortiz', 'link row-lee-park emp_park']);
+    const failing = writes({ link: (rowId) => (rowId === 'row-lee-park' ? new Error(NO_SIGNAL) : undefined) }, LINKED);
+    expect(await linkNewRows(failing.io, both([ortiz, park]), rows, [ortiz, park])).toEqual({ tone: 'warn', text: notLinkedWords('Lee Park', WHY), linkLeft: ['row-lee-park'] });
+    // Two people of one name got two rows written alike: which row is whose is not guessed.
+    const twins = [person('emp_a', 'Lee', 'Park'), person('emp_b', 'Lee', 'Park')];
+    const alike = [unlinked({ id: 'row-a', first_name: 'Lee', last_name: 'Park' }), unlinked({ id: 'row-b', first_name: 'Lee', last_name: 'Park' })];
+    const none = writes({}, LINKED);
+    expect(await linkNewRows(none.io, both(twins), alike, twins)).toBeNull();
+    // Nor is the one row made for one of the two: by the page's own matching it is not one person's.
+    expect(await linkNewRows(none.io, both(twins), [alike[0]], [twins[0]])).toBeNull();
+    // Nor a row for someone another row of the company names already.
+    const theirs = unlinked({ id: 'row-old', first_name: 'Sam J', last_name: 'Ortiz', active: false, employee_id: 'emp_ortiz' });
+    expect(await linkNewRows(none.io, both([ortiz], [theirs]), [rows[0]], [ortiz])).toBeNull();
+    expect(none.log).toEqual([]);
+  });
+});
+
+describe('showing earlier hours', () => {
+  const FROM = '2026-03-03T17:00:00.000Z';
+  const claimed = rosterRow({ first_name: 'Sam', last_name: 'Ortiz', user_id: 'user-ortiz', claimed_at: FROM, employee_id: 'emp_ortiz', person_from: FROM });
+
+  it('is offered on a claimed crew row that is linked and reads its person’s hours only from a time on', () => {
+    expect(earlierHours([ortiz], claimed)).toEqual({ name: 'Sam Ortiz', from: FROM });
+    // It is about the person the row is linked to, however the row writes their name.
+    expect(earlierHours([quinn], { ...claimed, first_name: 'Riley', last_name: 'Quinn', employee_id: 'emp_quinn' })).toEqual({ name: 'Riley J Quinn', from: FROM });
+    // A person the page does not hold is named as the row names them.
+    expect(earlierHours([], claimed)).toEqual({ name: 'Sam Ortiz', from: FROM });
+    // A supervisor's row reads everything already.
+    expect(earlierHours([ortiz], { ...claimed, role: 'supervisor' })).toBeNull();
+    // Not linked; nobody joined; shown already; taken off.
+    expect(earlierHours([ortiz], { ...claimed, employee_id: null })).toBeNull();
+    expect(earlierHours([ortiz], { ...claimed, user_id: null, claimed_at: null })).toBeNull();
+    expect(earlierHours([ortiz], { ...claimed, person_from: null })).toBeNull();
+    expect(earlierHours([ortiz], { ...claimed, active: false })).toBeNull();
+  });
+
+  it('asks first, with the day the sign-in reads from', () => {
+    expect(SHOW_EARLIER).toBe('Show earlier hours');
+    expect(earlierQuestion('Sam Ortiz', FROM)).toBe('Show Sam Ortiz the hours and paid leave recorded for them before Mar 3? Do this only when you are sure this sign-in is Sam Ortiz’s.');
+    expect(EARLIER_ANSWERS).toEqual({ yes: 'Show earlier hours', no: 'Cancel' });
+  });
+
+  it('clears person_from on the row, and says phones get it', async () => {
+    const w = writes({}, LINKED);
+    expect(await showEarlier(w.io, claimed)).toEqual({ tone: 'ok', text: PEOPLE_SAVED });
+    expect(w.log).toEqual([`earlier ${claimed.id}`]);
+    const failing = writes({ earlier: new Error(NO_SIGNAL) }, LINKED);
+    expect(await showEarlier(failing.io, claimed)).toEqual({ tone: 'bo', text: NO_SIGNAL });
   });
 });
