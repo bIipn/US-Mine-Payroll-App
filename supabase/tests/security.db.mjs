@@ -46,6 +46,10 @@ const CALLABLE_BY = {
   // Whether a request on the server backs a member's change to someone else's exam or checklist (migration
   // 20261130000300): push_records asks it, and no API role calls it.
   request_backed_change: [],
+  // The roster's own start of person_from at a claim, and its check of a row's person (migration
+  // 20261130000400): two triggers' functions, which no API role calls.
+  roster_person_from: [],
+  roster_person_link: [],
   // Deleting an account (migration 20261120000200): what deleting it means in each of the caller's
   // companies, and a last supervisor closing a company nobody else can take over. Neither takes an
   // account id: the delete-account function asks them with the person's own token.
@@ -146,6 +150,7 @@ const SECURITY_DEFINER = [
   'roster_before_write',
   'roster_keeps_a_supervisor',
   'roster_names_look_apart',
+  'roster_person_link',
   'roster_sign_ins',
   'rotate_join_code',
   'step_down_everywhere',
@@ -182,8 +187,10 @@ const AUTHENTICATED = {
   companies: { table: ['SELECT'], insert: [], update: ['name', 'state', 'timezone', 'logo_path', 'pay_period'] },
   roster: {
     table: ['SELECT', 'DELETE'],
-    insert: ['company_id', 'first_name', 'last_name', 'title', 'role', 'active'],
-    update: ['first_name', 'last_name', 'title', 'role', 'active'],
+    // From 20261130000400, a supervisor also says which person a row is for (employee_id), and from when its
+    // account reads that person's hours (person_from).
+    insert: ['company_id', 'first_name', 'last_name', 'title', 'role', 'active', 'employee_id', 'person_from'],
+    update: ['first_name', 'last_name', 'title', 'role', 'active', 'employee_id', 'person_from'],
   },
   join_requests: { table: ['SELECT'], insert: [], update: [] },
   notifications: { table: ['SELECT'], insert: [], update: ['read_at'] },

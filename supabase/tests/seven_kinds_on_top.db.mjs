@@ -75,9 +75,10 @@ const ok = (c, extra = {}) => ({ key: c.key, rev: c.rev, ...extra });
 /**
  * A company of the people the fixtures name: Ana Diaz starts it, Riley J Quinn is a second supervisor, and Sam
  * Ortiz, Bo Lark, Avery Quill and Lee Park are crew, each with an account of their own. `as` maps the id their
- * records carry (emp_ana, ...) to the account.
+ * records carry (emp_ana, ...) to the account. Each has a person in the app that their roster row names, unless
+ * `linked` is false.
  */
-async function crewOf(database, name) {
+async function crewOf(database, name, { linked = true } = {}) {
   const company = await startCompany(database, {
     name,
     state: 'NV',
@@ -86,6 +87,17 @@ async function crewOf(database, name) {
   });
   const as = { emp_ana: company.owner, emp_riley: await secondSupervisor(database, company, 'Riley J', 'Quinn') };
   for (const [person, first, last] of PEOPLE) if (!as[person]) as[person] = await newMember(database, company, first, last);
+  if (!linked) return { ...company, as };
+  // An assigned request is worked only from the sign-in of the person it is assigned to (migration
+  // 20261130000400), so each roster row names its person.
+  const people = PEOPLE.map(([person, firstName, lastName]) =>
+    change('employee', person, { id: person, firstName, lastName, role: SUPERVISORS.has(person) ? 'supervisor' : 'employee', active: true }),
+  );
+  const sent = await database.as(company.owner).call('push_records', { company_id: company.id, changes: JSON.stringify(people) });
+  assert.equal(sent.accepted.length, people.length, JSON.stringify(sent));
+  for (const [person, first, last] of PEOPLE) {
+    assert.equal(await database.as(company.owner).affected('update public.roster set employee_id = $2 where id = $1', [company.rows[`${first} ${last}`], person]), 1, person);
+  }
   return { ...company, as };
 }
 
@@ -1123,7 +1135,8 @@ describe('the plan', () => {
   }
 
   it('looks a checklist up by its key, the checklists that back a raise through records_inspection_unit, and the requests that back a date fixed through records_mrf_exam', async () => {
-    const e = await crewOf(pdb, 'Test Pit E');
+    // Nobody here works a request, so no roster row needs its person, and nothing is sent to link one.
+    const e = await crewOf(pdb, 'Test Pit E', { linked: false });
     // Seven times each, so that the plan PostgreSQL keeps for each statement of push_records, made for the values
     // or for any, is the one looked at as well as the first. Nothing calls push_records in this database before.
     const calls = 7;

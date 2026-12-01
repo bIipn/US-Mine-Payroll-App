@@ -829,7 +829,30 @@ describe('the plan', () => {
     const [{ rows }] = await db.adminRows('select count(*)::int as rows from public.records where company_id = $1', [e.id]);
     assert.ok(rows > 25000, `${rows} records`);
     await db.admin('insert into public.record_counters (company_id, seq) values ($1, $2)', [e.id, rows]);
+
+    // Bo's roster row names person 7, with the earlier hours shown (migration 20261130000400), so the crew member
+    // also reads the time and leave about that person. And every other day of leave of persons 7 and 8 is taken
+    // off, the way push_records leaves one: a version from before the deletion, which names the person, then the
+    // deletion, at a new seq.
+    assert.equal(await db.as(e.owner).affected("update public.roster set employee_id = 'emp_7', person_from = null where id = $1", [e.rows['Bo Lark']]), 1);
+    const leave = await db.adminRows("select id, rev, data, seq from public.records where company_id = $1 and kind = 'leave' and data ->> 'employeeId' in ('emp_7', 'emp_8') order by seq", [e.id]);
+    // Ids are lv_<person>_<day>, a person's days 31 apart: the even days go.
+    const evenDay = (row) => Number(row.id.slice(row.id.lastIndexOf('_') + 1)) % 2 === 0;
+    const gone = leave.filter(evenDay);
+    const kept = leave.filter((row) => !evenDay(row));
+    let last = rows;
+    for (const row of gone) {
+      last += 1;
+      await db.admin(
+        `insert into public.record_history (company_id, kind, id, version, rev, data, deleted, seq, by)
+         values ($1, 'leave', $2, 1, $3, $4, false, $5, $7), ($1, 'leave', $2, 2, 'deleted', null, true, $6, $7)`,
+        [e.id, row.id, row.rev, JSON.stringify(row.data), row.seq, last, e.owner],
+      );
+      await db.admin("update public.records set rev = 'deleted', data = '{}', deleted = true, version = 2, seq = $3 where company_id = $1 and kind = 'leave' and id = $2", [e.id, row.id, last]);
+    }
+    await db.admin('update public.record_counters set seq = $2 where company_id = $1', [e.id, last]);
     await db.admin('analyze public.records');
+    await db.admin('analyze public.record_history');
 
     const startOfDay = (t) => t - (t % DAY);
     const reads = [
@@ -842,10 +865,20 @@ describe('the plan', () => {
     // for any, is the one looked at as well as the first.
     for (const [who, account, since] of reads) {
       for (let call = 1; call <= 7; call += 1) {
-        const page = (await plansOf(account, { company_id: e.id, after: call === 1 ? 0 : 5000 * call, max: 500, since })).find((p) => /from public\.records r\b/.test(p['Query Text']));
+        const plans = await plansOf(account, { company_id: e.id, after: call === 1 ? 0 : 5000 * call, max: 500, since });
+        const page = plans.find((p) => /from public\.records r\b/.test(p['Query Text']));
         assert.ok(page, `${who}: the page's plan`);
         const nodes = nodesOf(page.Plan);
         const what = `${who}, call ${call}`;
+
+        // The caller's own roster row, read once for its person, is looked up by the company and the account,
+        // through the index that keeps one row for an account. The index that keeps one row for a person
+        // (roster_one_row_per_person) is no way to it.
+        const own = plans.filter((p) => /from public\.roster ro\b/.test(p['Query Text']));
+        assert.equal(own.length, 1, `${what}: the roster row is read once`);
+        const row = nodesOf(own[0].Plan).filter((node) => node['Relation Name'] === 'roster');
+        assert.deepEqual(row.map((node) => [node['Node Type'], node['Index Name']]), [['Index Scan', 'roster_one_row_per_account']], what);
+        assert.match(row[0]['Index Cond'], /company_id = .*user_id = /, what);
 
         // The page goes through records_seq, in seq order, with nothing sorted.
         const scan = nodes.find((node) => node.Alias === 'r');
@@ -855,9 +888,13 @@ describe('the plan', () => {
         assert.ok(!nodes.some((node) => node['Node Type'] === 'Sort'), `${what}: nothing sorted`);
 
         // Nothing reads the whole table, or every record of one kind: each lookup goes through an index, by the
-        // whole key, the expression it is made on, or a request's id among an exam's lines.
+        // whole key, the expression it is made on, or a request's id among an exam's lines. Nor the company's
+        // whole history: the person a deleted row named is read from that record's own versions.
         for (const node of nodes.filter((n) => n['Relation Name'] === 'records')) {
           assert.ok(['Index Scan', 'Index Only Scan', 'Bitmap Heap Scan'].includes(node['Node Type']), `${what}: ${node['Node Type']} on records`);
+        }
+        for (const node of nodes.filter((n) => n['Relation Name'] === 'record_history')) {
+          assert.equal(node['Node Type'], 'Index Scan', `${what}: ${node['Node Type']} on record_history`);
         }
         const lookups = nodes.filter((node) => node['Index Name'] && node.Alias !== 'r');
         for (const node of lookups) {
@@ -866,12 +903,18 @@ describe('the plan', () => {
           else if (node['Index Name'] === 'records_oplog_inspection') assert.match(cond, /\(data ->> 'inspectionId'::text\) = /, `${what}: the uses of a checklist`);
           else if (node['Index Name'] === 'records_inspection_mrf') assert.match(cond, /\(data ->> 'mrfId'::text\) = /, `${what}: the checklists sent on a request`);
           else if (node['Index Name'] === 'records_exam_mrf') assert.match(cond, /@> jsonb_build_array/, `${what}: the exams with a line sent on a request`);
-          else assert.fail(`${what}: a lookup through ${node['Index Name']}: ${cond}`);
+          else if (node['Index Name'] === 'record_history_pkey') {
+            // The versions of one record, by its whole key, newest first, so the first that is not a deletion ends it.
+            assert.match(cond, /company_id = .*kind = .*id = /, `${what}: the versions of one record`);
+            assert.equal(node['Scan Direction'], 'Backward', `${what}: its newest version first`);
+          } else assert.fail(`${what}: a lookup through ${node['Index Name']}: ${cond}`);
         }
+        const used = new Set(lookups.map((node) => node['Index Name']));
         if (since !== null) {
-          const used = new Set(lookups.map((node) => node['Index Name']));
           for (const index of ['records_pkey', 'records_oplog_inspection', 'records_inspection_mrf', 'records_exam_mrf']) assert.ok(used.has(index), `${what}: ${index}`);
         }
+        // Who reads what is asked of both reads, and only a member's asks about the person.
+        if (account === bo) assert.ok(used.has('record_history_pkey'), `${what}: record_history_pkey`);
       }
     }
 
@@ -881,5 +924,16 @@ describe('the plan', () => {
     assert.equal((await readAll(e.owner, e.id)).length, rows);
     assert.ok(office.length > 4000 && office.length < rows / 2, `${office.length} of ${rows}`);
     assert.ok(crew.length > 300 && crew.length < office.length, `${crew.length} of ${rows}`);
+
+    // Of the leave, the crew member reads what is about person 7, whatever its age, and the deletions of what
+    // was: none of person 8's, nor anyone else's. Each deletion comes at its own seq, after every row of the year.
+    const mine = (list) => list.filter((row) => row.id.startsWith('lv_7_')).map((row) => `leave:${row.id}`);
+    assert.ok(mine(gone).length >= 3 && mine(kept).length >= 3 && mine(gone).length < gone.length, `${mine(gone).length} of ${gone.length} taken off, ${mine(kept).length} kept`);
+    for (const all of [crew, await readAll(bo, e.id)]) {
+      const got = all.filter((row) => row.kind === 'leave');
+      assert.deepEqual(got.filter((row) => !row.deleted).map(keyOf), mine(kept));
+      assert.deepEqual(got.filter((row) => row.deleted).map(keyOf), mine(gone));
+      for (const row of got) assert.ok(row.deleted ? Number(row.seq) > rows && row.rev === DELETED : row.data.employeeId === 'emp_7', keyOf(row));
+    }
   });
 });

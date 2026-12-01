@@ -1,6 +1,8 @@
 // What an employee cannot do: change the roster, roles, company settings, the
-// join code, requests or notifications, or make themselves a supervisor. And
-// what nobody does through the API, supervisors included: write a claim.
+// join code, requests or notifications, make themselves a supervisor, or say
+// which person a roster row is for and from when its account reads that
+// person's hours. And what nobody does through the API, supervisors included:
+// write a claim.
 
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
@@ -88,6 +90,38 @@ describe('an employee', () => {
     const [theirs] = await as.callRows('create_company', { name: 'Test Pit C', state: 'CA', timezone: null, first_name: 'Riley J', last_name: 'Quinn' });
     assert.equal(await as.call('is_supervisor', { company_id: theirs.company_id }), true);
     assert.equal(await as.call('is_supervisor', { company_id: company.id }), false);
+    assert.deepEqual(await snapshot(), before);
+  });
+
+  it('cannot link a row to a person or show earlier hours, on their own row or anyone\'s', async () => {
+    // The people are in the app, and a supervisor may link them (migration 20261130000400): only the roster's
+    // policies stand between an employee and these writes.
+    const person = (id, firstName, lastName) => ({ key: `employee:${id}`, kind: 'employee', id, rev: `v-${id}`, record: { id, firstName, lastName, role: 'employee', active: true } });
+    const sent = await db.as(company.owner).call('push_records', {
+      company_id: company.id,
+      changes: JSON.stringify([person('emp_riley', 'Riley J', 'Quinn'), person('emp_sam', 'Sam', 'Ortiz')]),
+    });
+    assert.equal(sent.accepted.length, 2, JSON.stringify(sent));
+    assert.equal(await db.as(company.owner).affected("update public.roster set employee_id = 'emp_sam' where id = $1", [company.ownRow]), 1);
+
+    const before = await snapshot();
+    const as = db.as(employee);
+    // They read both on their own row.
+    const [mine] = await as.rows('select employee_id, person_from, claimed_at from public.roster where id = $1', [own()]);
+    assert.equal(mine.employee_id, null);
+    assert.deepEqual(mine.person_from, mine.claimed_at);
+    for (const target of [own(), company.rows['Maria De La Cruz'], company.ownRow]) {
+      assert.equal(await as.affected("update public.roster set employee_id = 'emp_riley' where id = $1", [target]), 0);
+      assert.equal(await as.affected('update public.roster set employee_id = null where id = $1', [target]), 0);
+      assert.equal(await as.affected('update public.roster set person_from = null where id = $1', [target]), 0);
+      assert.equal(await as.affected("update public.roster set person_from = '-infinity' where id = $1", [target]), 0);
+    }
+    assert.equal(await as.affected("update public.roster set employee_id = 'emp_riley', person_from = null where company_id = $1", [company.id]), 0);
+    await refused(
+      as.query("insert into public.roster (company_id, first_name, last_name, employee_id, person_from) values ($1, 'Lee', 'Park', 'emp_riley', null)", [company.id]),
+      NO_PRIVILEGE,
+      /row-level security/,
+    );
     assert.deepEqual(await snapshot(), before);
   });
 

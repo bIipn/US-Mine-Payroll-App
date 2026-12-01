@@ -142,6 +142,15 @@ async function taken(account, c) {
   return c;
 }
 
+/**
+ * A supervisor puts Maria in the app and links Maria's roster row to that person (migration 20261130000400): an
+ * assigned request is worked only from the sign-in of the person it is assigned to. Sent twice, it is written once.
+ */
+async function mariaLinked() {
+  await taken(boss, change('employee', 'emp_maria', { id: 'emp_maria', firstName: 'Maria', lastName: 'De La Cruz', role: 'employee', active: true }));
+  assert.equal(await db.as(boss).affected("update public.roster set employee_id = 'emp_maria' where id = $1", [a.rows['Maria De La Cruz']]), 1);
+}
+
 // ---- A stale phone ------------------------------------------------------------------------------------
 
 describe('a phone that has not seen the latest version', () => {
@@ -382,7 +391,8 @@ describe('what an employee may change', () => {
     assert.deepEqual(await push(riley, [twice]), { accepted: [], ignored: set('signed', twice) });
   });
 
-  it('works a maintenance request, but does not assign, reword, blank or reopen it', async () => {
+  it('works a maintenance request assigned to them, but does not assign, reword, blank or reopen it', async () => {
+    await mariaLinked();
     const id = newId('mrf');
     const opened = await taken(boss, change('mrf', id, mrfOf(id, { assignedTo: 'emp_maria', history: [{ at: T, by: 'emp_sam', status: 'open', assignedTo: 'emp_maria' }] })));
     const base = opened.record;
@@ -610,7 +620,8 @@ describe('a maintenance request, and who completes it', () => {
     assert.equal((await stored('mrf', other)).data.status, 'completed');
   });
 
-  it('assigned to someone, it is worked from a crew account as before, completing it included, and its history names nobody new as assigned', async () => {
+  it("assigned to someone, it is worked from that person's own sign-in, completing it included, and its history names nobody new as assigned", async () => {
+    await mariaLinked();
     const assign = async (to) => {
       const id = newId('mrf');
       const sent = await taken(riley, change('mrf', id, mrfOf(id)));
@@ -633,12 +644,27 @@ describe('a maintenance request, and who completes it', () => {
     const reopened = change('mrf', forMaria.id, { ...done.record, status: 'open' }, done.rev);
     assert.deepEqual(await push(maria, [reopened]), { accepted: [], ignored: set('supervisor_only', reopened) });
 
-    // Still taken for now from a crew account that is not the person it is assigned to, whatever it
-    // names as completed by: the server cannot tell yet which roster person an account is. The
-    // two-way sync work, which links each account to the app's employee id, closes this.
+    // No longer taken from a crew account that is not the person it is assigned to, whatever it names as
+    // completed by: each roster row now names its person (migration 20261130000400). Not from a sign-in
+    // linked to someone else, nor from one linked to nobody, though the request is assigned to its person
+    // in the app.
     const forBo = await assign('emp_bo');
-    const byAnother = await taken(riley, change('mrf', forBo.id, completed(forBo.record, 'emp_maria'), forBo.rev));
-    assert.deepEqual((await stored('mrf', forBo.id)).data, byAnother.record);
+    const before = await snapshot();
+    for (const [account, by] of [
+      [maria, 'emp_maria'],
+      [maria, 'emp_bo'],
+      [riley, 'emp_maria'],
+      [bo, 'emp_bo'],
+    ]) {
+      const byAnother = change('mrf', forBo.id, completed(forBo.record, by), forBo.rev);
+      assert.deepEqual(await push(account, [byAnother]), { accepted: [], ignored: set('not_yours', byAnother) }, by);
+    }
+    assert.deepEqual(await snapshot(), before);
+    // And from the right sign-in, only in its own person's name.
+    const forMariaToo = await assign('emp_maria');
+    const inAnothersName = change('mrf', forMariaToo.id, completed(forMariaToo.record, 'emp_bo'), forMariaToo.rev);
+    assert.deepEqual(await push(maria, [inAnothersName]), { accepted: [], ignored: set('not_yours', inAnothersName) });
+    assert.deepEqual((await stored('mrf', forMariaToo.id)).data, forMariaToo.record);
   });
 });
 

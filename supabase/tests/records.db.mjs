@@ -171,6 +171,16 @@ async function sent(account, kind, extra = {}) {
   return { id, record, change: c };
 }
 
+/**
+ * A supervisor puts a person in the app and links a roster row of Test Pit A to them (migration
+ * 20261130000400): an assigned request is worked only from the sign-in of the person it is assigned to.
+ */
+async function linkedTo(rowName, employeeId) {
+  const person = change('employee', employeeId, recordOf('employee', employeeId));
+  assert.deepEqual(await push(supervisorA, a.id, [person]), { accepted: accepted(person), ignored: [] });
+  assert.equal(await db.as(supervisorA).affected('update public.roster set employee_id = $2 where id = $1', [a.rows[rowName], employeeId]), 1);
+}
+
 // ---- Sending ----------------------------------------------------------------------------------------
 
 describe('sending records', () => {
@@ -303,7 +313,7 @@ describe('who may send records', () => {
     assert.deepEqual(await push(employeeA, a.id, [gone]), { accepted: [], ignored: ignoredAs('supervisor_only', gone) });
   });
 
-  it('any member works a maintenance request assigned to someone, or a unit someone else sent, but does not delete one', async () => {
+  it('the person a maintenance request is assigned to works it, and any member a unit someone else sent, but neither deletes one', async () => {
     const request = await sent(supervisorA, 'mrf', { assignedTo: 'emp-1' });
     const unit = await sent(supervisorA, 'equipment');
     // A checklist of the unit with a hazard on it, which red-tags it: a member raises a unit's status only as far as
@@ -312,6 +322,11 @@ describe('who may send records', () => {
     const closing = { status: 'completed', completedAt: 1763340000000, completedBy: 'emp-1', remarks: 'Guard bolted back on' };
     const worked = change('mrf', request.id, { ...request.record, ...closing }, request.change.rev);
     const checked = change('equipment', unit.id, { ...unit.record, status: 'out_of_service', meter: 1208 }, unit.change.rev);
+    // The work on the request is for the sign-in of the person it is assigned to (migration 20261130000400):
+    // from one linked to nobody it is not_yours, and nothing is written.
+    assert.deepEqual(await push(employeeA, a.id, [worked]), { accepted: [], ignored: ignoredAs('not_yours', worked) });
+    assert.deepEqual((await stored(a.id, 'mrf', request.id)).data, request.record);
+    await linkedTo('Riley J Quinn', 'emp-1');
     assert.deepEqual(await push(employeeA, a.id, [worked, checked]), { accepted: accepted(worked, checked), ignored: [] });
 
     const row = await stored(a.id, 'mrf', request.id);
@@ -458,7 +473,10 @@ describe('two phones changing the same record', () => {
   });
 
   it("a member's change made from a version someone else has replaced is set aside", async () => {
-    // Assigned to someone, so that the crew may work it at all (migration 20261117000900).
+    // Assigned to someone, so that the crew may work it at all (migration 20261117000900), from that person's
+    // own sign-in (migration 20261130000400). A change made from an older version is set aside before either
+    // is asked, whoever sends it.
+    await linkedTo('Maria De La Cruz', 'emp-2');
     const request = await sent(supervisorA, 'mrf', { assignedTo: 'emp-2' });
     const theirs = change('mrf', request.id, { ...request.record, status: 'in_progress' }, request.change.rev);
     const mine = change('mrf', request.id, { ...request.record, status: 'open', remarks: 'Waiting on parts' }, request.change.rev);
