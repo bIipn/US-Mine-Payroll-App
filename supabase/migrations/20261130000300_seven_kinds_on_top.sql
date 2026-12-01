@@ -15,10 +15,14 @@
 --     read, so the server keeps none. A deletion carries no record.
 --  2. On top of its version. A change made from a version other than the
 --     server's, when someone else wrote the server's, is 'superseded' from a
---     supervisor too, a deletion included: the phone reads the company's
---     version, puts its change on top and sends it again. The caller's own
---     change on top of their own, after an answer that was lost, is still
---     taken, and says conflict.
+--     supervisor too, a change that deletes the record included: the phone
+--     reads the company's version, puts its change on top and sends it again.
+--     Where the server's version is someone else's deletion, a change made
+--     from an earlier version is 'deleted' from a supervisor too, as it is
+--     for the four kinds: the phone drops it. A supervisor adding the record
+--     again with no base, or changing it after their own deletion, is still
+--     taken. The caller's own change on top of their own, after an answer
+--     that was lost, is still taken, and says conflict.
 --  3. What a request backs. A member still changes nothing of someone else's
 --     exam or checklist ('not_yours') but what a maintenance request on the
 --     server backs (request_backed_change): a line of an exam gains a pointer
@@ -39,8 +43,9 @@
 -- refusal, never for a pass.
 --
 -- push_records is re-created from 20261120000100_office_changes_reach_phones.sql
--- with those four changes and nothing else, its security settings, search path
--- and grants as they were, and every refusal still a 4xx.
+-- with those changes, made in five places (two for point 2), and nothing else,
+-- its security settings, search path and grants as they were, and every
+-- refusal still a 4xx.
 
 -- ---- 1. Two indexes ---------------------------------------------------------------------------------------
 
@@ -188,13 +193,14 @@ $$;
 
 revoke all on function public.request_backed_change(uuid, text, text, jsonb, jsonb) from public, anon, authenticated, service_role;
 
--- ---- 3. push_records, with the four changes -------------------------------------------------------------
+-- ---- 3. push_records, with the five changes -------------------------------------------------------------
 
 -- As in 20261120000100_office_changes_reach_phones.sql, with the shape of the
--- seven kinds checked after the four kinds', the stale rule for everyone, what
--- a request backs asked before a member's change to someone else's exam or
--- checklist is answered not_yours, and a member's raise of a unit's status
--- checked with its floor.
+-- seven kinds checked after the four kinds', a change made from a version
+-- before someone else's deletion answered 'deleted' from a supervisor too, the
+-- stale rule for everyone, what a request backs asked before a member's change
+-- to someone else's exam or checklist is answered not_yours, and a member's
+-- raise of a unit's status checked with its floor.
 create or replace function public.push_records(company_id uuid, changes jsonb)
 returns jsonb
 language plpgsql
@@ -483,10 +489,13 @@ begin
         end if;
 
         if stored.deleted then
-          -- Of the four kinds, a change made from a copy the phone had before the
-          -- record was taken out. A phone that took the deletion has no base for
-          -- the record, so a supervisor adding it again is still taken.
-          if not supervisor or (c_kind = any (seeded) and c_base is not null) then
+          -- A change made from a copy the phone had before the record was taken
+          -- out: of the four kinds from anyone, and of the seven kinds from
+          -- anyone but the account that took it out. A phone that took the
+          -- deletion has no base for the record, so a supervisor adding it again
+          -- is still taken.
+          if not supervisor
+             or (c_base is not null and (c_kind = any (seeded) or stored.updated_by is distinct from caller)) then
             reason := 'deleted';
             exit decide;
           end if;

@@ -4,7 +4,9 @@
 //
 //  * a record of the seven kinds in the shape the phones read it (record_problem), from anyone;
 //  * a change made from a version someone else replaced, set aside as superseded, a supervisor's too, while
-//    the caller's own change on top of their own, after an answer that was lost, is still taken;
+//    the caller's own change on top of their own, after an answer that was lost, is still taken; and one made from
+//    a version before someone else's deletion answered deleted, a supervisor's too, while a record added again
+//    with no base, or changed after the caller's own deletion, is still taken;
 //  * a request pointer or a date fixed on someone else's exam or checklist, taken when a request on the
 //    server backs it (request_backed_change), and nothing else;
 //  * a crew member's raise of a unit's status, taken only when an open request or an open Bad Order checklist
@@ -12,7 +14,7 @@
 //
 // A rule that asks who sent a record takes an account that was deleted for nobody, and refuses.
 //
-// Made-up people, units and areas; the companies are "Test Pit A" to "Test Pit E". The records are in the
+// Made-up people, units and areas; the companies are "Test Pit A" to "Test Pit F". The records are in the
 // shapes the app writes (sampleRecord). The bad records are the phones' own
 // (src/domain/__tests__/fixtures/records.json), and so are the changes put on top of the company's version
 // (src/domain/__tests__/fixtures/onTop.json).
@@ -308,13 +310,12 @@ describe('the shape of the seven kinds', () => {
 // ---- Versions ---------------------------------------------------------------------------------------------
 
 describe('a change made from an older version', () => {
-  it("sets aside a supervisor's change made from an older version when someone else wrote the server's", async () => {
-    // Of each kind, the record as its maker sent it (v1), a change Riley made to it (v2), and a change Ana made
-    // from v1.
+  /** Of each of the seven kinds: who makes it, the record they send (v1), and a change of it each by Riley and by Ana. */
+  function eachKind() {
     const unit = newId('eq');
     const closed = (by, at, reason) => (r) => ({ ...r, clockOut: { at }, edits: [{ at: at + 12 * HOUR, byEmployeeId: by, field: 'clockOut', to: at, reason }] });
     const fixedBy = (fix) => (r) => withLine(r, 'row:row-2', { fixed: fix });
-    const cases = [
+    return [
       { kind: 'shift', maker: 'emp_sam', of: (id) => shiftOf(id, 'emp_sam'), riley: closed('emp_riley', T + 9 * HOUR, 'Forgot to clock out.'), ana: closed('emp_ana', T + 10 * HOUR, 'Stayed late.') },
       { kind: 'denied', maker: 'emp_sam', of: (id) => sampleRecord('denied', id, { employeeId: 'emp_sam' }), riley: (r) => ({ ...r, reason: 'weak_gps' }), ana: (r) => ({ ...r, reason: 'mocked' }) },
       { kind: 'leave', maker: 'emp_ana', of: (id) => sampleRecord('leave', id, { employeeId: 'emp_bo', enteredBy: 'emp_ana' }), riley: (r) => ({ ...r, hours: 400 }), ana: (r) => ({ ...r, note: 'Half day' }) },
@@ -323,7 +324,12 @@ describe('a change made from an older version', () => {
       { kind: 'exam', maker: 'emp_sam', of: (id) => examOf(id, 'emp_sam'), riley: fixedBy({ at: T + 3 * HOUR, by: 'emp_riley', note: 'Guard back on.' }), ana: fixedBy({ at: T + 4 * HOUR, by: 'emp_ana' }) },
       { kind: 'mrf', maker: 'emp_sam', of: (id) => requestOf(id, 'emp_sam'), riley: (r) => assigned(r, 'emp_lee', 'emp_riley'), ana: (r) => assigned(r, 'emp_bo') },
     ];
-    for (const { kind, maker, of, riley, ana } of cases) {
+  }
+
+  it("sets aside a supervisor's change made from an older version when someone else wrote the server's", async () => {
+    // Of each kind, the record as its maker sent it (v1), a change Riley made to it (v2), and a change Ana made
+    // from v1.
+    for (const { kind, maker, of, riley, ana } of eachKind()) {
       const id = newId(kind);
       const first = of(id);
       const v1 = await taken(a.as[maker], a.id, change(kind, id, first));
@@ -336,6 +342,47 @@ describe('a change made from an older version', () => {
       assert.deepEqual([row.rev, row.data, row.updated_by], [v2.rev, v2.record, a.as.emp_riley], kind);
       // Made from the server's version, it is taken.
       await taken(a.as.emp_ana, a.id, change(kind, id, ana(v2.record), v2.rev));
+    }
+  });
+
+  it("answers deleted to a supervisor's change made from a version before someone else deleted the record, and writes nothing", async () => {
+    // Of each kind, the record as its maker sent it (v1), Riley's deletion of it, and a change Ana made from v1 before
+    // the deletion reached her phone, which drops it (section 4: a record deleted).
+    for (const { kind, maker, of, ana } of eachKind()) {
+      const id = newId(kind);
+      const first = of(id);
+      const v1 = await taken(a.as[maker], a.id, change(kind, id, first));
+      await taken(a.as.emp_riley, a.id, change(kind, id, null, v1.rev));
+      await setAside(a.as.emp_ana, a.id, change(kind, id, ana(first), v1.rev), 'deleted', `${kind}: a change from v1`);
+      const row = await stored(a.id, kind, id);
+      assert.deepEqual([row.deleted, row.updated_by], [true, a.as.emp_riley], kind);
+    }
+  });
+
+  it("still takes a supervisor's record added again with no base after someone else's deletion", async () => {
+    // A phone that took the deletion has no copy of the record left, so adding it again carries no base.
+    for (const { kind, maker, of, ana } of eachKind()) {
+      const id = newId(kind);
+      const first = of(id);
+      const v1 = await taken(a.as[maker], a.id, change(kind, id, first));
+      await taken(a.as.emp_riley, a.id, change(kind, id, null, v1.rev));
+      const back = change(kind, id, ana(first));
+      assert.deepEqual(await push(a.as.emp_ana, a.id, [back]), { accepted: [ok(back, { conflict: true })], ignored: [] }, kind);
+      const row = await stored(a.id, kind, id);
+      assert.deepEqual([row.deleted, row.data, row.updated_by], [false, back.record, a.as.emp_ana], kind);
+    }
+  });
+
+  it("still takes a supervisor's change made from a version before their own deletion", async () => {
+    for (const { kind, maker, of, ana } of eachKind()) {
+      const id = newId(kind);
+      const first = of(id);
+      const v1 = await taken(a.as[maker], a.id, change(kind, id, first));
+      await taken(a.as.emp_ana, a.id, change(kind, id, null, v1.rev));
+      const again = change(kind, id, ana(first), v1.rev);
+      assert.deepEqual(await push(a.as.emp_ana, a.id, [again]), { accepted: [ok(again, { conflict: true })], ignored: [] }, kind);
+      const row = await stored(a.id, kind, id);
+      assert.deepEqual([row.deleted, row.data, row.updated_by], [false, again.record, a.as.emp_ana], kind);
     }
   });
 
@@ -925,6 +972,23 @@ describe('an account that was deleted', () => {
     const entry = await setAside(d.as.emp_lee, d.id, change('equipment', u, unitOf(u, { status: 'defect' }), unit.rev), 'open_request', 'from no status');
     assert.equal(entry.floor, 'ready');
   });
+
+  it("and a supervisor's change made from a version before a deletion by an account since deleted is answered deleted", async () => {
+    // Bo's shift, deleted by Riley, whose account is then deleted: the deletion's writer is nobody, so it is never the
+    // caller's own.
+    const f = await crewOf(db, 'Test Pit F');
+    const id = newId('sh');
+    const v1 = await taken(f.as.emp_bo, f.id, change('shift', id, shiftOf(id, 'emp_bo')));
+    await taken(f.as.emp_riley, f.id, change('shift', id, null, v1.rev));
+    await db.admin('delete from auth.users where id = $1', [f.as.emp_riley]);
+    const row = await stored(f.id, 'shift', id);
+    assert.deepEqual([row.deleted, row.updated_by], [true, null]);
+    const closedOut = { ...v1.record, clockOut: { at: T + 8 * HOUR } };
+    await setAside(f.as.emp_ana, f.id, change('shift', id, closedOut, v1.rev), 'deleted');
+    // Added again with no base, it is taken.
+    const back = change('shift', id, closedOut);
+    assert.deepEqual(await push(f.as.emp_ana, f.id, [back]), { accepted: [ok(back, { conflict: true })], ignored: [] });
+  });
 });
 
 describe('request_backed_change', () => {
@@ -1000,7 +1064,7 @@ describe('the plan', () => {
    * The plans of the statements a push_records call runs, as auto_explain logs them, the call made as the account
    * through the API's role (as read_company_records.db.mjs reads its own). Returns the call's answer too.
    */
-  async function plansOf(account, companyId, changes) {
+  async function plansOf(account, companyId, changes, { bitmap = false } = {}) {
     const pg = pdb.pg;
     const messages = [];
     await pg.exec(`load 'auto_explain';
@@ -1008,6 +1072,9 @@ describe('the plan', () => {
       set auto_explain.log_nested_statements = on;
       set auto_explain.log_level = notice;
       set auto_explain.log_format = json;`);
+    // Every lookup a bitmap scan: index scans off, and a plan made for this call, since a plan kept from earlier calls
+    // would not see the settings.
+    if (bitmap) await pg.exec('set plan_cache_mode = force_custom_plan; set enable_indexscan = off; set enable_indexonlyscan = off; set enable_seqscan = off;');
     let answer;
     try {
       await pg.query("select set_config('request.jwt.claim.sub', $1, false)", [account]);
@@ -1022,7 +1089,7 @@ describe('the plan', () => {
         await pg.query("select set_config('request.jwt.claim.sub', '', false)");
       }
     } finally {
-      await pg.exec('set auto_explain.log_min_duration = -1');
+      await pg.exec('set auto_explain.log_min_duration = -1; reset plan_cache_mode; reset enable_indexscan; reset enable_indexonlyscan; reset enable_seqscan;');
     }
     return { answer, plans: messages.map((message) => JSON.parse(message.slice(message.indexOf('{')))) };
   }
@@ -1034,14 +1101,18 @@ describe('the plan', () => {
     return list;
   }
 
-  /** Each statement a call runs, with its text and its lookups through an index; none reads records but through one. */
+  /**
+   * Each statement a call runs, with its text and every lookup through an index of records, a bitmap one included: a
+   * Bitmap Index Scan names its index on a node of its own, under the Bitmap Heap Scan that names the table. None
+   * reads records but through an index.
+   */
   function statementsOf(plans, what) {
     return plans.map((plan) => {
-      const nodes = nodesOf(plan.Plan).filter((node) => node['Relation Name'] === 'records');
-      for (const node of nodes) {
+      const nodes = nodesOf(plan.Plan);
+      for (const node of nodes.filter((n) => n['Relation Name'] === 'records')) {
         assert.ok(['Index Scan', 'Index Only Scan', 'Bitmap Heap Scan', 'ModifyTable'].includes(node['Node Type']), `${what}: ${node['Node Type']} on records in ${plan['Query Text']}`);
       }
-      return { text: plan['Query Text'], lookups: nodes.filter((node) => node['Index Name']) };
+      return { text: plan['Query Text'], lookups: nodes.filter((node) => node['Index Name']?.startsWith('records_')) };
     });
   }
 
@@ -1060,7 +1131,7 @@ describe('the plan', () => {
     // checklist of Avery's with a request Lee sent on it, about another unit; and an exam of Sam's with a request Lee
     // sent on one of its lines, and one Bo sent on another that Lee completed, which no pointer names.
     const mine = [];
-    for (let k = 1; k <= calls; k += 1) {
+    for (let k = 1; k <= calls + 1; k += 1) {
       mine.push(['equipment', `eq_${k}`, unitOf(`eq_${k}`), 'emp_ana']);
       mine.push(['inspection', `in_open_${k}`, checklistOf(`in_open_${k}`, 'emp_bo', `eq_${k}`, 'bad_order'), 'emp_bo']);
       mine.push(['inspection', `in_avery_${k}`, checklistOf(`in_avery_${k}`, 'emp_avery', `eq_${k}`, 'defect'), 'emp_avery']);
@@ -1168,6 +1239,38 @@ describe('the plan', () => {
         else byKey(node, `${what}: the request a checklist was sent on`);
       }
       assert.equal(check.lookups.filter((node) => node['Index Name'] === 'records_inspection_unit').length, 1, what);
+    }
+
+    // And one more round with every lookup a bitmap scan, whose index is named on a node of its own, not the table's:
+    // each lookup is still seen, through the same index.
+    const k = calls + 1;
+    {
+      const what = 'the checklist pointer, as bitmap scans';
+      const [was] = await pdb.adminRows("select rev, data from public.records where company_id = $1 and kind = 'inspection' and id = $2", [e.id, `in_avery_${k}`]);
+      const pointer = change('inspection', `in_avery_${k}`, { ...was.data, mrfId: `mrf_lee_${k}` }, was.rev);
+      const call = await plansOf(e.as.emp_lee, e.id, [pointer], { bitmap: true });
+      assert.deepEqual(call.answer, { accepted: [ok(pointer)], ignored: [] }, what);
+      const statements = statementsOf(call.plans, what);
+      const lookups = statements.flatMap((statement) => statement.lookups);
+      assert.ok(lookups.length >= 2, `${what}: ${lookups.length} lookups seen`);
+      for (const node of lookups) assert.equal(node['Node Type'], 'Bitmap Index Scan', what);
+      for (const { text, lookups: found } of statements) for (const node of found) byKey(node, `${what}, in ${text}`);
+      assert.equal(statements.filter(({ text, lookups: found }) => /for update/i.test(text) && found.length > 0).length, 1, `${what}: the record is held through its key`);
+      assert.deepEqual(statements.filter(({ text }) => /request_backed_change\.company_id/.test(text)).map((statement) => statement.lookups.length), [1], `${what}: the request is looked up by its key`);
+    }
+    {
+      const what = 'the raise, as bitmap scans';
+      const u = `eq_${k}`;
+      const [{ rev }] = await pdb.adminRows("select rev from public.records where company_id = $1 and kind = 'equipment' and id = $2", [e.id, u]);
+      const raise = change('equipment', u, unitOf(u, { status: 'out_of_service' }), rev);
+      const call = await plansOf(e.as.emp_lee, e.id, [raise], { bitmap: true });
+      assert.deepEqual(call.answer, { accepted: [ok(raise)], ignored: [] }, what);
+      const backing = statementsOf(call.plans, what).filter(({ lookups }) => lookups.some((node) => node['Index Name'] === 'records_inspection_unit'));
+      assert.equal(backing.length, 1, `${what}: ${JSON.stringify(call.plans.map((p) => p['Query Text']))}`);
+      for (const node of backing[0].lookups) {
+        assert.equal(node['Node Type'], 'Bitmap Index Scan', what);
+        if (node['Index Name'] !== 'records_inspection_unit') byKey(node, `${what}: the request a checklist was sent on`);
+      }
     }
   });
 });
