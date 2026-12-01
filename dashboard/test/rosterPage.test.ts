@@ -443,10 +443,14 @@ describe('the roster on a server with the link’s two columns, and on one from 
     expect(db.roster[0].employee_id).toBeNull();
     // A row that is not there any more changes nothing, and is not said to be linked.
     await expect(linkRosterRow('row-gone', 'emp_ortiz')).rejects.toThrow('Changing the roster did not work: it was not found. Someone may have changed it. Reload the page.');
-    // Nor is a link someone else made since the page loaded written over.
+    // Nor is a link someone else made since the page loaded written over: the guard writes nothing, and the call says
+    // so in an outcome of its own, not as the row not found.
     serve(true, [{ ...row, employee_id: 'emp_park', person_from: JOINED }], ['emp_ortiz', 'emp_park']);
-    await expect(linkRosterRow(row.id, 'emp_ortiz')).rejects.toThrow('Someone may have changed it. Reload the page.');
+    expect(await linkRosterRow(row.id, 'emp_ortiz')).toBe('linked_since');
     expect(db.roster[0].employee_id).toBe('emp_park');
+    // Linked since to the very person this page would link it to: still not this page's write.
+    serve(true, [{ ...row, employee_id: 'emp_ortiz', person_from: JOINED }], ['emp_ortiz']);
+    expect(await linkRosterRow(row.id, 'emp_ortiz')).toBe('linked_since');
   });
 
   const CHANGED = 'Changing the roster did not work: it was not found. Someone may have changed it. Reload the page.';
@@ -567,9 +571,11 @@ describe('the Roster page and the link from a row to its person', () => {
 
   it('offers Show earlier hours among the changes of a claimed crew row that is linked to someone the page holds, and on no other', () => {
     draw([], []);
-    const shown = (row: RosterRow, people: Employee[] | null = [sam]) =>
-      renderToStaticMarkup(createElement(EarlierHours, { row, people, onYes: () => {} })).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const shown = (row: RosterRow, people: Employee[] | null = [sam], company: Company = PIT) =>
+      renderToStaticMarkup(createElement(EarlierHours, { row, people, company, onYes: () => {} })).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     expect(shown(claimed)).toBe('Show earlier hours');
+    // A company that keeps no time: its phones get no hours or paid leave, earlier or not.
+    expect(shown(claimed, [sam], { ...PIT, timeClock: false })).toBe('');
     // A supervisor's row reads everything already; a row with nothing held back has nothing to show; nor has a server without the columns.
     expect(shown({ ...claimed, role: 'supervisor' })).toBe('');
     expect(shown({ ...claimed, person_from: null })).toBe('');
@@ -649,7 +655,7 @@ describe('the Roster page and the link from a row to its person', () => {
   it('names nobody when the page does not hold the person a row is linked to, and still unlinks it', async () => {
     draw([], []);
     const drawn = (row: RosterRow, people: Employee[] | null) =>
-      renderToStaticMarkup(createElement(LinkedTo, { row, people, onUnlink: () => {} })).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      renderToStaticMarkup(createElement(LinkedTo, { row, people, company: PIT, onUnlink: () => {} })).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     expect(drawn(claimed, [sam])).toBe('Linked to Sam Ortiz in the app. Unlink Ortiz, Sam');
     // Someone taken off the app's roster is still someone the page holds.
     expect(drawn(claimed, [{ ...sam, active: false }])).toBe('Linked to Sam Ortiz in the app. Unlink Ortiz, Sam');
@@ -712,6 +718,58 @@ describe('the Roster page and the link from a row to its person', () => {
     await p.close();
   });
 
+  it('says the row was linked since this page loaded it when Link to meets a link another supervisor wrote, and not that it failed', async () => {
+    const p = await pressable([sam, person('emp_park', 'Lee', 'Park')], [nobodyOn]);
+    // Another supervisor linked the row to Lee Park after this page read it.
+    db.roster[0].employee_id = 'emp_park';
+    await p.press('Link to Sam Ortiz: Ortiz, Sam');
+    expect(db.roster[0].employee_id).toBe('emp_park');
+    expect(p.text()).toContain('The sign-in was not linked: the row was linked since this page loaded it. Load the page again to see to whom.');
+    expect(p.text()).not.toContain('Not saved');
+    expect(p.text()).not.toContain(CHANGED);
+    await p.close();
+  });
+
+  it('at a company that keeps no time, offers no Show earlier hours, and Unlink asks without hours or paid leave', async () => {
+    const SAFETY: Company = { ...PIT, timeClock: false };
+    const lee = person('emp_park', 'Lee', 'Park');
+    const off = { ...rosterRow({ first_name: 'Lee', last_name: 'Park', active: false, user_id: 'user-park', claimed_at: JOINED }), employee_id: 'emp_park', person_from: JOINED };
+    serve(true, [claimed, off], ['emp_ortiz', 'emp_park']);
+    open([sam, lee], [claimed, off], SAFETY, [], { live: true });
+    const p = await drawIn(thePage);
+    await p.press('Change Ortiz, Sam');
+    expect(p.text()).toContain('Linked to Sam Ortiz in the app. Unlink Ortiz, Sam');
+    expect(p.buttons()).not.toContain('Show earlier hours');
+    await p.press('Unlink Ortiz, Sam');
+    expect(p.text()).toContain('Unlink this sign-in from Sam Ortiz? Requests assigned to Sam Ortiz can no longer be worked from it. Unlink Cancel');
+    expect(p.text()).not.toContain('hours and paid leave');
+    await p.press('Cancel');
+    await p.press('Done Ortiz, Sam');
+    // A row taken off keeps its own question, without the hours and paid leave either.
+    await p.check('Show the 1 person taken off');
+    await p.press('Unlink Park, Lee');
+    expect(p.text()).toContain('Unlink this sign-in from Lee Park? It is off the roster. Once it is unlinked, another row can be linked to Lee Park. Unlink Cancel');
+    expect(p.text()).not.toContain('hours and paid leave');
+    await p.press('Cancel');
+    expect(db.roster).toEqual([claimed, off]);
+    await p.close();
+  });
+
+  it('asks on a supervisor’s row that the link counts only once the row is made crew', async () => {
+    const lee = person('emp_park', 'Lee', 'Park', { role: 'supervisor' });
+    const boss = { ...rosterRow({ first_name: 'Lee', last_name: 'Park', role: 'supervisor', user_id: 'user-park', claimed_at: JOINED }), employee_id: 'emp_park', person_from: JOINED };
+    const p = await pressable([sam, lee], [claimed, boss]);
+    await p.press('Change Park, Lee');
+    await p.press('Unlink Park, Lee');
+    expect(p.text()).toContain(
+      'Unlink this sign-in from Lee Park? A supervisor’s phone gets everyone’s records either way; the link counts if this row is made crew. Unlink Cancel',
+    );
+    expect(p.text()).not.toContain('Their phone stops getting');
+    await p.press('Cancel');
+    expect(db.roster).toEqual([claimed, boss]);
+    await p.close();
+  });
+
   it('links the rows it puts on the sign-in roster for people in the app only when the server keeps the link and the app’s roster is loaded', async () => {
     const PUT = 'Put on the sign-in roster: Ortiz, Sam';
     // Two people are on the phones with no row, so the list stays on the page, with what it says, after one is put on.
@@ -761,7 +819,7 @@ describe('the Roster page and the link from a row to its person', () => {
     await p.press('Add to the roster');
     // The row is on, and the link is not: the page says so, and the form is ready for the next person.
     expect(db.roster).toMatchObject([theirs, { first_name: 'Sam', last_name: 'Ortiz', title: 'Crusher', employee_id: null }]);
-    expect(p.text()).toContain('Sam Ortiz is on the roster. In the app already. Sam Ortiz is already linked to another row on the sign-in roster. A person has one row.');
+    expect(p.text()).toContain('Sam Ortiz is on the roster. In the app already. Sam Ortiz is already linked to another row on the sign-in roster. A person has one row: unlink the other one first (show the people taken off when it is off the roster), or take off the row that is a mistake.');
     expect([p.field('First name'), p.field('Last name'), p.field('Job title')]).toEqual(['', '', '']);
     await p.close();
   });
@@ -903,7 +961,7 @@ describe('the Roster page and the link from a row to its person', () => {
     // What the questions on the page are called: each is the group a Confirm puts, named by its aria-label.
     const questions = () => [...document.body.querySelectorAll('span')].filter((el) => el.getAttribute('role') === 'group').map((el) => el.getAttribute('aria-label'));
     // Seen, the button says Unlink alone: the row's name after it is for a screen reader.
-    const html = renderToStaticMarkup(createElement(LinkedTo, { row: claimed, people: [sam], onUnlink: () => {} }));
+    const html = renderToStaticMarkup(createElement(LinkedTo, { row: claimed, people: [sam], company: PIT, onUnlink: () => {} }));
     expect(html).toMatch(/<button[^>]*>Unlink<span class="sr-only"> Ortiz, Sam<\/span><\/button>/);
     const off = { ...rosterRow({ first_name: 'Lee', last_name: 'Park', active: false, user_id: 'user-park', claimed_at: JOINED }), employee_id: 'emp_park', person_from: JOINED };
     const p = await pressable([sam, person('emp_park', 'Lee', 'Park')], [claimed, off]);

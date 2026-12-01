@@ -57,6 +57,7 @@ import {
   EARLIER_ANSWERS,
   earlierHours,
   earlierQuestion,
+  LINKED_SINCE,
   LINKED_UNJOINED,
   linkedElsewhereWords,
   linkedLine,
@@ -79,6 +80,8 @@ import {
   UNLINKED_UNJOINED,
   unlinkOffQuestion,
   unlinkQuestion,
+  unlinkQuestionFor,
+  unlinkSupervisorQuestion,
   WRITTEN_ALIKE,
   writtenAlike,
   type Ids,
@@ -979,7 +982,7 @@ describe('linking a sign-in row to its person', () => {
     const taken = writes({ link: () => 'taken' }, LINKED);
     expect(await addPeople(taken.io, both([ortiz]), [{ ...sam, plan: { kind: 'in_app', person: ortiz } }], ids())).toEqual({
       tone: 'warn',
-      text: 'Sam Ortiz is on the roster. In the app already. Sam Ortiz is already linked to another row on the sign-in roster. A person has one row.',
+      text: 'Sam Ortiz is on the roster. In the app already. Sam Ortiz is already linked to another row on the sign-in roster. A person has one row: unlink the other one first (show the people taken off when it is off the roster), or take off the row that is a mistake.',
       written: true,
     });
     const gone = writes({ link: () => 'no_person' }, LINKED);
@@ -988,7 +991,7 @@ describe('linking a sign-in row to its person', () => {
       text: `Sam Ortiz is on the roster. ${PEOPLE_SAVED} Sam Ortiz is no longer on the app’s roster, so the sign-in was not linked. Load the page again.`,
       written: true,
     });
-    expect(linkedElsewhereWords('Sam Ortiz')).toBe('Sam Ortiz is already linked to another row on the sign-in roster. A person has one row.');
+    expect(linkedElsewhereWords('Sam Ortiz')).toBe('Sam Ortiz is already linked to another row on the sign-in roster. A person has one row: unlink the other one first (show the people taken off when it is off the roster), or take off the row that is a mistake.');
     expect(personGoneWords('Sam Ortiz')).toBe('Sam Ortiz is no longer on the app’s roster, so the sign-in was not linked. Load the page again.');
   });
 
@@ -1008,7 +1011,7 @@ describe('linking a sign-in row to its person', () => {
     // A row of that server, joined on and with its one person in the app: no Link to, no Show earlier hours, no link to see or undo.
     const row = rosterRow({ first_name: 'Sam', last_name: 'Ortiz', title: 'Crusher', user_id: 'user-ortiz', claimed_at: JOINED });
     expect(linkOffer([row], row, matchRows([row], [ortiz]).get(row.id), [ortiz])).toBeNull();
-    expect(earlierHours([ortiz], row)).toBeNull();
+    expect(earlierHours([ortiz], row, PIT)).toBeNull();
     expect(rowLink([ortiz], row)).toBeNull();
     // Link to, pressed on a page that still showed it, writes nothing there either.
     expect(await linkTo(before.io, both([ortiz], [row]), row, ortiz)).toBeNull();
@@ -1418,6 +1421,35 @@ describe('linking a sign-in row to its person', () => {
     const open = { ...row, user_id: null, claimed_at: null, person_from: null };
     expect(await linkTo(writes({}, LINKED).io, both([ortiz], [open]), open, ortiz)).toEqual({ tone: 'ok', text: LINKED_UNJOINED });
     expect(LINKED_UNJOINED).toBe('Saved. It counts once someone joins on this row.');
+  });
+
+  it('says the row was linked since this page loaded it when the guard wrote nothing, never that the change failed, and never points to Link to', async () => {
+    expect(LINKED_SINCE).toBe('The sign-in was not linked: the row was linked since this page loaded it. Load the page again to see to whom.');
+    // Another supervisor linked the row after this page loaded it, and the write's guard wrote nothing over it.
+    const since = () => writes({ link: () => 'linked_since' }, LINKED);
+    const row = unlinked({ first_name: 'Sam', last_name: 'Ortiz', user_id: 'user-ortiz', claimed_at: JOINED, person_from: JOINED });
+    const open = unlinked({ first_name: 'Sam', last_name: 'Ortiz' });
+    const joined = unlinked({ first_name: 'Lee', last_name: 'Park', user_id: 'user-park', claimed_at: JOINED, person_from: JOINED });
+    const told = [
+      // Link to.
+      await linkTo(since().io, both([ortiz], [row]), row, ortiz),
+      // An addition, a change, an addition finished from its row, a request let in on a new row and rows put on for
+      // people the app has: each was made, and the link alone was not, which is not this page's to write now.
+      await addPeople(since().io, both([]), [sam], ids('emp_new1')),
+      await changeRow(since().io, both([ortiz], [row]), row, { role: 'supervisor' }, 'Sam Ortiz is now a supervisor.'),
+      await addToApp(since().io, both([], [open]), open, planAdd(both([], [open]), rowPerson(open), open.id), undefined, ids('emp_new2')),
+      await letInOnNewRow(since().io, both([], [joined]), joined, ids('emp_park')),
+      await linkNewRows(since().io, both([ortiz]), [open], [ortiz]),
+    ];
+    expect(told).toEqual([
+      { tone: 'warn', text: LINKED_SINCE },
+      { tone: 'warn', text: `Sam Ortiz is on the roster. ${PEOPLE_SAVED} ${LINKED_SINCE}`, written: true },
+      { tone: 'warn', text: `Sam Ortiz is now a supervisor. ${PEOPLE_SAVED} ${LINKED_SINCE}` },
+      { tone: 'warn', text: `Sam Ortiz is on the app’s roster. ${PEOPLE_SAVED} ${LINKED_SINCE}` },
+      { tone: 'warn', text: `Lee Park is let in, and on the app’s roster. ${PEOPLE_SAVED} ${LINKED_SINCE}` },
+      { tone: 'warn', text: LINKED_SINCE },
+    ]);
+    for (const said of told) expect(said?.text).not.toMatch(/Link to|not saved|did not work|was added/i);
   });
 
   it('writes no link from Link to that the page’s own matching does not give the row, nor on either of two rows written alike', async () => {
@@ -1987,6 +2019,33 @@ describe('a link that is seen and undone', () => {
     );
   });
 
+  it('asks without hours or paid leave at a company that keeps no time, and on a supervisor’s row says the link counts once it is crew', () => {
+    const SAFETY: Company = { ...PIT, timeClock: false };
+    // Phones of a company that keeps no time get no hours or paid leave, so neither question speaks of them.
+    expect(unlinkQuestion('Sam Ortiz', false)).toBe('Unlink this sign-in from Sam Ortiz? Requests assigned to Sam Ortiz can no longer be worked from it.');
+    expect(unlinkQuestion(null, false)).toBe('Unlink this sign-in from that person? Requests assigned to that person can no longer be worked from it.');
+    expect(unlinkOffQuestion('Sam Ortiz', false)).toBe('Unlink this sign-in from Sam Ortiz? It is off the roster. Once it is unlinked, another row can be linked to Sam Ortiz.');
+    expect(unlinkOffQuestion(null, false)).toBe('Unlink this sign-in from that person? It is off the roster. Once it is unlinked, another row can be linked to that person.');
+    // A supervisor's phone gets everyone's records whether the row is linked or not.
+    expect(unlinkSupervisorQuestion('Lee Park')).toBe(
+      'Unlink this sign-in from Lee Park? A supervisor’s phone gets everyone’s records either way; the link counts if this row is made crew.',
+    );
+    expect(unlinkSupervisorQuestion(null)).toBe(
+      'Unlink this sign-in from that person? A supervisor’s phone gets everyone’s records either way; the link counts if this row is made crew.',
+    );
+    // Which one the page asks, by the row and the company.
+    const boss = { ...linked, role: 'supervisor' as const };
+    expect(unlinkQuestionFor(linked, 'Sam Ortiz', PIT)).toBe(unlinkQuestion('Sam Ortiz'));
+    expect(unlinkQuestionFor(linked, 'Sam Ortiz', SAFETY)).toBe(unlinkQuestion('Sam Ortiz', false));
+    expect(unlinkQuestionFor(boss, 'Sam Ortiz', PIT)).toBe(unlinkSupervisorQuestion('Sam Ortiz'));
+    expect(unlinkQuestionFor(boss, null, SAFETY)).toBe(unlinkSupervisorQuestion(null));
+    // A row taken off asks its own question, a supervisor's included: its account reads nothing of the company.
+    for (const row of [{ ...linked, active: false }, { ...boss, active: false }]) {
+      expect(unlinkQuestionFor(row, 'Sam Ortiz', PIT)).toBe(unlinkOffQuestion('Sam Ortiz'));
+      expect(unlinkQuestionFor(row, 'Sam Ortiz', SAFETY)).toBe(unlinkOffQuestion('Sam Ortiz', false));
+    }
+  });
+
   it('takes the link off the row for the person the page showed, and says phones get it only when an account holds the row', async () => {
     const w = writes({}, LINKED);
     expect(await unlink(w.io, linked)).toEqual({ tone: 'ok', text: PEOPLE_SAVED });
@@ -2015,23 +2074,25 @@ describe('showing earlier hours', () => {
   const claimed = rosterRow({ first_name: 'Sam', last_name: 'Ortiz', user_id: 'user-ortiz', claimed_at: FROM, employee_id: 'emp_ortiz', person_from: FROM });
 
   it('is offered on a claimed crew row that is linked and reads its person’s hours only from a time on', () => {
-    expect(earlierHours([ortiz], claimed)).toEqual({ name: 'Sam Ortiz', from: FROM });
+    expect(earlierHours([ortiz], claimed, PIT)).toEqual({ name: 'Sam Ortiz', from: FROM });
     // It is about the person the row is linked to, however the row writes their name.
-    expect(earlierHours([quinn], { ...claimed, first_name: 'Riley', last_name: 'Quinn', employee_id: 'emp_quinn' })).toEqual({ name: 'Riley J Quinn', from: FROM });
+    expect(earlierHours([quinn], { ...claimed, first_name: 'Riley', last_name: 'Quinn', employee_id: 'emp_quinn' }, PIT)).toEqual({ name: 'Riley J Quinn', from: FROM });
     // Someone taken off the app's roster is still someone the page holds.
-    expect(earlierHours([{ ...ortiz, active: false }], claimed)).toEqual({ name: 'Sam Ortiz', from: FROM });
+    expect(earlierHours([{ ...ortiz, active: false }], claimed, PIT)).toEqual({ name: 'Sam Ortiz', from: FROM });
     // The question names whose hours the write opens: a person the page does not hold cannot be named, and is offered nothing.
-    expect(earlierHours([], claimed)).toBeNull();
-    expect(earlierHours([park], claimed)).toBeNull();
+    expect(earlierHours([], claimed, PIT)).toBeNull();
+    expect(earlierHours([park], claimed, PIT)).toBeNull();
     // Nor with the records not loaded.
-    expect(earlierHours(null, claimed)).toBeNull();
+    expect(earlierHours(null, claimed, PIT)).toBeNull();
     // A supervisor's row reads everything already.
-    expect(earlierHours([ortiz], { ...claimed, role: 'supervisor' })).toBeNull();
+    expect(earlierHours([ortiz], { ...claimed, role: 'supervisor' }, PIT)).toBeNull();
     // Not linked; nobody joined; shown already; taken off.
-    expect(earlierHours([ortiz], { ...claimed, employee_id: null })).toBeNull();
-    expect(earlierHours([ortiz], { ...claimed, user_id: null, claimed_at: null })).toBeNull();
-    expect(earlierHours([ortiz], { ...claimed, person_from: null })).toBeNull();
-    expect(earlierHours([ortiz], { ...claimed, active: false })).toBeNull();
+    expect(earlierHours([ortiz], { ...claimed, employee_id: null }, PIT)).toBeNull();
+    expect(earlierHours([ortiz], { ...claimed, user_id: null, claimed_at: null }, PIT)).toBeNull();
+    expect(earlierHours([ortiz], { ...claimed, person_from: null }, PIT)).toBeNull();
+    expect(earlierHours([ortiz], { ...claimed, active: false }, PIT)).toBeNull();
+    // A company that keeps no time: its phones get no hours or paid leave, earlier or not.
+    expect(earlierHours([ortiz], claimed, { ...PIT, timeClock: false })).toBeNull();
   });
 
   it('asks first, with the day the sign-in reads from', () => {

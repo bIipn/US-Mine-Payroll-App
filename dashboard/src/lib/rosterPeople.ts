@@ -198,8 +198,15 @@ const notLinkedAfter = (name: string, why: string) => `The sign-in was not linke
 /** Said when someone was added and their row's link was not written: the add is not undone, and is not said to have failed. */
 export const notLinkedWords = (name: string, why: string) => `${name} was added. ${notLinkedAfter(name, why)}`;
 
-/** Another row of the company names the person already (the server keeps one row to a person). */
-export const linkedElsewhereWords = (name: string) => `${name} is already linked to another row on the sign-in roster. A person has one row.`;
+/** Another row of the company names the person already (the server keeps one row to a person), and what to do about it. */
+export const linkedElsewhereWords = (name: string) =>
+  `${name} is already linked to another row on the sign-in roster. A person has one row: unlink the other one first (show the people taken off when it is off the roster), or take off the row that is a mistake.`;
+
+/**
+ * Said when the link's own guard wrote nothing: the page loaded the row naming nobody, and another supervisor linked
+ * it since. It is not said as a change that failed, and does not point to Link to, which the row no longer offers.
+ */
+export const LINKED_SINCE = 'The sign-in was not linked: the row was linked since this page loaded it. Load the page again to see to whom.';
 
 /** The server has no live person of that id in the company: the page is behind. */
 export const personGoneWords = (name: string) => `${name} is no longer on the app’s roster, so the sign-in was not linked. Load the page again.`;
@@ -212,21 +219,46 @@ export const UNLINK = 'Unlink';
 
 export const UNLINK_ANSWERS = { yes: 'Unlink', no: 'Cancel' } as const;
 
-/** Asked before a row's link is taken off: `name` is the person it is linked to, or `null` when the page does not hold them. */
-export const unlinkQuestion = (name: string | null) => {
+/**
+ * Asked before a row's link is taken off: `name` is the person it is linked to, or `null` when the page does not hold
+ * them. `hours` is false at a company that keeps no time, whose phones get no hours or paid leave to stop getting.
+ */
+export const unlinkQuestion = (name: string | null, hours = true) => {
   const who = name ?? 'that person';
-  return `Unlink this sign-in from ${who}? Their phone stops getting ${who}’s hours and paid leave, and requests assigned to ${who} can no longer be worked from it.`;
+  return hours
+    ? `Unlink this sign-in from ${who}? Their phone stops getting ${who}’s hours and paid leave, and requests assigned to ${who} can no longer be worked from it.`
+    : `Unlink this sign-in from ${who}? Requests assigned to ${who} can no longer be worked from it.`;
 };
 
 /**
  * Asked instead before the link of a row taken off is taken off. An account whose row is taken off reads nothing of
  * the company, so no phone stops getting anything; what Unlink does there is let another row name the person, since
- * the server keeps one row to a person, rows taken off included. `name` as for `unlinkQuestion`.
+ * the server keeps one row to a person, rows taken off included. `name` and `hours` as for `unlinkQuestion`.
  */
-export const unlinkOffQuestion = (name: string | null) => {
+export const unlinkOffQuestion = (name: string | null, hours = true) => {
   const who = name ?? 'that person';
-  return `Unlink this sign-in from ${who}? It is off the roster, so no phone gets ${who}’s hours and paid leave through it now. Once it is unlinked, another row can be linked to ${who}.`;
+  return hours
+    ? `Unlink this sign-in from ${who}? It is off the roster, so no phone gets ${who}’s hours and paid leave through it now. Once it is unlinked, another row can be linked to ${who}.`
+    : `Unlink this sign-in from ${who}? It is off the roster. Once it is unlinked, another row can be linked to ${who}.`;
 };
+
+/**
+ * Asked instead before the link of a supervisor's row on the roster is taken off: a supervisor's phone gets
+ * everyone's records whatever the link says, which counts only once the row is crew. `name` as for `unlinkQuestion`.
+ */
+export const unlinkSupervisorQuestion = (name: string | null) =>
+  `Unlink this sign-in from ${name ?? 'that person'}? A supervisor’s phone gets everyone’s records either way; the link counts if this row is made crew.`;
+
+/**
+ * The question Unlink asks of a row as the page holds it: a row taken off asks `unlinkOffQuestion`, a supervisor's
+ * row on the roster `unlinkSupervisorQuestion`, and any other `unlinkQuestion`; at a company that keeps no time
+ * (`keepsTime`), neither speaks of hours or paid leave.
+ */
+export function unlinkQuestionFor(row: Pick<RosterRow, 'active' | 'role'>, name: string | null, company: Company): string {
+  const hours = keepsTime(company);
+  if (!row.active) return unlinkOffQuestion(name, hours);
+  return row.role === 'supervisor' ? unlinkSupervisorQuestion(name) : unlinkQuestion(name, hours);
+}
 
 /** The button, and the answers to its question. */
 export const SHOW_EARLIER = 'Show earlier hours';
@@ -974,9 +1006,10 @@ interface Wanted {
 /**
  * What came of one link the gate was asked for: written; passed over, with nothing written and nothing to say (the
  * page's matching does not give the row that person, the row names someone already, or the server has no such
- * column); one of the server's two refusals; or a write that failed, with the page's words for why.
+ * column); one of the server's two refusals; the write's own guard writing nothing because the row was linked since
+ * the page loaded it (`linked_since`); or a write that failed, with the page's words for why.
  */
-type LinkOutcome = 'linked' | 'passed' | 'taken' | 'no_person' | { failed: string };
+type LinkOutcome = 'linked' | 'passed' | 'taken' | 'no_person' | 'linked_since' | { failed: string };
 
 /**
  * Whether a phone joined on the row would take its sign-in for this person: the phone's own rule (`signInPerson`),
@@ -1046,6 +1079,8 @@ async function linkWanted(io: PeopleWrites, now: Pick<Rosters, 'people' | 'rows'
     if (outcome === 'passed') return { wrote: false };
     if (outcome === 'taken') return { wrote: false, said: linkedElsewhereWords(name) };
     if (outcome === 'no_person') return { wrote: false, said: personGoneWords(name) };
+    // Linked since by someone else: not a failure, and not one Link to finishes, so it never says the person was added and the link was not.
+    if (outcome === 'linked_since') return { wrote: false, said: LINKED_SINCE };
     // A failed write, in the page's words for one, without their last full stop.
     const why = outcome.failed.replace(/[.\s]+$/, '');
     const added = !!wanted[i].added;
@@ -1137,7 +1172,8 @@ export function linkHeldOff(rows: readonly RosterRow[], row: RosterRow, match: R
  * row an account holds, phones get it; on one nobody has joined on, it counts once someone does. Null when nothing
  * was written and there is nothing to say: the server has no such column, the page's own matching does not give the
  * row this person, another active row is written exactly like it, or a phone joined on it would not take its sign-in
- * for them; the page draws the row again as it now is.
+ * for them; the page draws the row again as it now is. A row another supervisor linked after the page loaded it is
+ * not written over, and says so (`LINKED_SINCE`), not as a change that failed.
  */
 export async function linkTo(io: PeopleWrites, rosters: Pick<Rosters, 'people' | 'rows'>, row: RosterRow, person: Employee): Promise<Told | null> {
   const [outcome] = await linkRows(io, rosters, [{ row, person }]);
@@ -1145,6 +1181,7 @@ export async function linkTo(io: PeopleWrites, rosters: Pick<Rosters, 'people' |
   if (outcome === 'linked') return { tone: 'ok', text: row.user_id ? PEOPLE_SAVED : LINKED_UNJOINED };
   if (outcome === 'taken') return { tone: 'bo', text: linkedElsewhereWords(name) };
   if (outcome === 'no_person') return { tone: 'bo', text: personGoneWords(name) };
+  if (outcome === 'linked_since') return { tone: 'warn', text: LINKED_SINCE };
   return typeof outcome === 'object' ? { tone: 'bo', text: outcome.failed } : null;
 }
 
@@ -1199,9 +1236,11 @@ export async function unlink(io: PeopleWrites, row: Pick<RosterRow, 'id' | 'user
  * is offered on a crew row an account holds that is linked to its person and reads their time and leave only
  * from a time on (`person_from`, set when the account joined). A supervisor's row reads everything already. The
  * question names whose hours the write opens, so it is offered only when the page holds the person the row is
- * linked to: not with the records not loaded (`people` null), nor for a person the page does not have.
+ * linked to: not with the records not loaded (`people` null), nor for a person the page does not have. A company
+ * that keeps no time (`keepsTime`) has no hours or paid leave to show, and is offered nothing.
  */
-export function earlierHours(people: readonly Employee[] | null, row: RosterRow): { name: string; from: string } | null {
+export function earlierHours(people: readonly Employee[] | null, row: RosterRow, company: Company): { name: string; from: string } | null {
+  if (!keepsTime(company)) return null;
   if (!row.active || !row.user_id || row.role !== 'employee' || !row.employee_id || !row.person_from) return null;
   const person = people?.find((e) => e.id === row.employee_id);
   return person ? { name: personName(person), from: row.person_from } : null;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
-import { keepsTime } from '@app/domain/company';
+import { keepsTime, type Company } from '@app/domain/company';
 import { cleanText, titleCase, type PersonName } from '@app/domain/roster';
 import type { Employee, Role } from '@app/domain/types';
 import { fmtDateTime } from '@app/util/format';
@@ -74,8 +74,7 @@ import {
   unlink,
   UNLINK,
   UNLINK_ANSWERS,
-  unlinkOffQuestion,
-  unlinkQuestion,
+  unlinkQuestionFor,
   WRITTEN_ALIKE,
   writtenAlike,
   type AddPlan,
@@ -597,7 +596,7 @@ function RosterTable() {
                       // changes do (Put back on alone keeps to the right, as a row's last button does), and a long name
                       // in them breaks where it must rather than widen the table past its frame.
                       <div className="row-end" style={{ flexWrap: 'wrap', textAlign: 'left', overflowWrap: 'anywhere', justifyContent: row.employee_id ? 'flex-start' : undefined }}>
-                        <LinkedTo row={row} people={app.known ? app.people : null} onUnlink={() => tell(() => unlink(app.io, row))} />
+                        <LinkedTo row={row} people={app.known ? app.people : null} company={ctx.shaped.company} onUnlink={() => tell(() => unlink(app.io, row))} />
                         <Button kind="line" small busy={busy} onClick={() => void once(() => tell(() => changeRow(app.io, app.rosters, row, { active: true }, `${firstLast(row)} is back on the roster.`)))}>
                           Put back on<span className="sr-only"> {rowName(row)}</span>
                         </Button>
@@ -722,7 +721,7 @@ function RowChanges({ row, me, lastSupervisor, app, person, signIn, reloadSignIn
             />
           )
         ) : null}
-        <EarlierHours row={row} people={held} onYes={() => tell(() => showEarlier(app.io, row))} />
+        <EarlierHours row={row} people={held} company={ctx.shaped.company} onYes={() => tell(() => showEarlier(app.io, row))} />
         {lastSupervisor ? (
           <Button kind="danger" small disabled>Take off</Button>
         ) : (
@@ -739,7 +738,7 @@ function RowChanges({ row, me, lastSupervisor, app, person, signIn, reloadSignIn
           />
         )}
       </div>
-      <LinkedTo row={row} people={held} onUnlink={() => tell(() => unlink(app.io, row))} />
+      <LinkedTo row={row} people={held} company={ctx.shaped.company} onUnlink={() => tell(() => unlink(app.io, row))} />
       <SignInTools row={row} signIn={signIn} inviting={inviting} setInviting={setInviting} onChanged={reloadSignIns} />
       {lastSupervisor ? <p className="small muted">{onlyOne}</p> : null}
     </div>
@@ -791,10 +790,10 @@ export function AccountCell({ signIn, claimedAt, now, children }: { signIn: Rost
  * Show earlier hours, among a row's changes: on a crew row an account holds that is linked to a person the page
  * holds, and reads their hours and leave only from the day it joined (`earlierHours`). It lets that account read what
  * was recorded for the person before then, so the page asks first, naming whose hours they are. `people` is null
- * while the app's roster is not loaded.
+ * while the app's roster is not loaded. A company that keeps no time (`company`) is offered nothing.
  */
-export function EarlierHours({ row, people, onYes }: { row: RosterRow; people: readonly Employee[] | null; onYes: () => unknown }) {
-  const earlier = earlierHours(people, row);
+export function EarlierHours({ row, people, company, onYes }: { row: RosterRow; people: readonly Employee[] | null; company: Company; onYes: () => unknown }) {
+  const earlier = earlierHours(people, row, company);
   if (!earlier) return null;
   return <Confirm small label={SHOW_EARLIER} question={earlierQuestion(earlier.name, earlier.from)} yes={EARLIER_ANSWERS.yes} no={EARLIER_ANSWERS.no} onYes={onYes} />;
 }
@@ -802,14 +801,16 @@ export function EarlierHours({ row, people, onYes }: { row: RosterRow; people: r
 /**
  * Among a linked row's changes, whoever holds the row: whom it is linked to, and Unlink, asked first. The person is
  * named as the page holds them; with them not held, or the app's roster not loaded (`people` null), the line and the
- * question say so without a name. On a row taken off, whose account reads nothing, the question says what Unlink does
- * there (`unlinkOffQuestion`). A row that names nobody, or comes from a server without the column, shows nothing.
- * Unlink and its question are named for the row, for a screen reader, as the row's other buttons are.
+ * question say so without a name. The question says only what Unlink does there (`unlinkQuestionFor`): on a row taken
+ * off, whose account reads nothing, that another row can be linked to the person; on a supervisor's row, that the link
+ * counts once it is crew; and at a company that keeps no time (`company`), nothing of hours or paid leave. A row that
+ * names nobody, or comes from a server without the column, shows nothing. Unlink and its question are named for the
+ * row, for a screen reader, as the row's other buttons are.
  */
-export function LinkedTo({ row, people, onUnlink }: { row: RosterRow; people: readonly Employee[] | null; onUnlink: () => unknown }) {
+export function LinkedTo({ row, people, company, onUnlink }: { row: RosterRow; people: readonly Employee[] | null; company: Company; onUnlink: () => unknown }) {
   const link = rowLink(people, row);
   if (!link) return null;
-  const question = row.active ? unlinkQuestion(link.name) : unlinkOffQuestion(link.name);
+  const question = unlinkQuestionFor(row, link.name, company);
   return (
     <div className="row">
       <span className="small">{linkedLine(link.name)}</span>

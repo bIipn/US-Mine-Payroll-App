@@ -265,9 +265,11 @@ export async function deleteRosterRow(id: string): Promise<void> {
  * What writing which person a roster row is for came to. `no_column`: the server does not have the column yet,
  * so nothing was written and there is nothing to say. `taken`: another row of the company names the person
  * already, and a person has one row (`roster_one_row_per_person`, 23505). `no_person`: the id names no live
- * person of the company (the trigger `roster_person_link`). Any other failure is thrown, as every call here throws it.
+ * person of the company (the trigger `roster_person_link`). `linked_since`: the row names someone now, though the
+ * page loaded it naming nobody, so the write's guard wrote nothing over that link. Any other failure is thrown, as
+ * every call here throws it.
  */
-export type Linked = 'linked' | 'no_column' | 'taken' | 'no_person';
+export type Linked = 'linked' | 'no_column' | 'taken' | 'no_person' | 'linked_since';
 
 /** A column the table does not have: PostgREST's answer to one written, and Postgres's own to one asked for. */
 const noSuchColumn = (code: unknown) => code === 'PGRST204' || code === '42703';
@@ -279,7 +281,8 @@ const noRowChanged = (data: unknown) => !Array.isArray(data) || data.length === 
  * Say which person in the app a roster row is for (`employee_id`), in a write of its own. Only a supervisor
  * writes it; the server keeps one row to a person and refuses an id that names no live person of the company.
  * It is written only onto a row that names nobody: a link someone else made since the page loaded is never
- * written over, and the row then counts as changed.
+ * written over. When that guard writes nothing, the row is read again: one that names someone now is
+ * `linked_since`, and one that is not there counts as changed.
  */
 export async function linkRosterRow(id: string, employeeId: string): Promise<Linked> {
   const { data, error } = await supabase.from('roster').update({ employee_id: employeeId }).eq('id', id).is('employee_id', null).select('id');
@@ -290,8 +293,22 @@ export async function linkRosterRow(id: string, employeeId: string): Promise<Lin
     if (code === '22023' && typeof message === 'string' && message.includes('No such person in this company')) return 'no_person';
     throw dataProblem(error, 'Changing the roster');
   }
-  if (noRowChanged(data)) throw dataProblem({ code: 'PT404' }, 'Changing the roster');
+  if (noRowChanged(data)) {
+    if (await linkedNow(id)) return 'linked_since';
+    throw dataProblem({ code: 'PT404' }, 'Changing the roster');
+  }
   return 'linked';
+}
+
+/** Whether a roster row names a person now, as the server holds it: false when it is not there or cannot be read. */
+async function linkedNow(id: string): Promise<boolean> {
+  try {
+    const { data, error } = await supabase.from('roster').select('employee_id').eq('id', id);
+    if (error || !Array.isArray(data) || data.length === 0) return false;
+    return typeof (data[0] as { employee_id?: unknown }).employee_id === 'string';
+  } catch {
+    return false;
+  }
 }
 
 /** What taking a row's link off came to. `no_column`: the server does not have the column yet, so there was no link, and nothing is said. */
