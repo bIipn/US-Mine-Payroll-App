@@ -270,8 +270,9 @@ describe('what a person is told about their records', () => {
     expect(syncWords({ ...base, waiting: 1, stuck: 1 }, at)).toMatchObject({ title: '1 record cannot be sent', warn: true });
   });
 
-  it('says to update the app when what waits waits for what the phone could not read from the company', () => {
-    const toRead = 'They wait for what this phone could not read from the company. Update the app.';
+  it('gives no time for sending what waits for records from the company that could not be read', () => {
+    // The line under it, about the company's records, says which could not be read and what to do (receiveWords).
+    const toRead = 'They stay saved on this phone until the server has them.';
     expect(syncWords({ ...base, waiting: 2, unread: 2 }, at)).toEqual({ title: '2 records waiting', sub: toRead, done: false, warn: true });
     // With a record the server will not take as it is beside them, the same.
     expect(syncWords({ ...base, waiting: 3, unread: 2, stuck: 1 }, at).sub).toBe(toRead);
@@ -658,6 +659,16 @@ describe('what the records row says about the company’s records', () => {
     // Ahead of the words for records still on their way.
     expect(receiveWords({ ...four, unreadable: 1, caughtUpAt: null }, at)?.line).toMatch(/^1 record from the company could not be read/);
     expect(receiveWords({ ...base, unreadable: 1, wholeAt: null }, at)?.line).toMatch(/^1 record from the company could not be read/);
+  });
+
+  it('says once, in this line’s words, what to do when records wait for ones from the company that could not be read', () => {
+    const status: SyncStatus = { online: true, server: true, waiting: 2, unread: 2, sending: false, lastSentAt: 1, failed: false, trouble: null, problem: null, stuck: 0, notTaken: 0 };
+    // The records row as More and Company account show it: what goes to the company, then what comes from it.
+    const records = syncWords(status, at);
+    const row = `${records.sub}\n${receiveWords({ ...base, unreadable: 1 }, at)!.line}`;
+    expect(records).toMatchObject({ title: '2 records waiting', warn: true });
+    expect(row).toBe('They stay saved on this phone until the server has them.\n1 record from the company could not be read on this phone. Update the app; if that does not fix it, tell the office.');
+    expect(row.match(/Update the app/g)).toHaveLength(1);
   });
 
   it('while only the four kinds are read, says what it said before every kind came', () => {

@@ -256,7 +256,7 @@ it('does not keep it blocked by a change whose row this version could not read, 
     // 'waiting' until the app was updated. Now it stays on the phone, the screen says to update the app first to send
     // it, and the deletion goes ahead.
     expect({ blockers: plan.blockers.map((b) => b.kind), result: result.ok ? 'deleted' : result.reason }).toEqual({ blockers: [], result: 'deleted' });
-    expect(plan.warnings).toEqual(['1 record waits for what this phone could not read from Test Pit A, so it stays on this phone. Update the app first to send it.']);
+    expect(plan.warnings).toEqual(['1 record waits for records from Test Pit A that could not be read on this phone. It stays on this phone; update the app first to send it.']);
     // It is counted as waiting, and apart, as waiting for what the phone could not read.
     expect({ waiting: status.waiting, unread: status.unread, stuck: status.stuck }).toEqual({ waiting: 1, unread: 1, stuck: 0 });
   } finally {

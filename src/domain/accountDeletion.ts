@@ -276,8 +276,11 @@ function waitsToRead(sync: { waiting: number; stuck: number; trouble: SendTroubl
   return Math.min(sync.unread ?? 0, Math.max(0, sync.waiting - sync.stuck));
 }
 
-/** What waits for what this phone could not read from the company, and how much: the same words wherever they are said. */
-const toReadWords = (n: number, company: string) => `${n === 1 ? '1 record waits' : `${n} records wait`} for what this phone could not read from ${company}`;
+/**
+ * What waits for records from the company that could not be read on this phone, and how much: in the records row's
+ * words for them (receiveWords), and the same wherever they are said.
+ */
+const toReadWords = (n: number, company: string) => `${n === 1 ? '1 record waits' : `${n} records wait`} for records from ${company} that could not be read on this phone`;
 
 /**
  * Of what waits on this phone, what a round could still send: nothing while its sign-in is off the
@@ -513,7 +516,7 @@ export function deletionPlan(input: DeletionInput): DeletionPlan {
   // from the company, until the app is updated, and what cannot be sent at all.
   const toRead = sendsWithIt ? waitsToRead(sync) : 0;
   if (toRead > 0) {
-    warnings.push(`${toReadWords(toRead, company)}, so ${toRead === 1 ? 'it stays' : 'they stay'} on this phone. Update the app first to send ${toRead === 1 ? 'it' : 'them'}.`);
+    warnings.push(`${toReadWords(toRead, company)}. ${toRead === 1 ? 'It stays' : 'They stay'} on this phone; update the app first to send ${toRead === 1 ? 'it' : 'them'}.`);
   }
   const unsendable = sendsWithIt ? sync.waiting - canSend - toRead : 0;
   if (unsendable > 0) {

@@ -694,8 +694,9 @@ export function syncWords(status: SyncStatus, time: (ms: number) => string): { t
   if (stuck && stuck >= waiting) {
     return say(`${records(stuck)} cannot be sent`, 'The server will not take them as they are. They stay saved on this phone. Tell your supervisor.', false, true);
   }
-  // What waits for what the phone could not read from the company goes only once the app can read it.
-  if (unread && unread + stuck >= waiting) return say(count!, 'They wait for what this phone could not read from the company. Update the app.', false, true);
+  // What waits for records from the company that could not be read on this phone goes only once those can be read, so
+  // this line gives no time. The line under it, about the company's records (receiveWords), says which and what to do.
+  if (unread && unread + stuck >= waiting) return say(count!, 'They stay saved on this phone until the server has them.', false, true);
   if (failed) {
     return say(count!, trouble === 'server' && problem ? `${problem} The phone tries again by itself.` : 'The server could not be reached. The phone tries again by itself.');
   }

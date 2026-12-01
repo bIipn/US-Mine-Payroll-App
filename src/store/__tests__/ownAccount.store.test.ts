@@ -255,9 +255,9 @@ describe('forgetting the phone', () => {
   const refused = (title: string, body: string) => ({ ok: false, error: `${title}. ${body}`, blockers: [expect.objectContaining({ title, body })], warnings: [] });
   const NOT_SENT = (n: number) =>
     refused(`${n === 1 ? '1 record has' : `${n} records have`} not reached Test Pit A yet`, 'They are sent before this phone is signed out, so the company has them.');
-  /** What waits for what this phone could not read from the company: no round sends it until the app is updated. */
+  /** What waits for records from the company that could not be read on this phone: no round sends it until the app is updated. */
   const TO_READ = (n: number) =>
-    refused(`${n === 1 ? '1 record waits' : `${n} records wait`} for what this phone could not read from Test Pit A`, `Update the app. Once ${n === 1 ? 'it is' : 'they are'} sent, sign out.`);
+    refused(`${n === 1 ? '1 record waits' : `${n} records wait`} for records from Test Pit A that could not be read on this phone`, `Update the app. Once ${n === 1 ? 'it is' : 'they are'} sent, sign out.`);
 
   it('forgetting the phone waits until everything has reached the company, then empties it', () => {
     const { useStore, g } = leesPhone();
