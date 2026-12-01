@@ -2,10 +2,10 @@
 // phone in the company made. A danger from any work area comes first, whoever found it: ahead of the red-tag
 // requests, the lunch alerts and the missing clock-outs. The other open conditions come after those, and
 // then the Bad Orders on equipment checklists that are not corrected yet, a hazard first: five of them,
-// and a row that opens the safety log for the rest. A boundary that is not set is one of the time clock's
-// rows, so it comes with them. A company that keeps no time has no lunch alerts and no missing clock-outs,
-// and nothing about safety is hidden by that. The request queue marks a request number that two phones gave
-// out. Everyone and everything here is made up.
+// and a row that lists the rest in place, each with its checklist a tap away. A boundary that is not set is
+// one of the time clock's rows, so it comes with them. A company that keeps no time has no lunch alerts and
+// no missing clock-outs, and nothing about safety is hidden by that. The request queue marks a request
+// number that two phones gave out. Everyone and everything here is made up.
 import type { ConditionMark, ExamDraft, RowMark } from '../../../domain/areaExam';
 import type { AreaExam, AreaSheet, Employee, Equipment, Inspection, InspectionAnswer, Mrf, Shift } from '../../../domain/types';
 
@@ -292,12 +292,71 @@ it('lists open Bad Orders on checklists from every phone, a hazard first, after 
   // One sent on a request that is still open says maintenance has it.
   expect(words(hose)).toContain('With maintenance');
 
-  // A Bad Order opens the checklist it is on. The last row opens the safety log, where the rest are.
+  // A Bad Order opens the checklist it is on.
   await act(async () => pressOf(steering)());
   expect(mockNavigate).toHaveBeenLastCalledWith('InspectionDetail', { inspectionId: 'in-lee' });
+
+  // The last row lists the rest here, after the five, and goes away. It opens no other screen: the safety log
+  // opens on today, where Ana's checklist from four days ago is not.
   expect(words(more)).toContain('And 2 more');
+  mockNavigate.mockClear();
   await act(async () => pressOf(more)());
-  expect(mockNavigate).toHaveBeenLastCalledWith('SafetyLog');
+  expect(mockNavigate).not.toHaveBeenCalled();
+  expect(ids(needs(shown))).toEqual([
+    `condition-row:${lineOf(BAGGING, 'Bag conveyor')}`,
+    'bad-order-in-lee:steering',
+    'bad-order-in-avery:tires',
+    'bad-order-in-riley:lights',
+    'bad-order-in-riley:gauges',
+    'bad-order-in-bo:hyd_cyl_hoses',
+    'bad-order-in-ana:warning_lights',
+    'bad-order-in-ana:wheel_chocks',
+  ]);
+
+  // Each of the rest says what the first five say, and opens the checklist it is on.
+  const [beacon, chocks] = needs(shown).slice(6);
+  expect(words(beacon)).toContain('L-5');
+  expect(words(beacon)).toContain('Warning lights');
+  expect(words(beacon)).toContain('Beacon out. Found');
+  expect(words(chocks)).toContain('One chock missing. Found');
+  await act(async () => pressOf(chocks)());
+  expect(mockNavigate).toHaveBeenLastCalledWith('InspectionDetail', { inspectionId: 'in-ana' });
+});
+
+it('lists every other open Bad Order from “And {n} more”, however old it is and whatever holds the first five rows', async () => {
+  // A hazard never sent on a request stays open and comes first whatever its age: these five, from nine days
+  // ago and from last month, hold every row the board shows at first.
+  samsPhone({
+    inspections: [
+      checklist('in-lee', 'emp-lee', L5, NOW - 40 * DAY, [badOrder('steering', 'Loose, pulls left'), badOrder('brakes', 'Pedal goes to the floor'), badOrder('controls', 'Boom lever sticks')], { result: 'bad_order' }),
+      checklist('in-avery', 'emp-avery', T14, NOW - 9 * DAY, [badOrder('fire_extinguisher', 'Gauge in the red'), badOrder('backup_alarm_horn', 'No alarm in reverse')], { result: 'bad_order' }),
+      // Not hazards, so they come after: Riley's from this morning, Ana's from last week, and Bo's from more
+      // than a year ago, further back than any range the safety log has.
+      checklist('in-riley', 'emp-riley', T14, NOW - HOUR, [badOrder('lights', 'Left headlight out')]),
+      checklist('in-ana', 'emp-ana', L5, NOW - 6 * DAY, [badOrder('wheel_chocks', 'One chock missing')]),
+      checklist('in-bo', 'emp-bo', T14, NOW - 400 * DAY, [badOrder('gauges', 'Fuel gauge stuck')]),
+    ],
+  });
+  const shown = await show(React.createElement(CrewScreen));
+  const hazards = ['bad-order-in-avery:fire_extinguisher', 'bad-order-in-avery:backup_alarm_horn', 'bad-order-in-lee:steering', 'bad-order-in-lee:brakes', 'bad-order-in-lee:controls'];
+  expect(ids(needs(shown))).toEqual([...hazards, 'bad-orders-more']);
+  const more = needs(shown)[5];
+  expect(words(more)).toContain('And 3 more');
+
+  // One tap, and all eight are on the board, the newest of the rest first. Nothing else was opened.
+  await act(async () => pressOf(more)());
+  expect(mockNavigate).not.toHaveBeenCalled();
+  expect(ids(needs(shown))).toEqual([...hazards, 'bad-order-in-riley:lights', 'bad-order-in-ana:wheel_chocks', 'bad-order-in-bo:gauges']);
+
+  // Each one that was not shown opens its own checklist, the one from over a year ago too.
+  const [lights, chocks, gauge] = needs(shown).slice(5);
+  expect(words(gauge)).toContain('T-14');
+  expect(words(gauge)).toContain('Gauges');
+  expect(words(gauge)).toContain('Fuel gauge stuck. Found');
+  for (const [row, inspectionId] of [[lights, 'in-riley'], [chocks, 'in-ana'], [gauge, 'in-bo']] as const) {
+    await act(async () => pressOf(row)());
+    expect(mockNavigate).toHaveBeenLastCalledWith('InspectionDetail', { inspectionId });
+  }
 });
 
 it('says nothing is waiting only when no Bad Order is open either, and adds no row for five or fewer', async () => {

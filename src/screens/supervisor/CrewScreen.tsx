@@ -1,6 +1,6 @@
 import { useNavigation } from '@react-navigation/native';
 import { CalendarClock, ClipboardCheck, Factory, FileSpreadsheet, ListChecks, MapPin, Siren, Truck, Users, UserCheck, Wrench } from '../../components/icons';
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { Avatar, Divider, Panel, Row, Stat, Tag, TopBar, Txt, UnitPlate } from '../../components/ui';
@@ -13,7 +13,10 @@ import { fmtDate, fmtDateLong, fmtRelativeDay, fmtTime, fullName, initials, peop
 import { useNow } from '../../util/hooks';
 import { crewNow, missingClockOuts } from './crewStatus';
 
-/** How many of the other open conditions, and of the open Bad Orders, Needs you now lists before it counts the rest. */
+/**
+ * How many of the other open conditions, and of the open Bad Orders, Needs you now lists before it counts
+ * the rest. The rest of the Bad Orders are listed on a tap.
+ */
 const SHOWN = 5;
 
 /** The supervisor's board: who is here, who needs a lunch, what is broken. */
@@ -47,6 +50,9 @@ export function CrewScreen() {
   const dangers = conditions.filter((f) => f.danger);
   const others = conditions.filter((f) => !f.danger);
   const badOrders = useMemo(() => openBadOrders({ inspections, equipment, mrfs }), [inspections, equipment, mrfs]);
+  // Five of them, until the supervisor asks for the rest. Once asked for, they stay listed while the board is open.
+  const [everyBadOrder, setEveryBadOrder] = useState(false);
+  const listedBadOrders = everyBadOrder ? badOrders : badOrders.slice(0, SHOWN);
   const madeToday = new Set(exams.filter((x) => x.submittedAt >= startOfDay(now)).map((x) => x.sheetId));
   const areas = sheets.filter((s) => s.active);
   // Only the areas still on the list count, so a sheet taken off it cannot push the tally past the total.
@@ -157,7 +163,7 @@ export function CrewScreen() {
           },
         ]
       : []),
-    ...badOrders.slice(0, SHOWN).map((b) => ({
+    ...listedBadOrders.map((b) => ({
       key: `bad-order-${b.key}`,
       row: (
         <Row
@@ -177,9 +183,11 @@ export function CrewScreen() {
         />
       ),
     })),
-    // The rest are in the safety log, with every other checklist.
-    ...(badOrders.length > SHOWN
-      ? [{ key: 'bad-orders-more', row: <Row testID="bad-orders-more" title={`And ${badOrders.length - SHOWN} more`} chevron onPress={() => navigation.navigate('SafetyLog')} /> }]
+    // The rest are listed here on a tap, each with its checklist behind it. No other screen can stand in: they are
+    // the ones sorted last, the oldest that are not hazards, and the safety log opens on today, reaches back 12
+    // months at most and shows a corrected checklist the same as an open one.
+    ...(badOrders.length > listedBadOrders.length
+      ? [{ key: 'bad-orders-more', row: <Row testID="bad-orders-more" title={`And ${badOrders.length - listedBadOrders.length} more`} onPress={() => setEveryBadOrder(true)} /> }]
       : []),
   ];
 
