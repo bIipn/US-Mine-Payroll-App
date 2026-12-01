@@ -312,6 +312,8 @@ describe('time clock', () => {
     s().clockIn(onSite);
     jest.setSystemTime(at(15, 0));
     const shiftId = openShiftOf(s().shifts, 'emp_demo', Date.now())!.id;
+    // Someone else's shift is corrected once they have clocked out.
+    s().clockOut(onSite);
     s().signInDemo('supervisor');
     expect(s().editShiftTimes(shiftId, { clockOut: at(14, 45) }, '')).toMatchObject({ ok: false });
     expect(s().editShiftTimes(shiftId, { clockOut: at(5, 0) }, 'typo')).toMatchObject({ ok: false });
@@ -332,6 +334,8 @@ describe('time clock', () => {
     const shiftId = openShiftOf(s().shifts, 'emp_demo', Date.now())!.id;
     const lunch = () => s().shifts.find((x) => x.id === shiftId)!.lunches[0];
     expect(lunch().end?.auto).toBe(true);
+    // Someone else's shift is corrected once they have clocked out.
+    s().clockOut(onSite);
     s().signInDemo('supervisor');
     // A correction to something else leaves the lunch as it was recorded.
     expect(s().editShiftTimes(shiftId, { clockIn: at(6, 0) }, 'Came in early')).toEqual({ ok: true });

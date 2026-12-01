@@ -43,6 +43,20 @@ export function InspectionResultScreen({ navigation, route }: ScreenProps<'Inspe
   const defects = mrfItemsFromInspection(inspection, unit);
   const done = () => navigation.popToTop();
   const sendMrf = () => navigation.navigate('MrfForm', { equipmentId: unit.id, inspectionId: inspection.id });
+  /** Run it or park it. What the store turns back is said, and the screen stays where it is. */
+  const decide = (decision: 'operate' | 'parked') => {
+    const result = decideAfterDefect(inspection.id, decision);
+    if (!result.ok) {
+      haptic.error();
+      showToast(result.error, 'bo');
+      return;
+    }
+    if (decision === 'operate') {
+      haptic.success();
+      showToast(`${unit.unit} checked out to you`);
+    }
+    done();
+  };
 
   const look = {
     pass: { bg: color.green, icon: CircleCheck, title: 'Cleared to work', sub: `${unit.unit} passed its checklist at ${fmtTime(inspection.submittedAt)}.` },
@@ -147,28 +161,8 @@ export function InspectionResultScreen({ navigation, route }: ScreenProps<'Inspe
 
           {inspection.result === 'defect' && mrf && !inspection.decision ? (
             <>
-              <Button
-                testID="decide-operate"
-                label="My supervisor cleared it. Run it."
-                kind="yellow"
-                size="lg"
-                onPress={() => {
-                  decideAfterDefect(inspection.id, 'operate');
-                  haptic.success();
-                  showToast(`${unit.unit} checked out to you`);
-                  done();
-                }}
-              />
-              <Button
-                testID="decide-park"
-                label="I'm parking it"
-                kind="outline"
-                size="lg"
-                onPress={() => {
-                  decideAfterDefect(inspection.id, 'parked');
-                  done();
-                }}
-              />
+              <Button testID="decide-operate" label="My supervisor cleared it. Run it." kind="yellow" size="lg" onPress={() => decide('operate')} />
+              <Button testID="decide-park" label="I'm parking it" kind="outline" size="lg" onPress={() => decide('parked')} />
             </>
           ) : null}
           {inspection.result === 'defect' && mrf && inspection.decision ? (

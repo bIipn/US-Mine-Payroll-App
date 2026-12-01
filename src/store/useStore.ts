@@ -12,7 +12,7 @@ import { newUnit, newUnitId, unitsCheckedOut, withoutUnit, type UnitInput } from
 import { gallonsProblem, isReading, leaveHoursProblem, rateProblem, readingProblem, timeSpentProblem } from '../domain/reading';
 import { clockInTurnDown, type ClockInTurnDown } from '../domain/geofence';
 import { connectProblem, type ConnectedCompany } from '../domain/server';
-import { DELETED, markSent, REFERENCE_KINDS, sortedChanges, type Change, type CompanyRow, type PushAnswer, type ReceivedRow, type Standing, type Synced, type SyncStatus } from '../domain/sync';
+import { DELETED, markSent, REFERENCE_KINDS, revOf, sortedChanges, type Change, type CompanyRow, type PushAnswer, type ReceivedRow, type Standing, type Synced, type SyncStatus } from '../domain/sync';
 import { addedPerson, cleanText, findOnRoster, parsePersonName, payrollIdProblem, sameName, withBuildRoster, type PersonName, type RosterEntry } from '../domain/roster';
 import { DEFAULT_RADIUS_M, MAX_RADIUS_M, MIN_RADIUS_M } from '../domain/site';
 import { checklistFor, findItem, inspectionResult, isHazard, signedAnswers } from '../domain/templates';
@@ -324,12 +324,22 @@ interface Actions {
   startLunch: (where?: GeoStamp | NoLocation) => Result<{ shift: Shift }>;
   toggleBreak: () => Result<{ shift: Shift }>;
   clockOut: (where?: GeoStamp | NoLocation, mealNote?: MealNote) => Result<{ shift: Shift }>;
+  /**
+   * A punch turned down for where the phone was. The person's own last 200 are kept, and nobody else's is
+   * let go here. On a phone that sends to its company an older one goes only once the company has it; on any
+   * phone, one let go is never sent to the company as a deletion.
+   */
   logDenied: (action: DeniedPunch['action'], reason: DeniedPunch['reason'], geo?: GeoStamp) => void;
+  /**
+   * A supervisor's correction, with a reason, added to the shift's edits. Someone else's shift is corrected
+   * once it is closed, or 16 hours old with no clock-out: while they are on it, their own punches write it.
+   */
   editShiftTimes: (shiftId: string, patch: ShiftTimesPatch, reason: string) => Result;
   demoRewindShift: (minutes: number) => Shift | undefined;
 
   submitInspection: (draft: InspectionDraft) => Result<{ inspection: Inspection }>;
-  decideAfterDefect: (inspectionId: string, decision: 'operate' | 'parked') => void;
+  /** After a defect, whether the unit is run or parked: said once, by the checklist's operator or a supervisor. */
+  decideAfterDefect: (inspectionId: string, decision: 'operate' | 'parked') => Result;
   endUse: (logId: string, input: EndUseInput) => Result;
   createMrf: (input: MrfInput) => Result<{ mrf: Mrf }>;
   /** Assigned to: a supervisor names who does the work. */
@@ -440,6 +450,17 @@ const TURNED_DOWN: Record<ClockInTurnDown, string> = {
   mocked: 'The phone reported a simulated location. Turn off any mock-location app and try again.',
 };
 
+/** How many of a person's own turned-down punches a phone keeps: the newest. */
+const DENIED_KEPT = 200;
+
+/** A copy of a record without these keys, or the record itself when it has none of them. */
+function without<T>(record: Readonly<Record<string, T>>, keys: readonly string[]): Readonly<Record<string, T>> {
+  if (!keys.some((key) => key in record)) return record;
+  const next = { ...record };
+  for (const key of keys) delete next[key];
+  return next;
+}
+
 /** The shift a person is on right now. A shift left open for 16+ hours no longer counts. */
 export function openShiftOf(shifts: Shift[], employeeId: string, now: number): Shift | undefined {
   for (let i = shifts.length - 1; i >= 0; i--) {
@@ -469,9 +490,10 @@ const URGENCY: Record<MrfPriority, number> = { routine: 0, high: 1, safety: 2 };
 /**
  * Why no maintenance request can be made for this unit and checklist, whatever is typed on the form, in the
  * words createMrf turns one back with; undefined when one can be. A request points only at what is really
- * there: a unit in the fleet, and a checklist made on that unit with no request yet. createMrf asks this
- * itself, and a checklist's result screen holds Android's back button for a request only while this finds
- * nothing, so it never waits on one the store would turn back.
+ * there: a unit in the fleet, and a checklist made on that unit with no request yet. A checklist has its
+ * request once it names one, whether or not that request is on this phone, and once any request on this
+ * phone names it. createMrf asks this itself, and a checklist's result screen holds Android's back button
+ * for a request only while this finds nothing, so it never waits on one the store would turn back.
  */
 export function requestTargetProblem(
   data: Pick<Store, 'session' | 'equipment' | 'inspections' | 'mrfs'>,
@@ -482,8 +504,10 @@ export function requestTargetProblem(
   if (target.inspectionId) {
     const checklist = data.inspections.find((i) => i.id === target.inspectionId);
     if (!checklist || checklist.equipmentId !== target.equipmentId) return 'That checklist is not on record for this unit.';
-    const sent = data.mrfs.find((m) => m.id === checklist.mrfId);
+    const sent = data.mrfs.find((m) => m.id === checklist.mrfId) ?? data.mrfs.find((m) => m.inspectionId === checklist.id);
     if (sent) return `Maintenance request #${sent.number} is already in for this checklist.`;
+    // The request it names is the company's, and not on this phone: there is no number to give.
+    if (checklist.mrfId) return 'A maintenance request is already in for this checklist.';
   }
   return undefined;
 }
@@ -1042,19 +1066,47 @@ export const useStore = create<Store>()(
           }),
 
         logDenied: (action, reason, geo) => {
-          const { session, denied } = get();
+          const { session, denied, synced, connectedCompany, receiving } = get();
           if (!session) return;
-          const entry: DeniedPunch = { id: uid('dn_'), employeeId: session.employeeId, at: Date.now(), action, reason, geo };
-          set({ denied: [...denied.slice(-199), entry] });
+          const me = session.employeeId;
+          const entry: DeniedPunch = { id: uid('dn_'), employeeId: me, at: Date.now(), action, reason, geo };
+          // The person's own last 200 are kept, this one among them; nobody else's is let go here. On a phone
+          // that sends to its company an older one goes only once the company has it as it is (in step with
+          // `synced`): one that has not reached the company stays, whatever its age. A phone that sends to no
+          // company has nothing waiting to go, and lets the older ones go as it always has.
+          const older = denied
+            .filter((d) => d.employeeId === me)
+            .sort((a, b) => a.at - b.at)
+            .slice(0, -(DENIED_KEPT - 1));
+          const letGo = connectedCompany ? older.filter((d) => revOf(d) === synced[`denied:${d.id}`]) : older;
+          if (!letGo.length) {
+            set({ denied: [...denied, entry] });
+            return;
+          }
+          // What the phone noted of the company's copy goes with the punch, so no deletion is ever sent for it.
+          const gone = new Set(letGo.map((d) => d.id));
+          const keys = letGo.map((d) => `denied:${d.id}`);
+          const marks = receiving ? without(receiving.sent, keys) : null;
+          set({
+            denied: [...denied.filter((d) => !gone.has(d.id)), entry],
+            synced: without(synced, keys),
+            ...(receiving && marks && marks !== receiving.sent ? { receiving: { ...receiving, sent: marks } } : null),
+          });
         },
 
         editShiftTimes: (shiftId, patch, reason) => {
-          const { session, shifts } = get();
+          const { session, shifts, employees } = get();
           if (!session) return { ok: false, error: 'You are signed out.' };
           if (!isSupervisor()) return { ok: false, error: 'Only a supervisor can correct punch times.' };
           if (!clean(reason)) return { ok: false, error: 'Add a reason for the change. It is kept with the record.' };
           const shift = shifts.find((s) => s.id === shiftId);
           if (!shift) return { ok: false, error: 'That shift no longer exists.' };
+          // An open shift has one writer: the person on it, whose own punches go onto it. Someone else's is
+          // corrected once it is closed, or 16 hours old with no clock-out (staleShiftOf), and not before.
+          const at = Date.now();
+          if (shift.employeeId !== session.employeeId && !shift.clockOut && !staleShiftOf([shift], shift.employeeId, at)) {
+            return { ok: false, error: `${employeeName(employees, shift.employeeId)} is still on this shift. Correct it once they have clocked out.` };
+          }
 
           const firstLunch = shift.lunches[0];
           const next = {
@@ -1076,7 +1128,6 @@ export const useStore = create<Store>()(
             }
           }
 
-          const at = Date.now();
           const edits: ShiftEdit[] = [...(shift.edits ?? [])];
           const record = (field: ShiftEdit['field'], from: number | undefined, to: number | undefined) => {
             if (to != null && from !== to) edits.push({ at, byEmployeeId: session.employeeId, field, from, to, reason: clean(reason) });
@@ -1198,8 +1249,19 @@ export const useStore = create<Store>()(
 
         decideAfterDefect: (inspectionId, decision) => {
           const { session, inspections, opLogs } = get();
+          if (!session) return signedOut;
           const inspection = inspections.find((i) => i.id === inspectionId);
-          if (!session || !inspection || inspection.decision) return;
+          if (!inspection) return { ok: false, error: 'That checklist is not on record for this unit.' };
+          // The operator's own to say, or a supervisor's: a phone can hold other people's checklists.
+          if (inspection.employeeId !== session.employeeId && !isSupervisor()) {
+            return { ok: false, error: 'Only the person who made the checklist, or a supervisor, can say whether the unit is run or parked.' };
+          }
+          // Said once. The same answer again, a second tap, gets what is on record; another is turned back.
+          if (inspection.decision) {
+            return inspection.decision === decision
+              ? { ok: true }
+              : { ok: false, error: 'This checklist already says whether the unit was run or parked.' };
+          }
           const now = Date.now();
           set({
             inspections: inspections.map((i) => (i.id === inspectionId ? { ...i, decision } : i)),
@@ -1211,6 +1273,7 @@ export const useStore = create<Store>()(
                   }]
                 : opLogs,
           });
+          return { ok: true };
         },
 
         endUse: (logId, input) => {
@@ -1260,10 +1323,13 @@ export const useStore = create<Store>()(
           if (input.examId || input.findingKey) {
             const exam = exams.find((x) => x.id === input.examId);
             const finding = exam ? examFindings(exam).find((f) => f.key === input.findingKey) : undefined;
-            if (!finding) return { ok: false, error: 'That line is not a Bad Order on this exam.' };
+            if (!exam || !finding) return { ok: false, error: 'That line is not a Bad Order on this exam.' };
             if (finding.fixed) return { ok: false, error: 'The date it was fixed is already on the record.' };
-            const sent = mrfs.find((m) => m.id === finding.mrfId);
+            // One request for a line, as for a checklist: the one the line names, whether or not that request
+            // is on this phone, or any request on this phone that names the line.
+            const sent = mrfs.find((m) => m.id === finding.mrfId) ?? mrfs.find((m) => m.examId === exam.id && m.findingKey === finding.key);
             if (sent) return { ok: false, error: `Maintenance request #${sent.number} is already in for this.` };
+            if (finding.mrfId) return { ok: false, error: 'A maintenance request is already in for this.' };
           }
           // The same words about the same place from the same person, while the first is still
           // open and asks for as much, is a second tap on the button and not a second problem. One

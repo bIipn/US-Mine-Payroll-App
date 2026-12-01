@@ -319,6 +319,27 @@ describe('a second checklist with the same Bad Order while the first request is 
   });
 });
 
+describe('a choice the store turns back', () => {
+  it('is said on the result screen, which stays where it is', async () => {
+    leesPhone(checklist('defect'));
+    await sendRequest('insp-defect');
+    // Ana, of the crew, on a phone that holds Lee's checklist: whether Lee's unit is run or parked is not hers to say.
+    useStore.setState({
+      employees: [...useStore.getState().employees, { id: 'emp-ana', firstName: 'Ana', lastName: 'Diaz', role: 'employee', active: true }],
+      session: { accountId: 'acct-emp-ana', employeeId: 'emp-ana' },
+    });
+    const { here } = await opened('InspectionResult', 'insp-defect');
+    await tap('decide-operate');
+    expect(useStore.getState().toast).toMatchObject({
+      message: 'Only the person who made the checklist, or a supervisor, can say whether the unit is run or parked.',
+      tone: 'bo',
+    });
+    expect(here()).toBe('InspectionResult');
+    expect(useStore.getState().inspections[0]?.decision).toBeUndefined();
+    expect(useStore.getState().opLogs).toEqual([]);
+  });
+});
+
 describe('the foot of the result screen', () => {
   it.each([['bad_order'], ['defect'], ['pass']] as const)('leaves room for the phone’s navigation bar under the last button (%s)', async (result) => {
     leesPhone(checklist(result));
