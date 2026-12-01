@@ -3,10 +3,11 @@
 // to the end (receiving.wholeAt). Hours are figured over whole workweeks, so a span whose first workweek
 // starts before the window is short of hours: Payroll, the Time log, one person's hours and the safety log
 // say how far back the phone holds the crew's time, and no file is made of such a span, nor of any span
-// before the first full read. A phone never joined to a company has no window: it says neither sentence and
-// makes its files as ever. The safety log is safety's own record: only its Excel file draws on the crew's
-// hours, and only where the company keeps time. The exports are stand-ins that count what was asked of
-// them. Everyone and everything here is made up.
+// before the first full read, nor while the phone does not yet know where its records start (a null keptFrom
+// on a joined phone is not known yet, never everything). A phone never joined to a company has no window: it
+// says neither sentence and makes its files as ever. The safety log is safety's own record: only its Excel
+// file draws on the crew's hours, and only where the company keeps time. The exports are stand-ins that count
+// what was asked of them. Everyone and everything here is made up.
 import type { Platform as PlatformType } from 'react-native';
 
 import type { AreaExam, Employee } from '../../../domain/types';
@@ -296,6 +297,79 @@ it('makes no payroll file before the first full read, and says "Getting the crew
   const safety = await open(SafetyLogScreen);
   expect(shown(safety)).toContain(GETTING);
   expect(byId(safety, 'export-safety')).toHaveLength(0);
+  expect(filesMade()).toBe(0);
+});
+
+it('takes a null keptFrom on a joined phone for not known yet, never for everything', () => {
+  // The rule, by itself. The first full read is done, and the trim that says where the phone's records of
+  // other people start has not run yet. That read brought their closed hours only from the window on, so the
+  // phone cannot say it holds any span whole: not this month's, and not one from years back.
+  const { windowWords } = require('../../../domain/window') as typeof import('../../../domain/window');
+  samsPhone({ keptFrom: null, wholeAt: NOW - HOUR });
+  expect(windowWords(useStore.getState(), NOV_1, false)).toBe(GETTING);
+  expect(windowWords(useStore.getState(), new Date(2025, 0, 1).getTime(), false)).toBe(GETTING);
+  // The sentence names neither the phone nor the browser, so the web says the same.
+  expect(windowWords(useStore.getState(), NOV_1, true)).toBe(GETTING);
+  // Once both are known, the window alone decides.
+  samsPhone({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  expect(windowWords(useStore.getState(), NOV_1, false)).toBeNull();
+  expect(windowWords(useStore.getState(), OCT_1, false)).toBe(HELD_FROM_SEP_29);
+
+  // Only where the company keeps time, as ever: with none kept there are no hours to wait for.
+  samsPhone({ keptFrom: null, wholeAt: NOW - HOUR }, { timeClock: false });
+  expect(windowWords(useStore.getState(), NOV_1, false)).toBeNull();
+  // And a phone never joined to a company has no window at all.
+  samsPhone(null);
+  expect(windowWords(useStore.getState(), new Date(2025, 0, 1).getTime(), false)).toBeNull();
+});
+
+it('says "Getting the crew’s records…" and makes no file while the phone has read everything but does not yet know where its records start', async () => {
+  // On the screens: wholeAt is set and keptFrom is still null.
+  samsPhone({ keptFrom: null, wholeAt: NOW - HOUR });
+  let r = await open(PayrollScreen);
+  expect(shown(r)).toContain('Nov 1 – Nov 30');
+  expect(shown(r)).toContain(GETTING);
+  expect(byId(r, 'export-payroll')).toHaveLength(0);
+  expect(byId(r, 'export-hours-file')).toHaveLength(0);
+  // A period from months back says the same, and makes no file either.
+  for (let period = 0; period < 6; period += 1) await tap(r, 'period-prev');
+  expect(shown(r)).toContain('May 1 – May 31');
+  expect(shown(r)).toContain(GETTING);
+  expect(shown(r)).not.toContain('holds the crew’s time');
+  expect(byId(r, 'export-payroll')).toHaveLength(0);
+  expect(byId(r, 'export-hours-file')).toHaveLength(0);
+  expect(filesMade()).toBe(0);
+
+  // The trim runs, and both are known. May's period is before the window, and the screen now says how far back.
+  await windowBecomes({ keptFrom: SEP_29, wholeAt: NOW - HOUR });
+  expect(shown(r)).toContain(HELD_FROM_SEP_29);
+  expect(shown(r)).not.toContain('Getting the crew’s records');
+  expect(byId(r, 'export-payroll')).toHaveLength(0);
+  // This month's is held whole: neither sentence, and both of its files.
+  for (let period = 0; period < 6; period += 1) await tap(r, 'period-next');
+  expect(shown(r)).toContain('Nov 1 – Nov 30');
+  saysNeither(r);
+  await tap(r, 'export-payroll');
+  expect(exports.exportReport).toHaveBeenCalledTimes(1);
+  await tap(r, 'export-hours-file');
+  await tap(r, 'hours-file-period');
+  expect(exports.exportCsv).toHaveBeenCalledTimes(1);
+  await close();
+  exports.exportReport.mockClear();
+  exports.exportCsv.mockClear();
+
+  // The Time log, one person's hours and the safety log's Excel file go by the same rule.
+  samsPhone({ keptFrom: null, wholeAt: NOW - HOUR });
+  r = await open(TimeLogsScreen);
+  expect(shown(r)).toContain(GETTING);
+  expect(byId(r, 'export-week')).toHaveLength(0);
+  await close();
+  r = await open(PayrollEmployeeScreen, { employeeId: 'emp-bo', start: NOV_1, view: 'period' });
+  expect(shown(r)).toContain(GETTING);
+  await close();
+  r = await open(SafetyLogScreen);
+  expect(shown(r)).toContain(GETTING);
+  expect(byId(r, 'export-safety')).toHaveLength(0);
   expect(filesMade()).toBe(0);
 });
 

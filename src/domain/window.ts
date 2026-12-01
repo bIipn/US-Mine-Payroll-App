@@ -11,7 +11,10 @@ import type { Settings } from './types';
  * has no window: it holds everything it has.
  */
 
-/** Said on the time screens until the phone has first read every kind of record to the end. */
+/**
+ * Said on the time screens until the phone has first read every kind of record to the end, and knows where
+ * its records of other people start.
+ */
 export const GETTING_RECORDS = 'Getting the crew’s records. Payroll may be missing hours until they come.';
 
 /**
@@ -33,11 +36,15 @@ export interface WindowState {
  * What a screen says of a span whose hours the phone does not hold whole, or null where it does. While
  * there is something to say, no file with the crew's hours in it is made of the span: a payroll file from
  * part of the hours would be wrong. A company that keeps no time in the app has no hours to speak of.
+ *
+ * On a joined phone a null `keptFrom` is not known yet, never everything: the first full read brings other
+ * people's closed hours only from the window on, and the trim that writes `keptFrom` comes after it. Until
+ * both are known the phone is still getting the crew's records, and holds no span whole.
  */
 export function windowWords(state: WindowState, spanStart: number, web: boolean): string | null {
   const { receiving, settings } = state;
   if (!receiving || !keepsTime(settings.company)) return null;
-  if (receiving.wholeAt == null) return GETTING_RECORDS;
-  const { keptFrom } = receiving;
-  return keptFrom != null && beforeWindow(spanStart, settings.workweekStartsOn, keptFrom) ? heldFromWords(keptFrom, web) : null;
+  const { keptFrom, wholeAt } = receiving;
+  if (wholeAt == null || keptFrom == null) return GETTING_RECORDS;
+  return beforeWindow(spanStart, settings.workweekStartsOn, keptFrom) ? heldFromWords(keptFrom, web) : null;
 }
