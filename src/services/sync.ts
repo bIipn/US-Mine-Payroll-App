@@ -3,7 +3,7 @@ import { AppState, Platform } from 'react-native';
 import { create } from 'zustand';
 
 import { CAN_SEND } from '../config';
-import { signInPerson } from '../domain/access';
+import { phonesPerson } from '../domain/access';
 import { checkCompany } from '../domain/company';
 import { RECEIVE_READS } from '../domain/receive';
 import {
@@ -19,6 +19,7 @@ import {
   SYNC_KINDS,
   timedOut,
   troubleOf,
+  waitingOf,
   waitingToRead,
   warmRevs,
   type Change,
@@ -147,24 +148,18 @@ export function setSyncTransport(next: SyncTransport | null, why: SendTrouble | 
  */
 const isOnline = (state: NetworkState) => state.isConnected !== false;
 
-/** The phone's person: the one its company sign-in is for, else the one signed in, as the store has them. Null while neither is known. */
-const phonesPerson = (state: Store): string | null => {
-  const own = state.receiving ? signInPerson(state.employees, state.receiving) : null;
-  return own?.ok ? own.person.id : (state.session?.employeeId ?? null);
-};
 /** What the phone has to send, sorted for a phone connected to its company (`sortedChanges`). */
 const sortedNow = (): SortedChanges => {
   const state = useStore.getState();
   const r = state.receiving;
   // A phone connected to its company sorts what it sends the same way whether or not it can reach the server now.
   const here = state.connectedCompany
-    ? { connected: true, role: r?.role ?? null, caughtUp: r?.caughtUpAt != null, unreadable: r?.unreadable ?? [], held: r?.held ?? {}, me: phonesPerson(state) }
+    ? { connected: true, role: r?.role ?? null, caughtUp: r?.caughtUpAt != null, unreadable: r?.unreadable ?? [], held: r?.held ?? {}, me: phonesPerson(state.employees, r, state.session) }
     : undefined;
   return sortedChanges(state, state.synced, SAMPLE_CREW_IDS, here);
 };
-/** Everything that waits: what a round sends, and what waits behind a row of the company's this version could not read. */
-const waitingIn = (sorted: SortedChanges): Change[] => [...sorted.now, ...sorted.afterReceive, ...sorted.afterRequests, ...sorted.unread];
-const waitingNow = (): Change[] => waitingIn(sortedNow());
+/** Everything that waits: what a round sends, and what waits behind a row of the company's this version could not read (waitingOf). */
+const waitingNow = (): Change[] => waitingOf(sortedNow());
 /**
  * Once per start of the app, before anything counts what waits (a round, setSyncTransport, or a record
  * changing): the version of every record the phone sends, worked out a chunk at a time with the screen given
@@ -203,7 +198,7 @@ const waitingCounts = (): Pick<SyncStatus, 'waiting' | 'stuck' | 'unread' | 'che
     return { waiting: last.waiting, stuck: last.stuck, unread: last.unread, checking: true };
   }
   const sorted = sortedNow();
-  const waiting = waitingIn(sorted);
+  const waiting = waitingOf(sorted);
   const isStuck = (c: Change) => stuck.get(c.key) === c.rev;
   return { waiting: waiting.length, stuck: waiting.filter(isStuck).length, unread: waitingToRead(sorted).filter((c) => !isStuck(c)).length, checking: false };
 };
@@ -294,7 +289,10 @@ async function round(): Promise<void> {
   };
   /** The kinds the phone receives, which each answer is read by: every kind once its read is every kind's, else the four. */
   const received = () => ((store().receiving?.reads ?? 0) >= RECEIVE_READS ? SYNC_KINDS : REFERENCE_KINDS);
-  /** A request change of this round came back stale: what waits behind the requests then goes with its keys stale if refused. */
+  /**
+   * A request change of this round came back stale, or, read by the four kinds (`reads` 1), was set aside by the server,
+   * which that read counts as sent but unconfirmed: what waits behind the requests then goes with its keys stale if refused.
+   */
   let requestStale = false;
   /** Sends these, noting what became of each. */
   const send = async (changes: readonly Change[], staleIfRefused?: ReadonlySet<string>): Promise<SendResult & { stale: boolean }> => {
@@ -318,7 +316,8 @@ async function round(): Promise<void> {
           store().markUnconfirmed(answer.unconfirmed, company);
         }
         if (answer.stale.length) stale = true;
-        if (answer.stale.some((c) => c.key.startsWith('mrf:'))) requestStale = true;
+        // At `reads` 1 a request change the server set aside comes back unconfirmed, not stale: what it backs goes as after a stale one.
+        if ([...answer.stale, ...answer.unconfirmed].some((c) => c.key.startsWith('mrf:'))) requestStale = true;
       },
       { still: current, signal: abort?.signal, received: received(), staleIfRefused },
     );

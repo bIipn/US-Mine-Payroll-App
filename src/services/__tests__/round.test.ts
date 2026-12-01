@@ -1426,6 +1426,115 @@ describe('sending, in an order the server can take', () => {
     stop();
   });
 
+  it('at the four kinds’ read, sends a date fixed on someone else’s exam again once the completion the server set aside is taken, and holds nothing', async () => {
+    // The server has the read of every kind, and takes a change to Bo's exam from Lee's sign-in only when a completed
+    // request on its line backs it.
+    const { app, useStore, stop, server, sent, request } = await leesRequest((server) => {
+      const backed = () => server.rows.some((r) => r.kind === 'mrf' && (r.data as Mrf | null)?.examId === 'ex-bo' && (r.data as Mrf).status === 'completed');
+      return (change) => (change.kind === 'exam' && !backed() ? 'not_yours' : null);
+    });
+    const g = useStore.getState;
+    // Lee's phone reads the four kinds alone, as a phone updated from a build before the read of every kind does.
+    useStore.setState({ receiving: { ...g().receiving!, reads: 1, wholeAt: null } });
+
+    // Ana Diaz raises the request's priority on the dashboard, which the phone has not read. Then Lee completes the
+    // request: the completion, and the date fixed on Bo's line.
+    const raised: Mrf = { ...request, priority: 'high' };
+    server.hold('mrf', raised);
+    expect(g().completeMrf('mrf-2', { remarks: 'Rail welded back on' })).toEqual({ ok: true });
+    sent.asked.length = 0;
+    sent.took.length = 0;
+    await app.sync.syncNow();
+    await run();
+    expect(sent.asked.map((a) => [a.keys, a.received, a.staleIfRefused])).toEqual([
+      // Read by the four kinds, the completion the server set aside counts as sent, as no proof: the date fixed then
+      // goes with its key stale if refused, and is refused, as no completed request backs it.
+      [['mrf:mrf-2'], REFERENCE, undefined],
+      [['exam:ex-bo'], REFERENCE, ['exam:ex-bo']],
+      // The phone reads every kind, puts the completion on top of the company's version and sends it again, then the
+      // date fixed it backs.
+      [['mrf:mrf-2'], app.domain.SYNC_KINDS, undefined],
+      [['exam:ex-bo'], app.domain.SYNC_KINDS, ['exam:ex-bo']],
+    ]);
+    expect(sent.took).toEqual(['mrf:mrf-2', 'exam:ex-bo']);
+    // In step: nothing held, nothing unconfirmed, nothing waiting.
+    const s = g();
+    expect(s.receiving?.reads).toBe(2);
+    expect(s.receiving?.held).toEqual({});
+    expect(s.receiving?.unconfirmed).toEqual({});
+    expect(s.synced['mrf:mrf-2']).toBe(app.domain.revOf(s.mrfs.find((m) => m.id === 'mrf-2')));
+    expect(s.synced['exam:ex-bo']).toBe(app.domain.revOf(s.exams.find((x) => x.id === 'ex-bo')));
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 0, notTaken: 0 });
+    // The company holds the completion on the raised priority, and the date fixed it backs.
+    expect(server.rows.find((r) => r.kind === 'mrf')?.data).toMatchObject({ priority: 'high', status: 'completed', completedBy: 'emp-lee', remarks: 'Rail welded back on' });
+    expect((server.rows.find((r) => r.kind === 'exam')?.data as AreaExam).rows[0].fixed).toMatchObject({ by: 'emp-lee', note: 'Rail welded back on' });
+    stop();
+  });
+
+  it('sends nothing behind the request changes when the first push of a pass does not get through, and counts it as waiting', async () => {
+    /** Whether the company's server answers. */
+    const reached = { now: true };
+    const { app, useStore, stop, sent } = await leesRequest(() => () => {
+      if (!reached.now) throw Object.assign(new Error('No answer from the server'), { trouble: 'unreachable' as const });
+      return null;
+    });
+    const g = useStore.getState;
+    expect(g().completeMrf('mrf-2', { remarks: 'Rail welded back on' })).toEqual({ ok: true });
+    reached.now = false;
+    sent.asked.length = 0;
+    await app.sync.syncNow();
+    await run();
+    // The completion did not get through, so the date fixed it backs was not pushed.
+    expect(sent.asked.map((a) => a.keys)).toEqual([['mrf:mrf-2']]);
+    // Both wait, and both are counted.
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ failed: true, trouble: 'unreachable', waiting: 2, notTaken: 0 });
+    expect(keysOf(app.sync.waitingChanges()).sort()).toEqual(['exam:ex-bo', 'mrf:mrf-2']);
+    expect(g().receiving?.held).toEqual({});
+    stop();
+  });
+
+  it('reads again at most twice while the server refuses a date fixed whose completion is stale, and holds it in a round with no stale request change', async () => {
+    /** Whether the server sets the completion aside as made from an older version. */
+    const completionStale = { now: true };
+    // The server turns down every change to Bo's exam from Lee's sign-in, and the completion while completionStale says so.
+    const { app, useStore, stop, server, sent } = await leesRequest(() => (change) =>
+      change.kind === 'exam' ? 'not_yours' : change.kind === 'mrf' && completionStale.now ? 'superseded' : null,
+    );
+    const g = useStore.getState;
+    expect(g().completeMrf('mrf-2', { remarks: 'Rail welded back on' })).toEqual({ ok: true });
+    sent.asked.length = 0;
+    server.calls.length = 0;
+    await app.sync.syncNow();
+    await run();
+    // Step 1, then each of three reads, sends the completion, stale, and the date fixed, its key stale if refused: the
+    // round reads again at most twice.
+    const pass = [
+      [['mrf:mrf-2'], undefined],
+      [['exam:ex-bo'], ['exam:ex-bo']],
+    ];
+    expect(sent.asked.map((a) => [a.keys, a.staleIfRefused])).toEqual([...pass, ...pass, ...pass, ...pass]);
+    expect(server.calls.filter((call) => call.startsWith('pull'))).toHaveLength(3);
+    // Refused while its completion was stale, the date fixed is not held: both still wait.
+    expect(g().receiving?.held).toEqual({});
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 2, notTaken: 0 });
+
+    // In the next round the server takes the completion, so no request change of the round comes back stale: the date
+    // fixed goes with no key stale if refused, and turned down, it is held.
+    completionStale.now = false;
+    sent.asked.length = 0;
+    sent.took.length = 0;
+    await app.sync.syncNow();
+    await run();
+    expect(sent.asked.map((a) => [a.keys, a.staleIfRefused])).toEqual([
+      [['mrf:mrf-2'], undefined],
+      [['exam:ex-bo'], undefined],
+    ]);
+    expect(sent.took).toEqual(['mrf:mrf-2']);
+    expect(g().receiving?.held).toEqual({ 'exam:ex-bo': { rev: app.domain.revOf(g().exams.find((x) => x.id === 'ex-bo')), reason: 'not_yours' } });
+    expect(app.sync.useSyncStatus.getState()).toMatchObject({ waiting: 0, notTaken: 1 });
+    stop();
+  });
+
   it('sends a date fixed on someone else’s exam only after the completion that backs it, when the request’s row could not be read until the app was updated', async () => {
     // The server takes a change to Bo's exam from Lee's sign-in only when a completed request on its line backs it.
     const { app, useStore, stop, server, sent, request } = await leesRequest((server) => {

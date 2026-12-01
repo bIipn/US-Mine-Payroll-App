@@ -1,3 +1,4 @@
+import type { Receiving } from './receive';
 import { findOnRoster, type PersonName } from './roster';
 import type { Employee, Role } from './types';
 
@@ -69,6 +70,17 @@ export function signInPerson(employees: readonly Employee[], standing: SignInSta
     return { ok: false, error: `More than one person on the company’s roster goes by ${full(name)}. Ask the office to tell them apart on the dashboard’s Roster page.` };
   }
   return { ok: true, person: hit.person };
+}
+
+/**
+ * The phone's person: the one its company sign-in is for (signInPerson), else the one signed in, else nobody while
+ * neither is known. What a round sends goes by this person (a change to anyone else's exam or checklist waits behind
+ * the request changes), and so do whose records a page and a trim keep as the phone's own: the round and the store
+ * both ask here.
+ */
+export function phonesPerson(employees: readonly Employee[], receiving: Receiving | null, session: { employeeId: string } | null): string | null {
+  const own = receiving ? signInPerson(employees, receiving) : null;
+  return own?.ok ? own.person.id : (session?.employeeId ?? null);
 }
 
 /**

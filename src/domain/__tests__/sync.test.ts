@@ -4,12 +4,14 @@ import { SAMPLE_SITE } from '../site';
 import {
   BATCH,
   behindUnread,
+  CHANGES_IN_ORDER,
   changesToSend,
   DELETED,
   fitsServer,
   markSent,
   missingRead,
   receiveWords,
+  REFERENCE_KINDS,
   retryDelay,
   revOf,
   sendError,
@@ -19,11 +21,13 @@ import {
   stableJson,
   SYNC_KINDS,
   syncWords,
+  waitingOf,
   warmRevs,
   type Change,
   type PushAnswer,
   type ReceiveView,
   type SendHere,
+  type SortedChanges,
   type SyncData,
   type SyncStatus,
   type Synced,
@@ -605,6 +609,33 @@ describe('what a connected phone sends', () => {
     expect(keys(sorted.now)).toEqual(['equipment:eq_new', 'areaSheet:new-sheet', 'inspection:insp_new', `inspection:${data.inspections[0].id}`]);
     expect(keys(sorted.afterReceive)).toEqual(['settings:company', `areaSheet:${area.id}`]);
     expect(sorted.notTaken).toEqual([]);
+  });
+
+  it('counts what waits in one sum, in the order a round sends it, and leaves out what the company did not take', () => {
+    const change = (kind: Change['kind'], id: string): Change => ({ key: `${kind}:${id}`, kind, id, rev: `rev-${id}`, record: { id } });
+    const sorted: SortedChanges = {
+      now: [change('shift', 'sh-now')],
+      afterReceive: [change('areaSheet', 'sheet-after-read')],
+      afterRequests: [change('exam', 'ex-behind')],
+      unread: [change('inspection', 'in-unread')],
+      notTaken: [change('leave', 'lv-turned-down')],
+    };
+    expect(keys(waitingOf(sorted))).toEqual(['shift:sh-now', 'areaSheet:sheet-after-read', 'exam:ex-behind', 'inspection:in-unread']);
+    // What changesToSend hands over is that sum.
+    const done = changed({ shifts: data.shifts.map((s, i) => (i === 0 ? { ...s, clockOut: { at: now } } : s)) });
+    const here = { ...boss, unreadable: [`areaSheet:${area.id}`] };
+    expect(changesToSend(done, inStep, none, here)).toEqual(waitingOf(sortedChanges(done, inStep, none, here)));
+  });
+
+  it('sends changes to records the company has in the order of the list of kinds, requests first', () => {
+    expect(CHANGES_IN_ORDER).toEqual(['mrf', 'shift', 'denied', 'leave', 'inspection', 'opLog', 'exam']);
+    // Every kind but the four, once each, with the requests first.
+    const seven = SYNC_KINDS.filter((kind) => !(REFERENCE_KINDS as readonly string[]).includes(kind));
+    expect([...CHANGES_IN_ORDER].sort()).toEqual([...seven].sort());
+    expect(new Set(CHANGES_IN_ORDER).size).toBe(CHANGES_IN_ORDER.length);
+    expect(CHANGES_IN_ORDER[0]).toBe('mrf');
+    // The rest in the order of the list of kinds.
+    expect(CHANGES_IN_ORDER.slice(1)).toEqual(seven.filter((kind) => kind !== 'mrf'));
   });
 
   it('sends as before on a phone never connected', () => {

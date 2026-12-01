@@ -2,7 +2,8 @@
 // company account (src/domain/access.ts). On a phone never connected the person's record decides, as
 // it always has. On a phone connected to its company, the phone's company sign-in decides too: its
 // role, and whose it is. One person per phone: the one its company sign-in is for.
-import { accountHere, companyAccountView, ownPersonHere, signedInView, supervisorHere } from '../access';
+import { accountHere, companyAccountView, ownPersonHere, phonesPerson, signedInView, supervisorHere } from '../access';
+import { freshReceiving } from '../receive';
 import type { Employee } from '../types';
 
 const dana: Employee = { id: 'emp_dana', firstName: 'Dana', lastName: 'Fry', role: 'supervisor', active: true };
@@ -145,6 +146,48 @@ describe('ownPersonHere', () => {
       ok: false,
       error: 'This phone’s company sign-in is not on the company’s roster any more. See your supervisor.',
     });
+  });
+});
+
+describe('phonesPerson', () => {
+  // Lee Park's phone, joined to Test Pit A with Lee's crew sign-in. Ana Diaz is signed in to an account left on it
+  // from before one person per phone.
+  const sam: Employee = { id: 'emp_sam', firstName: 'Sam', lastName: 'Ortiz', role: 'employee', active: true };
+  const samJr: Employee = { id: 'emp_sam_jr', firstName: 'Sam', lastName: 'Ortiz Jr', role: 'employee', active: true };
+  const crew = [lee, ana, sam, samJr];
+  const leesSignIn = { ...freshReceiving('c-test-a', 'employee'), name: leeName };
+  const anaSignedIn = { employeeId: ana.id };
+
+  it('is the person the phone’s company sign-in is for, whether its row is linked to them or only names them', () => {
+    expect(phonesPerson(crew, { ...leesSignIn, person: lee.id }, anaSignedIn)).toBe(lee.id);
+    expect(phonesPerson(crew, { ...leesSignIn, person: null }, anaSignedIn)).toBe(lee.id);
+    expect(phonesPerson(crew, leesSignIn, null)).toBe(lee.id);
+    // Named as one person, it is that person alone, never also a looser fit.
+    expect(phonesPerson(crew, { ...leesSignIn, name: { firstName: 'Sam', lastName: 'Ortiz' } }, anaSignedIn)).toBe(sam.id);
+  });
+
+  it('is the person signed in while the sign-in is nobody on the roster here, or not known yet', () => {
+    // The company has not said who the sign-in is.
+    expect(phonesPerson(crew, { ...leesSignIn, name: null }, anaSignedIn)).toBe(ana.id);
+    // Its name is nobody on this phone's roster.
+    expect(phonesPerson(crew, { ...leesSignIn, name: { firstName: 'Bo', lastName: 'Lark' } }, anaSignedIn)).toBe(ana.id);
+    // Its name fits more than one person.
+    const twoRileys: Employee[] = [
+      { id: 'emp_rj', firstName: 'Riley J', lastName: 'Quinn', role: 'employee', active: true },
+      { id: 'emp_rk', firstName: 'Riley K', lastName: 'Quinn', role: 'employee', active: true },
+    ];
+    expect(phonesPerson([...twoRileys, ana], { ...leesSignIn, name: { firstName: 'Riley', lastName: 'Quinn' } }, anaSignedIn)).toBe(ana.id);
+  });
+
+  it('is nobody while neither is known', () => {
+    expect(phonesPerson(crew, { ...leesSignIn, name: null }, null)).toBeNull();
+    expect(phonesPerson(crew, { ...leesSignIn, name: { firstName: 'Bo', lastName: 'Lark' } }, null)).toBeNull();
+    expect(phonesPerson(crew, null, null)).toBeNull();
+  });
+
+  it('is the person signed in on a phone that keeps nothing about receiving from a company', () => {
+    expect(phonesPerson(crew, null, anaSignedIn)).toBe(ana.id);
+    expect(phonesPerson(crew, null, { employeeId: lee.id })).toBe(lee.id);
   });
 });
 

@@ -213,8 +213,7 @@ function madeUpSettings(settings: Settings): boolean {
  * `holdBack` names people whose records stay on the phone: the made-up sample crew.
  */
 export function changesToSend(data: SyncData, synced: Synced, holdBack: ReadonlySet<string>, here?: SendHere): Change[] {
-  const sorted = sortedChanges(data, synced, holdBack, here);
-  return [...sorted.now, ...sorted.afterReceive, ...sorted.afterRequests, ...sorted.unread];
+  return waitingOf(sortedChanges(data, synced, holdBack, here));
 }
 
 /** What a phone connected to its company knows when it works out what to send. */
@@ -258,8 +257,11 @@ export interface SortedChanges {
   unread: Change[];
 }
 
-/** Changes to records the server has go in this order of kinds, requests first: a completion is on the server before what is sent after it. */
-const CHANGES_IN_ORDER: readonly SyncKind[] = ['mrf', 'shift', 'denied', 'leave', 'inspection', 'opLog', 'exam'];
+/**
+ * Changes to records the server has go in this order of kinds, requests first: a completion is on the server before
+ * what is sent after it. Then every other kind but the four, in SYNC_KINDS order, so a kind added there has its place.
+ */
+export const CHANGES_IN_ORDER: readonly SyncKind[] = ['mrf', ...SYNC_KINDS.filter((kind) => !isReference(kind) && kind !== 'mrf')];
 
 /** These changes in this order of kinds, and within a kind as they came. */
 const inOrder = (changes: readonly Change[], kinds: readonly SyncKind[]): Change[] => kinds.flatMap((kind) => changes.filter((c) => c.kind === kind));
@@ -338,6 +340,15 @@ export function behindUnread(sorted: Pick<SortedChanges, 'afterRequests' | 'unre
  */
 export function waitingToRead(sorted: Pick<SortedChanges, 'afterRequests' | 'unread'>): Change[] {
   return [...sorted.unread, ...behindUnread(sorted)];
+}
+
+/**
+ * Everything that waits, in the order a round sends it: what it sends first, what after its read, what behind the
+ * request changes, and what waits for a row of the company's this version could not read. Never what the company
+ * would not take (`notTaken`). The one sum of what waits: changesToSend, the round and the store all count by it.
+ */
+export function waitingOf(sorted: Pick<SortedChanges, 'now' | 'afterReceive' | 'afterRequests' | 'unread'>): Change[] {
+  return [...sorted.now, ...sorted.afterReceive, ...sorted.afterRequests, ...sorted.unread];
 }
 
 /** A company payroll can go by: the server would refuse settings with a blank one, and a phone must never send one. */

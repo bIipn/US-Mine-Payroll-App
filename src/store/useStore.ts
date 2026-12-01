@@ -4,7 +4,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 
 import { AREA_SHEETS, DEMO_MODE, ROSTER, ROSTER_OWNER, SAMPLE_CREW, SERVER, STARTING_COMPANY, STARTING_SITE } from '../config';
 import { buildExam, changedSheet, examFindings, newSheet, SAMPLE_AREA_SHEETS, sheetInUse, withFix, withMrf, withSheets, type ExamDraft } from '../domain/areaExam';
-import { accountHere, offTheRosterHere, ownPersonHere, signInPerson, supervisorHere } from '../domain/access';
+import { accountHere, offTheRosterHere, ownPersonHere, phonesPerson, signInPerson, supervisorHere } from '../domain/access';
 import { clockBlocker, signOutBlockers, type Blocker } from '../domain/accountDeletion';
 import { checkCompany, savedCompany, type Company } from '../domain/company';
 import { checkPaySchedule, type PaySchedule } from '../domain/payPeriod';
@@ -15,7 +15,7 @@ import { newUnit, newUnitId, unitsCheckedOut, withoutUnit, type UnitInput } from
 import { gallonsProblem, isReading, leaveHoursProblem, rateProblem, readingProblem, timeSpentProblem } from '../domain/reading';
 import { clockInTurnDown, type ClockInTurnDown } from '../domain/geofence';
 import { connectProblem, type ConnectedCompany } from '../domain/server';
-import { DELETED, markSent, REFERENCE_KINDS, revOf, sharedSettings, sortedChanges, waitingToRead, type Change, type CompanyRow, type PushAnswer, type ReceivedRow, type Standing, type Synced, type SyncStatus } from '../domain/sync';
+import { DELETED, markSent, REFERENCE_KINDS, revOf, sharedSettings, sortedChanges, waitingOf, waitingToRead, type Change, type CompanyRow, type PushAnswer, type ReceivedRow, type Standing, type Synced, type SyncStatus } from '../domain/sync';
 import { addedPerson, cleanText, findOnRoster, parsePersonName, payrollIdProblem, sameName, withBuildRoster, type PersonName, type RosterEntry } from '../domain/roster';
 import { DEFAULT_RADIUS_M, MAX_RADIUS_M, MIN_RADIUS_M } from '../domain/site';
 import { checklistFor, findItem, inspectionResult, isHazard, signedAnswers } from '../domain/templates';
@@ -417,9 +417,12 @@ interface Actions {
   /** A company that never sent its settings: fill a blank company from the company's own row. */
   takeCompanyRow: (ctx: ReceiveContext, row: CompanyRow) => boolean;
   /**
-   * At start-up: read the company's records again, under a new epoch, from just below the first row this version
-   * passed over, so each comes again with every change after it. Whole stays whole: no window, and the time screens
-   * keep their files. Each row stays on the list until it is read.
+   * At start-up, with rows on the list this version passed over: read the company's records again, under a new epoch,
+   * from just below the first of them (or from where the read already is, when that is lower), so each comes again
+   * with every change after it. A phone that has read every kind whole does so even when its read is already at or
+   * below that row; any other phone then reads on as it was. Whole stays whole: no window, and the time screens keep
+   * their files. A row stays on the list until it is read, comes as a deletion, or a read of every kind with no window
+   * (for a row of the four kinds, any read) ends without it.
    */
   readUnreadableAgain: () => void;
   /** The rows the next page asks for: halved after a page that had no answer in time, doubled after a quick full one. */
@@ -696,10 +699,10 @@ export const useStore = create<Store>()(
       /** What this phone holds that its company does not, sorted as a round sorts it on a phone joined to a company (sortedChanges). */
       const sortedHere = (r: Receiving) => {
         const state = get();
-        return sortedChanges(state, state.synced, SAMPLE_CREW_IDS, { connected: true, role: r.role, caughtUp: r.caughtUpAt != null, unreadable: r.unreadable, held: r.held, me: phonesPerson(r) });
+        return sortedChanges(state, state.synced, SAMPLE_CREW_IDS, { connected: true, role: r.role, caughtUp: r.caughtUpAt != null, unreadable: r.unreadable, held: r.held, me: phonesPerson(state.employees, r, state.session) });
       };
-      /** What waits on this phone, by the sort the round sends by: what a round sends, and what waits behind a row the phone could not read. */
-      const waitingHere = (sorted: ReturnType<typeof sortedChanges>) => sorted.now.length + sorted.afterReceive.length + sorted.afterRequests.length + sorted.unread.length;
+      /** What waits on this phone, by the sort the round sends by: what a round sends, and what waits behind a row the phone could not read (waitingOf). */
+      const waitingHere = (sorted: ReturnType<typeof sortedChanges>) => waitingOf(sorted).length;
       /** What the phone knows of receiving from the company it is connected to: none while it is not, or while what it keeps is another company's. */
       const receivingHere = () => {
         const { connectedCompany, receiving } = get();
@@ -709,11 +712,6 @@ export const useStore = create<Store>()(
       const openWhenReady = () => {
         if (!get().session) get().openOwnAccount();
       };
-      /** The phone's person: the one its company sign-in is for (signInPerson), else the one signed in. Null while neither is known. */
-      const phonesPerson = (r: Receiving): string | null => {
-        const own = signInPerson(get().employees, r);
-        return own.ok ? own.person.id : (get().session?.employeeId ?? null);
-      };
       /**
        * Whose hours stay when the phone's sign-in may no longer read other people's: its person's, and those of
        * the person signed in when that is someone else (an account left from before one person per phone), who
@@ -721,7 +719,7 @@ export const useStore = create<Store>()(
        * the same people: a unit the company takes out of the fleet is kept while one of them has it checked out here.
        */
       const hoursStay = (r: Receiving): string[] => {
-        const me = phonesPerson(r);
+        const me = phonesPerson(get().employees, r, get().session);
         const signedIn = get().session?.employeeId;
         if (me === null) return [];
         return signedIn && signedIn !== me ? [me, signedIn] : [me];
@@ -750,7 +748,7 @@ export const useStore = create<Store>()(
        * person only, and with nobody it takes nothing off.
        */
       const trimmedFor = (r: Receiving): string | null => {
-        const me = phonesPerson(r);
+        const me = phonesPerson(get().employees, r, get().session);
         const signedIn = get().session?.employeeId;
         return signedIn && signedIn !== me ? null : me;
       };
@@ -1826,7 +1824,7 @@ export const useStore = create<Store>()(
             },
             rows,
             {
-              me: phonesPerson(r),
+              me: phonesPerson(employees, r, state.session),
               // A unit taken out of the fleet stays in gone while one of the phone's own people has it checked out here.
               whose: hoursStay(r),
               supervisor: isSupervisor(),
