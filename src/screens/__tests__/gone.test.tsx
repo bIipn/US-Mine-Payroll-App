@@ -294,7 +294,24 @@ describe('a detail screen whose record is no longer on the phone', () => {
 describe('correcting someone else’s shift', () => {
   const STILL_ON = 'Sam Ortiz is still on this shift. Correct it once they have clocked out.';
 
+  /**
+   * The clock held at 10:00 in the morning for the rest of a test. A time typed into the correction form is
+   * read on the day of the clock-in, so by the real clock the clock-out typed below is not a correction at
+   * every hour: run at 11:59 PM, the shift already ends in the minute typed, and run just before 2:00 AM, the
+   * clock-in is late on the day before, at or after the time typed. The store rightly takes neither, and any
+   * other time typed would have hours like those. Only Date is held: every timer runs as in the other tests.
+   */
+  const atMidMorning = () =>
+    jest.useFakeTimers({
+      now: new Date(2026, 0, 14, 10, 0).getTime(),
+      doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+    });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   it('Shift detail shows the refusal for someone else’s open shift, and offers the correction once it is closed', async () => {
+    atMidMorning();
     const open = shiftOf(SAM, 2 * HOUR);
     phone(LEE, { shifts: [open] });
     await opened('ShiftDetail', { shiftId: open.id });
