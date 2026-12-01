@@ -1806,11 +1806,12 @@ export const useStore = create<Store>()(
           );
           // One write, of what is picked here by name: the records, the company's four shared settings, synced, receiving
           // and the next request number. Never the accounts, an hourly rate, the session or this phone's own settings.
+          // Settings the merge left as they were stay the same object, so nothing redraws for them.
           set({
             employees: merged.employees,
             equipment: merged.equipment,
             areaSheets: merged.areaSheets,
-            settings: { ...get().settings, ...sharedSettings(merged.settings) },
+            settings: merged.settings === state.settings ? state.settings : { ...get().settings, ...sharedSettings(merged.settings) },
             shifts: merged.shifts,
             denied: merged.denied,
             leave: merged.leave,

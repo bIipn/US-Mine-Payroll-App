@@ -1,5 +1,5 @@
 import { checkCompany } from './company';
-import type { TimedKind } from './keep';
+import { recordTime, type TimedKind } from './keep';
 import { onTop, type OnTopContext } from './onTop';
 import { isReading } from './reading';
 import {
@@ -74,15 +74,12 @@ export { KEEP_BYTES, keepFrom, trimReceived } from './keep';
  * Pure. Folded: code every build carries never imports it (its types aside).
  */
 
-/** Whose phone it is and how it names people and units (onTop's), and the time of the merge. */
+/**
+ * Whose phone it is and how it names people and units (onTop's), and the time of the merge. A unit the company
+ * takes out of the fleet stays in `gone` while one of the phone's own people (`whose`) has it checked out here, so
+ * the use can be ended.
+ */
 export interface MergeContext extends OnTopContext {
-  /**
-   * The phone's own people: `me`, and the person signed in on it when that is someone else (an account left
-   * from before one person per phone), who may have a unit checked out here. None while `me` is not known. A
-   * unit the company takes out of the fleet stays in `gone` while one of them has it checked out, so the use
-   * can be ended.
-   */
-  whose: readonly string[];
   now: number;
 }
 
@@ -107,7 +104,10 @@ export interface Merged extends Received {
   exams: AreaExam[];
   mrfs: Mrf[];
   mrfSeq: number;
-  /** The open shift of the phone's person is not the record it was: it was taken, changed or closed. The reminders are then handed over again. */
+  /**
+   * The open shift of one of the phone's own people (`whose`) is not the record it was: it was taken, changed or
+   * closed. The reminders are then handed over again.
+   */
   ownShiftChanged: boolean;
 }
 
@@ -192,6 +192,42 @@ const openShifts = (shifts: readonly Shift[], employeeId: string) =>
 
 type Rec = { id: string };
 
+/** When a record was made, for its place in its list: the kind's time (recordTime), but a request's createdAt. */
+function madeAt(kind: TimedKind, record: object): number | null {
+  if (kind !== 'mrf') return recordTime(kind, record);
+  const made = (record as { createdAt?: unknown }).createdAt;
+  return typeof made === 'number' && Number.isFinite(made) ? made : null;
+}
+
+/**
+ * A list as the page leaves it, with the records new to the phone (`added`) in their places: each after the last
+ * record made at or before it, scanning from the end, or first with none. The records the phone had keep their
+ * places, a replaced one too, so the newest stays last. One with no time to go by goes last.
+ */
+function placed(kind: TimedKind, records: Rec[], added: ReadonlySet<string> | undefined): Rec[] {
+  if (!added?.size) return records;
+  const list = records.filter((record) => !added.has(record.id));
+  const times = list.map((record) => madeAt(kind, record));
+  for (const record of records) {
+    if (!added.has(record.id)) continue;
+    const time = madeAt(kind, record);
+    let at = list.length;
+    if (time !== null) {
+      at = 0;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const t = times[i];
+        if (t !== null && t <= time) {
+          at = i + 1;
+          break;
+        }
+      }
+    }
+    list.splice(at, 0, record);
+    times.splice(at, 0, time);
+  }
+  return list;
+}
+
 /**
  * Merges one page of rows of any kind into the phone's records, on the state as
  * it is at that moment: the seven kinds first, then the four, then the cursor
@@ -224,8 +260,16 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
     recordsOf(kind).set(record.id, record);
     changed.add(kind);
   };
+  /** The records new to the phone on this page, by kind. */
+  const added = new Map<TimedKind, Set<string>>();
+  /** A record new to the phone: it goes in its list by the time it was made (placed). */
+  const putNew = (kind: TimedKind, record: Rec) => {
+    put(kind, record);
+    const ids = added.get(kind) ?? new Set<string>();
+    added.set(kind, ids.add(record.id));
+  };
   /** The list of a kind as the page leaves it: the one the phone had when nothing of it changed. */
-  const listOf = <T extends Rec>(kind: TimedKind) => (changed.has(kind) ? [...recordsOf(kind).values()] : had[kind]) as T[];
+  const listOf = <T extends Rec>(kind: TimedKind) => (changed.has(kind) ? placed(kind, [...recordsOf(kind).values()], added.get(kind)) : had[kind]) as T[];
   const synced: Synced = { ...state.synced };
   const sent: Record<string, string> = { ...r.sent };
   const held = { ...r.held };
@@ -292,7 +336,9 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
           continue;
         } else say([REMOVAL_OVERTAKEN(namedWithin(kind, theirs, ctx), ctx.web)]);
       }
-      put(kind, theirs);
+      // New to the phone, it goes in its list by the time it was made; one taken off here comes back last, as ever.
+      if (S === undefined) putNew(kind, theirs);
+      else put(kind, theirs);
       took();
       continue;
     }
@@ -360,7 +406,7 @@ export function mergePage(state: MergeState, rows: readonly ReceivedRow[], ctx: 
     exams: listOf<AreaExam>('exam'),
     mrfs,
     mrfSeq,
-    ownShiftChanged: ctx.me !== null && changed.has('shift') && openShifts(state.shifts, ctx.me).join() !== openShifts(shifts, ctx.me).join(),
+    ownShiftChanged: changed.has('shift') && ctx.whose.some((id) => openShifts(state.shifts, id).join() !== openShifts(shifts, id).join()),
   };
 }
 
@@ -682,10 +728,12 @@ export function mergeRows(state: ReceiveState, rows: readonly ReferenceRow[], no
     fleet.set(row.id, next);
   }
 
+  // A page with no row of these kinds changes none of their lists: the same arrays, so nothing redraws for them.
+  const none = rows.length === 0;
   return {
-    employees: [...people.values()],
-    equipment: [...fleet.values()],
-    areaSheets: [...sheets.values()],
+    employees: none ? (state.employees as Employee[]) : [...people.values()],
+    equipment: none ? (state.equipment as Equipment[]) : [...fleet.values()],
+    areaSheets: none ? (state.areaSheets as AreaSheet[]) : [...sheets.values()],
     settings,
     synced,
     receiving: {

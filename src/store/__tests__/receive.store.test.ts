@@ -160,29 +160,51 @@ describe('applyReceived', () => {
   });
 
   it('keeps a unit the company took out of the fleet while the person signed in has it checked out, so they can end its use', () => {
-    // Lee's sign-in, with Ana signed in, an account left from before one person per phone: she checked a unit out here.
+    // Lee's sign-in, with Ana signed in, an account left from before one person per phone: she checked a unit out here,
+    // and so did Lee, the person the sign-in is for.
     leesPhone();
     const [first] = s().equipment;
     const hers: Equipment = { ...first, id: 'eq_anas', unit: 'T-14' };
     const bos: Equipment = { ...first, id: 'eq_bos', unit: 'T-15' };
+    const his: Equipment = { ...first, id: 'eq_lees', unit: 'T-16' };
     const useOf = (id: string, unit: Equipment, employeeId: string): OperatingLog => ({ id, equipmentId: unit.id, employeeId, inspectionId: `in_${id}`, startAt: at(5, 30), startMeter: unit.meter });
     const anas = useOf('use_ana', hers, 'emp_ana');
+    const lees = useOf('use_lee', his, 'emp_lee');
     useStore.setState({
       session: { accountId: 'acct_ana', employeeId: 'emp_ana' },
       employees: [...s().employees, { id: 'emp_bo', firstName: 'Bo', lastName: 'Lark', role: 'employee', active: true }],
-      equipment: [...s().equipment, hers, bos],
+      equipment: [...s().equipment, hers, bos, his],
       // Bo's use came from the company: it is not one to end on this phone.
-      opLogs: [...s().opLogs, anas, useOf('use_bo', bos, 'emp_bo')],
-      synced: { 'equipment:eq_anas': revOf(hers), 'equipment:eq_bos': revOf(bos) },
+      opLogs: [...s().opLogs, anas, useOf('use_bo', bos, 'emp_bo'), lees],
+      synced: { 'equipment:eq_anas': revOf(hers), 'equipment:eq_bos': revOf(bos), 'equipment:eq_lees': revOf(his) },
     });
     expect(unitsCheckedOut('emp_ana', s().opLogs, s().equipment, s().receiving!.gone)).toEqual([{ log: anas, unit: hers, takenOut: false }]);
 
-    // The office takes both units out of the fleet.
-    expect(s().applyReceived(ctx(), [row('equipment', hers.id, null), row('equipment', bos.id, null)], mergePage)).toEqual({ ownShiftChanged: false });
-    expect(s().equipment.filter((e) => e.id === hers.id || e.id === bos.id)).toEqual([]);
-    // Ana's is kept, so the Clock screen and the checked-out list still offer to end its use.
-    expect(s().receiving!.gone).toEqual({ [hers.id]: hers });
+    // The office takes the three units out of the fleet, on one page.
+    const page = [row('equipment', hers.id, null), row('equipment', bos.id, null), row('equipment', his.id, null)];
+    expect(s().applyReceived(ctx(), page, mergePage)).toEqual({ ownShiftChanged: false });
+    expect(s().equipment.filter((e) => [hers.id, bos.id, his.id].includes(e.id))).toEqual([]);
+    // Ana's and Lee's are kept, so the Clock screen and the checked-out list still offer to end their use. Never Bo's.
+    expect(s().receiving!.gone).toEqual({ [hers.id]: hers, [his.id]: his });
     expect(unitsCheckedOut('emp_ana', s().opLogs, s().equipment, s().receiving!.gone)).toEqual([{ log: anas, unit: hers, takenOut: true }]);
+    expect(unitsCheckedOut('emp_lee', s().opLogs, s().equipment, s().receiving!.gone)).toEqual([{ log: lees, unit: his, takenOut: true }]);
+  });
+
+  it('a page with no rows of the four kinds leaves the roster, fleet, sheets and settings as the same objects', () => {
+    leesPhone();
+    const before = s();
+    const anas = shiftOf('sh_ana', 'emp_ana', at(5));
+    // A page of the seven kinds only, and an empty one.
+    for (const page of [[row('shift', anas.id, anas)], []]) {
+      s().applyReceived(ctx(), page, mergePage);
+      for (const part of ['employees', 'equipment', 'areaSheets', 'settings'] as const) expect({ part, same: s()[part] === before[part] }).toEqual({ part, same: true });
+    }
+    expect(s().shifts).toContainEqual(anas);
+    // A page that brings the company's settings writes the four shared fields, as before, and keeps this phone's own.
+    const settings = s().settings;
+    s().applyReceived(ctx(), [row('settings', 'company', { ...sharedSettings(settings), workweekStartsOn: 3 })], mergePage);
+    expect(s().settings).not.toBe(settings);
+    expect(s().settings).toEqual({ ...settings, workweekStartsOn: 3 });
   });
 
   it('merges every row of a page: a page of only the seven kinds is taken in and moves the cursor past its rows', () => {

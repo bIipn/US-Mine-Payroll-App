@@ -33,7 +33,12 @@ import { fmtDate, fmtMeter, fmtTime } from '../util/format';
 export interface OnTopContext {
   /** The phone's person: its sign-in's person, else the person signed in. Null when neither is known. */
   me: string | null;
-  /** Whether that person acts as a supervisor on this phone (supervisorHere). */
+  /**
+   * The phone's own people: `me`, and the person signed in on it when that is someone else (an account left from
+   * before one person per phone). None while `me` is not known. What one of them did on this phone was made here.
+   */
+  whose: readonly string[];
+  /** Whether that person acts as a supervisor on this phone (supervisorHere). Only ever `me` can. */
   supervisor: boolean;
   /** Whether this is a browser: the merge's words then say "this browser" wherever they say "this phone". */
   web: boolean;
@@ -260,16 +265,18 @@ function furthest(work: readonly MrfEvent[], L: Mrf): { completed: boolean; rema
 
 /**
  * A request's history is theirs followed by the entries of mine it lacks, where
- * the rules allow them, and its status the further on. The entries this phone
- * made are its person's, one person to a phone, and the rules for assigning and
- * working a request hold them. Entries others made, the phone had from the
+ * the rules allow them, and its status the further on. An entry was made here
+ * when its maker is one of the phone's own people (`whose`), and the rules for
+ * assigning and working a request hold it: work goes on only where its maker
+ * may work the request, a supervisor here (only the phone's person can be) or
+ * the person it is assigned to. Entries others made, the phone had from the
  * company: they go on as they are, an assignment among them only where theirs
  * has none this phone had not seen, and nothing is said of them.
  */
 function requestOnTop(R: Mrf, L: Mrf, ctx: OnTopContext): OnTop {
   const n = R.number;
   const added = L.history.filter((e) => !inHistory(R.history, e));
-  const madeHere = (e: MrfEvent) => ctx.me !== null && e.by === ctx.me;
+  const madeHere = (e: MrfEvent) => ctx.whose.includes(e.by);
   const myWork = added.filter((e) => madeHere(e) && e.assignedTo == null);
 
   if (R.status === 'completed') {
@@ -299,11 +306,12 @@ function requestOnTop(R: Mrf, L: Mrf, ctx: OnTopContext): OnTop {
       assignedTo = e.assignedTo;
     }
   }
-  // The work on it is a supervisor's, or the person it is assigned to.
-  const works = ctx.supervisor || (assignedTo != null && assignedTo === ctx.me);
-  for (const e of added) if (e.assignedTo == null && (works || !madeHere(e))) taken.add(e);
-  if (!works && myWork.length) {
-    const { completed, remarks } = furthest(myWork, L);
+  // The work on it is a supervisor's here, or the person it is assigned to.
+  const mayWork = (e: MrfEvent) => (ctx.supervisor && e.by === ctx.me) || assignedTo === e.by;
+  const notTaken = myWork.filter((e) => !mayWork(e));
+  for (const e of added) if (e.assignedTo == null && !notTaken.includes(e)) taken.add(e);
+  if (notTaken.length) {
+    const { completed, remarks } = furthest(notTaken, L);
     const whose = assignedTo != null ? `it is assigned to ${ctx.nameOf(assignedTo)} now` : 'it is not assigned to you now';
     words.push(`Request #${n} was not taken as ${completed ? 'completed' : 'started'}: ${whose}.${remarks ? ` Your remarks are kept here: “${remarks}”.` : ''}`);
   }

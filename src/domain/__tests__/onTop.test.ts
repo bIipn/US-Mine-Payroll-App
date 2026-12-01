@@ -37,10 +37,14 @@ interface OnTopCase {
 }
 const FIXTURE = fixture as unknown as { about: string; names: Record<string, string>; units: Record<string, string>; cases: OnTopCase[] };
 
-/** The phone of `me`. It names people and units as the fixture does; an id it lacks shows as ?<id>, so a gap is a word that differs. */
+/**
+ * The phone of `me`, with nobody else signed in on it: its own people are `me` alone. It names people and units as
+ * the fixture does; an id it lacks shows as ?<id>, so a gap is a word that differs.
+ */
 function reader(me: string | null, supervisor: boolean): OnTopContext {
   return {
     me,
+    whose: me === null ? [] : [me],
     supervisor,
     web: false,
     nameOf: (id) => (id !== undefined && FIXTURE.names[id]) || `?${id}`,
@@ -629,6 +633,54 @@ describe('a maintenance request', () => {
       record: nobodys,
       words: ['Request #1310 was not taken as completed: it is not assigned to you now. Your remarks are kept here: “Tightened it”.'],
     });
+  });
+});
+
+describe('a request entry made here by someone else signed in', () => {
+  it('a request entry made here by the person signed in is judged as theirs', () => {
+    // Lee's sign-in, with Sam signed in to the app (an account left from before one person per phone). Both are the
+    // phone's own people; Lee is its person, and its sign-in is crew.
+    const leesPhone: OnTopContext = { ...reader(LEE, false), whose: [LEE, SAM] };
+    const asked = assigned(requested('mrf', 1312, BO, at(42, 7)), RILEY, SAM, at(42, 8));
+    const samsStart = started(asked, SAM, at(42, 9), 'Ordered a mirror');
+
+    // Completed elsewhere first: Sam's work made here is said, not dropped without a word.
+    const rileys = completed(asked, RILEY, at(42, 12), 'Mirror replaced');
+    expect(onTop('mrf', rileys, completed(samsStart, SAM, at(42, 13), 'Swapped the mirror'), leesPhone)).toEqual({
+      record: rileys,
+      words: ['Request #1312 was completed by Riley J Quinn first. Your completion was not taken: “Swapped the mirror”.'],
+    });
+    expect(onTop('mrf', rileys, samsStart, leesPhone)).toEqual({
+      record: rileys,
+      words: ['Request #1312 was completed by Riley J Quinn first. Your start of work was not taken: “Ordered a mirror”.'],
+    });
+
+    // Assigned to Sam: the work is his to do, and it goes.
+    expect(onTop('mrf', asked, samsStart, leesPhone)).toEqual({ record: samsStart, words: [] });
+    const samsDone = completed(samsStart, SAM, at(42, 13), 'Swapped the mirror', { timeSpent: 40 });
+    expect(onTop('mrf', asked, samsDone, leesPhone)).toEqual({ record: samsDone, words: [] });
+
+    // Given to Avery meanwhile: Sam's work is not taken, and is said with his remarks, as the phone's person's would be.
+    const toAvery = assigned(asked, RILEY, AVERY, at(42, 8, 30));
+    expect(onTop('mrf', toAvery, samsStart, leesPhone)).toEqual({
+      record: toAvery,
+      words: ['Request #1312 was not taken as started: it is assigned to Avery Quill now. Your remarks are kept here: “Ordered a mirror”.'],
+    });
+
+    // A supervisor here is only ever the sign-in's own person: Sam's work goes on a request that is not his only where
+    // it is his to do, though the phone's sign-in is a supervisor's.
+    const anasPhone: OnTopContext = { ...reader(ANA, true), whose: [ANA, SAM] };
+    expect(onTop('mrf', toAvery, samsStart, anasPhone)).toEqual({
+      record: toAvery,
+      words: ['Request #1312 was not taken as started: it is assigned to Avery Quill now. Your remarks are kept here: “Ordered a mirror”.'],
+    });
+    // Ana's own work goes there, as a supervisor's.
+    const anasStart = started(toAvery, ANA, at(42, 9), 'Looked at it');
+    expect(onTop('mrf', toAvery, anasStart, anasPhone)).toEqual({ record: anasStart, words: [] });
+
+    // Entries others made, which the phone had from the company, go on as they are, and nothing is said of them.
+    const bosStart = started(toAvery, BO, at(42, 9));
+    expect(onTop('mrf', toAvery, bosStart, leesPhone)).toEqual({ record: bosStart, words: [] });
   });
 });
 

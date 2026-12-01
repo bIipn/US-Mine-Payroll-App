@@ -979,6 +979,98 @@ it('reports when the signed-in person’s open shift changed', () => {
   expect(changed(mine, [rowOf('shift', endSetBy(open, ANA, at(20, 8), at(20, 8, 30)))], reader(null))).toBe(false);
 });
 
+it('ownShiftChanged answers for anyone of the phone’s own people', () => {
+  // Sam's sign-in, with Ana signed in to the app (an account left from before one person per phone): she is on the
+  // clock here, and the reminders follow her.
+  const samsPhone: MergeContext = { ...reader(SAM), whose: [SAM, ANA] };
+  const anas = clockedIn('sh_ana', ANA, at(20, 6));
+  const held = holding(phone({}, { role: 'employee' }), 'shift', anas, anas);
+  const changed = (state: MergeState, rows: ReceivedRow[], ctx = samsPhone) => mergePage(state, rows, ctx).ownShiftChanged;
+
+  // Closed by a supervisor, changed at the company, or taken off.
+  expect(changed(held, [rowOf('shift', endSetBy(anas, RILEY, at(20, 8), at(20, 8, 30)))])).toBe(true);
+  expect(changed(held, [rowOf('shift', lunched(anas, at(20, 8)))])).toBe(true);
+  expect(changed(held, [row('shift', 'sh_ana', null)])).toBe(true);
+  // Taken from the company: the phone had none.
+  expect(changed(phone({}, { role: 'employee' }), [rowOf('shift', anas)])).toBe(true);
+  // The sign-in's own person's, as ever.
+  const sams = clockedIn('sh_sam', SAM, at(20, 6));
+  expect(changed(holding(held, 'shift', sams, sams), [rowOf('shift', endSetBy(sams, RILEY, at(20, 8), at(20, 8, 30)))])).toBe(true);
+
+  // The same version, or someone else's open shift taken or closed.
+  expect(changed(held, [rowOf('shift', anas)])).toBe(false);
+  const bos = clockedIn('sh_bo', BO, at(20, 6));
+  expect(changed(held, [rowOf('shift', bos)])).toBe(false);
+  expect(changed(holding(held, 'shift', bos, bos), [rowOf('shift', endSetBy(bos, RILEY, at(20, 8), at(20, 8, 30)))])).toBe(false);
+  // On a phone where Ana is not one of its own people, her shift is someone else's.
+  expect(changed(held, [rowOf('shift', endSetBy(anas, RILEY, at(20, 8), at(20, 8, 30)))], reader(SAM))).toBe(false);
+});
+
+// ---- A record's place in its list -----------------------------------------------------------------------------
+
+it('a record new to the phone goes in its list by the time it was made', () => {
+  // The phone holds three of Bo's shifts in the order they were made.
+  const mon = clockedOut(clockedIn('sh_mon', BO, at(16, 6)), at(16, 16));
+  const wed = clockedOut(clockedIn('sh_wed', BO, at(18, 6)), at(18, 16));
+  const fri = clockedIn('sh_fri', BO, at(20, 6));
+  let before = phone();
+  for (const shift of [mon, wed, fri]) before = holding(before, 'shift', shift, shift);
+  // Sam's come after them: one older than all, two between, one made the same minute as Wednesday's, and the newest.
+  const sun = clockedOut(clockedIn('sh_sam_sun', SAM, at(15, 6)), at(15, 16));
+  const tue = clockedOut(clockedIn('sh_sam_tue', SAM, at(17, 6)), at(17, 16));
+  const wedToo = clockedOut(clockedIn('sh_sam_wed', SAM, at(18, 6)), at(18, 16));
+  const thu = clockedOut(clockedIn('sh_sam_thu', SAM, at(19, 6)), at(19, 16));
+  const sat = clockedIn('sh_sam_sat', SAM, at(21, 6));
+  // A new version of Wednesday's comes too: a record the phone had keeps its place when it is replaced.
+  const wedCorrected = endSetBy(wed, ANA, at(18, 16, 30), at(19, 7));
+  const page = [rowOf('shift', thu), rowOf('shift', sat), rowOf('shift', sun), rowOf('shift', wedToo), rowOf('shift', tue), rowOf('shift', wedCorrected)];
+  const after = mergePage(before, page, reader(ANA, true));
+  expect(after.shifts.map((s) => s.id)).toEqual(['sh_sam_sun', 'sh_mon', 'sh_sam_tue', 'sh_wed', 'sh_sam_wed', 'sh_sam_thu', 'sh_fri', 'sh_sam_sat']);
+  expect(after.shifts[3]).toEqual(wedCorrected);
+  // The newest stays last.
+  expect(after.shifts[after.shifts.length - 1]).toEqual(sat);
+
+  // Records already in a list keep their places, though not in the order they were made; a new one goes after the
+  // last one made at or before it, scanning from the end.
+  const unsorted = holding(holding(phone(), 'shift', fri, fri), 'shift', mon, mon);
+  expect(mergePage(unsorted, [rowOf('shift', wed)], reader(ANA, true)).shifts.map((s) => s.id)).toEqual(['sh_fri', 'sh_mon', 'sh_wed']);
+  expect(mergePage(unsorted, [rowOf('shift', sun)], reader(ANA, true)).shifts.map((s) => s.id)).toEqual(['sh_sam_sun', 'sh_fri', 'sh_mon']);
+
+  // Every kind, by its time: an older one received after a newer one goes before it.
+  const pairs: [TimedKind, Rec, Rec][] = [
+    ['shift', clockedIn('a', SAM, at(16, 6)), clockedIn('b', SAM, at(18, 6))],
+    ['denied', turnedDown('a', SAM, at(16, 6)), turnedDown('b', SAM, at(18, 6))],
+    ['leave', paidLeave('a', SAM, 16), paidLeave('b', SAM, 18)],
+    ['inspection', signed('a', SAM, at(16, 6)), signed('b', SAM, at(18, 6))],
+    ['opLog', inUse('a', SAM, at(16, 6)), inUse('b', SAM, at(18, 6))],
+    ['exam', examined('a', SAM, at(16, 6)), examined('b', SAM, at(18, 6))],
+    ['mrf', requested('a', 1500, SAM, at(16, 6)), requested('b', 1501, SAM, at(18, 6))],
+  ];
+  for (const [kind, older, newer] of pairs) {
+    const got = mergePage(holding(phone(), kind, newer, newer), [rowOf(kind, older)], reader(ANA, true))[LIST[kind]] as Rec[];
+    expect({ kind, ids: got.map((r) => r.id) }).toEqual({ kind, ids: ['a', 'b'] });
+  }
+  // A request goes by when it was made, not when it was completed.
+  const madeTue = completed(requested('mrf_tue', 1502, SAM, at(17, 6)), LEE, at(21, 6), 'Replaced the mirror.');
+  let requests = phone();
+  for (const mrf of [requested('mrf_mon', 1503, SAM, at(16, 6)), requested('mrf_wed', 1504, SAM, at(18, 6))]) requests = holding(requests, 'mrf', mrf, mrf);
+  expect(mergePage(requests, [rowOf('mrf', madeTue)], reader(ANA, true)).mrfs.map((m) => m.id)).toEqual(['mrf_mon', 'mrf_tue', 'mrf_wed']);
+});
+
+it('a page with no rows of the four kinds leaves the roster, fleet, sheets and settings as the same objects', () => {
+  const before = phone({ employees: [person()], equipment: [unit()], areaSheets: [sheet()] });
+  const pages: ReceivedRow[][] = [[], [rowOf('shift', clockedIn('sh_sam', SAM, at(20, 6)))], [row('leave', 'lv_gone', null)]];
+  for (const page of pages) {
+    const after = mergePage(before, page, reader(ANA, true));
+    expect({ rows: page.length, employees: after.employees === before.employees, equipment: after.equipment === before.equipment }).toEqual({ rows: page.length, employees: true, equipment: true });
+    expect({ rows: page.length, areaSheets: after.areaSheets === before.areaSheets, settings: after.settings === before.settings }).toEqual({ rows: page.length, areaSheets: true, settings: true });
+  }
+  // A page with a row of the four kinds makes their lists anew, as before.
+  const withAPerson = mergePage(before, [rowOf('employee', person({ title: 'Mechanic' }))], reader(ANA, true));
+  expect(withAPerson.employees).not.toBe(before.employees);
+  expect(withAPerson.employees).toEqual([person({ title: 'Mechanic' })]);
+});
+
 // ---- The same page again --------------------------------------------------------------------------------------
 
 it('applying a page twice changes nothing the second time', () => {

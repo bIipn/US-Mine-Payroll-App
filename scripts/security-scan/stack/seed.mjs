@@ -39,7 +39,7 @@ export function sendStripeEvent(secrets, event, { signedWith = secrets.webhookSe
 /**
  * What a phone sends for a company: one record of each kind a supervisor sends, made up. The four kinds every phone
  * reads (settings, employee, equipment, areaSheet) are in the shape the phones read them, which push_records checks
- * (shared_record_problem; readRecord in src/domain/receive.ts), as supabase/tests writes them: a company with no
+ * (shared_record_problem; readRecord in src/domain/merge.ts), as supabase/tests writes them: a company with no
  * clock-in site, a person with a first and last name, a unit with its number, make, model and meter, and a sheet
  * with a name and lines. So are the seven kinds a person makes (record_problem, which push_records asks from
  * 20261130000300 on; problemWith in src/domain/recordShape.ts, read strictly): paid leave here, and in

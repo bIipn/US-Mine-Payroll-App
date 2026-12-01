@@ -125,7 +125,7 @@ describe('a number that is not typed', () => {
   });
 
   it('is what the company takes for a unit, so a reading the phone has is always one it can show again', () => {
-    // readRecord (receive.ts) and the server take a unit's reading from 0 to 10,000,000.
+    // readRecord (merge.ts) and the server take a unit's reading from 0 to 10,000,000.
     expect(READING_MAX).toBe(10_000_000);
   });
 });
