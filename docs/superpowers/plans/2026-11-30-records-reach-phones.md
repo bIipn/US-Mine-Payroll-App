@@ -19,7 +19,7 @@
 - **Values from the spec, verbatim.**
   - `KEEP_DAYS = { supervisor: 70, crew: 7 }`; `KEEP_BYTES = { phone: 8_388_608, web: 1_572_864 }`.
   - `RECEIVE_READS = 2`: 1 is the four kinds' read, 2 every kind's. There is no bump in stage D; the standing read starts its re-read (Task 18).
-  - `STATE_VERSION = 11`, and 12 from Task 18.
+  - `STATE_VERSION = 11` (Task 8), 12 (Task 18) and 13 (Task 12's passed-over rows).
   - The request-number floor moves only within 10,000. Pages are 200 to 500 rows. The new read is tried again 30 minutes after a `PGRST202`.
   - A shift is "16 hours old" by `CA_RULES.missingOutAfterMs`.
 - **Server.** New migrations only: `20261130000100` to `20261130000400`.
